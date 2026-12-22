@@ -1,0 +1,4 @@
+# Engine pin (ARCH-ENG-4). Change only with a passing contract suite and a
+# note in docs/engine.md. Read by deploy/compose and CI.
+ENGINE_VERSION=v0.13.0
+ENGINE_IMAGE=ghcr.io/git-pkgs/proxy@sha256:a393a0e8c66c02c1ba012078d6b02cacef168478ac4806e2a585827550dd4ca9

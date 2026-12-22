@@ -637,12 +637,14 @@ If an upstream change is declined or slow and the workaround is inadequate, Airl
 
 ## 13. Decision log (ADR summaries)
 
+Full records are in [docs/adr/](adr/README.md). ADR-N here is `docs/adr/000N-*.md`.
+
 | # | Decision | Alternatives | Rationale |
 |---|---|---|---|
 | ADR-1 | Engine as a separate, pinned, unmodified process. Airlock code never imports engine internals. | Fork and embed. Rewrite. | The engine's `internal/` packages are not importable anyway. Keeps licences separate. Upgrades stay cheap. |
 | ADR-2 | Edge sidecar in front of the engine. | Put auth in an ingress (nginx, Envoy) and do everything else in the control plane. | Identity-aware enforcement, offline token validation, admission and event spooling all need a Go process next to the engine. Ingress auth can't produce attributed events. |
 | ADR-3 | Signed snapshot pull for control plane → data plane. | Push, or the edge querying the control plane per request. | The data plane survives control-plane outages. Simple and cacheable. |
-| ADR-4 | Postgres-only control plane in v1 (job queue included). | Kafka/NATS, ClickHouse. | One dependency. Sufficient at target scale. Revisit if events exceed about 200M per year. |
+| ADR-4 | Postgres-only control plane in v1 (job queue included). | Kafka/NATS, ClickHouse. | One dependency. Sufficient at target scale. Revisit if the hot raw-event tier (ADR-14) exceeds about 250M rows. |
 | ADR-5 | CEL for rules. | OPA/Rego, custom DSL. | Go-native, type-checked, fast, safe in the data plane. |
 | ADR-6 | Decisions as first-class records with states and evidence. | Stateless rule evaluation at request time. | Required for async policy, approvals, audit and explanations. |
 | ADR-7 | Usage and SBOM truth = observed ∪ declared, reconciled. | Observed only. | Client caches make observed usage incomplete. |
