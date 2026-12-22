@@ -1,0 +1,98 @@
+# AGENTS.md: guide for coding agents working on Airlock
+
+Airlock is a policy-governed package repository for a development organization. It is built around the [git-pkgs proxy](https://github.com/git-pkgs/proxy) (the "engine"). Airlock adds:
+
+- identity on every fetch
+- a ledger of every package version each project and build used
+- org-wide policy, evaluated in real time or asynchronously
+- continuous vulnerability analysis
+- SBOMs
+- integrations with scanners and with Forgejo
+
+All new code is Go. Airlock is MIT-licensed. The engine is GPL-3.0 and is used only as a separate process.
+
+## Current state
+
+**Planning is complete. Implementation has not started.** The next work is **M0** in [docs/ROADMAP.md](docs/ROADMAP.md): repository scaffolding, compose stack, fixture registry, e2e harness, and extracting ADRs into `docs/adr/`. Until M0 lands, the `make` targets below do not exist yet. Creating them is part of M0.
+
+## Read before you change anything
+
+| If you are… | Read |
+|---|---|
+| Doing anything | This file, then [docs/ARCHITECTURE_STANDARDS.md](docs/ARCHITECTURE_STANDARDS.md) and [docs/CODING_STANDARDS.md](docs/CODING_STANDARDS.md) |
+| Implementing a roadmap item | Its milestone in [docs/ROADMAP.md](docs/ROADMAP.md), and the DESIGN sections it references |
+| Touching identity, policy, the ledger or the engine | [docs/DESIGN.md](docs/DESIGN.md) §5, §7, §9 and §11 respectively |
+| Asking "why do we need this?" | [docs/PRD.md](docs/PRD.md). Requirement IDs look like `FR-3.4`. |
+
+Standards rules have IDs (`ARCH-PLANE-1`, `CODE-ERR-2`). Cite them in commit messages, PR descriptions and review comments.
+
+## Commands (available after M0)
+
+```
+make up                # start the dev stack (engine, edge, cp, postgres, forgejo, fixture registry)
+make down
+make check             # everything CI runs: fmt, lint, archtest, vet, unit tests (-race), generate-diff, govulncheck, licences
+make test              # unit tests only
+make test-integration  # tests tagged `integration` (needs Docker)
+make e2e               # end-to-end scenarios against `make up`
+make generate          # regenerate code from api/ and sqlc queries
+```
+
+## How to work
+
+1. **Pick one issue or roadmap item.** Stay inside its scope. If you discover needed work outside it, note it in the PR and do not do it.
+2. **Find the relevant rules** in the standards docs, and the relevant DESIGN section.
+3. **Interfaces first.** If the change touches the API, snapshot or events, edit `api/` first, then run `make generate`.
+4. **Write the test first** where practical: a unit test for logic, and an e2e scenario for anything in a milestone's exit criteria.
+5. **Implement** in the smallest change that passes. Aim for about 500 changed lines or fewer.
+6. **Run `make check`** (and `make e2e` if behaviour visible to clients changed). Fix everything. Never weaken a test to pass (CODE-TEST-9).
+7. **Update docs in the same change:**
+   - DESIGN.md where reality diverged
+   - `docs/configuration.md` for new config keys
+   - `docs/ecosystems.md` for ecosystem behaviour
+   - `docs/engine.md` for engine workarounds
+   - a new ADR if required (ARCH-ADR-1)
+
+## Definition of done
+
+- [ ] `make check` passes. If e2e-relevant, `make e2e` passes.
+- [ ] New behaviour has tests. Parsers of external input have fuzz tests. Bug fixes have regression tests.
+- [ ] Docs are updated (see step 7). The PR description has What / Why / How tested / Docs (CODE-GIT-3).
+- [ ] No new dependency outside the approved list without a justification note (CODE-DEP-3).
+- [ ] Messages shown to package clients explain the reason and the next step (ARCH-API-9).
+
+## Stop and ask a human before
+
+- Editing a migration that has already been merged (ARCH-DATA-2). Write a new migration instead.
+- Changing a released snapshot or event schema, or the public API, in a way that is not additive (ARCH-API-3, ARCH-API-4).
+- Changing the engine pin, or adding engine patches (ARCH-ENG-4, ARCH-ENG-7).
+- Adding a datastore, broker, external service, module or binary (ARCH-ADR-1).
+- Making anything fail open, or turning a monitor-mode rule to enforce by default (ARCH-FAIL-2, ARCH-POL-3).
+- Deleting data outside the archive sweep, or changing retention defaults (ARCH-DATA-9).
+- Anything that would copy or import engine (GPL) code (ARCH-ENG-2).
+- Resolving a conflict between DESIGN.md and the standards. Raise it; do not choose silently.
+
+## Never
+
+- Call the control plane synchronously from the data plane request path (ARCH-PLANE-1).
+- Put package URLs, identities or IPs in metric labels (ARCH-OBS-2).
+- Log secrets or URL userinfo (CODE-SEC-1).
+- Call `time.Now()` in domain logic (ARCH-TIME-1).
+- Depend on public registries in PR CI. Use `test/fixtureregistry` (ARCH-TEST-2).
+- Hand-edit `*.gen.go` files (CODE-GEN-1).
+
+## Repository map
+
+```
+cmd/{airlock-cp,airlock-edge,airlockctl}/   wiring only
+internal/cp/<module>/                        control plane: api identity ledger catalog policy vuln sbom connectors jobs reports
+internal/edge/<subsystem>/                   data plane: gateway classify admission sync shipper spool
+internal/ctl/                                airlockctl
+internal/shared/                             code shared across binaries (no imports of cp/edge/ctl)
+api/                                         openapi.yaml + JSON schemas (source of truth)
+migrations/                                  SQL, forward-only
+test/e2e/, test/fixtureregistry/             end-to-end scenarios and fixture registries
+third_party/engine/                          engine pin, contract tests
+deploy/                                      compose, k8s, examples
+docs/                                        PRD, DESIGN, ROADMAP, standards, adr/, engine.md, ecosystems.md
+```

@@ -49,6 +49,8 @@ Sizes are relative: S ≈ 1 week, M ≈ 2–3 weeks, L ≈ 4+ weeks. They assume
 - `deploy/compose/`: the engine (pinned image digest), Postgres and Forgejo.
 - `third_party/engine/VERSION` pin, and `docs/engine.md` describing the engine features used.
 - e2e harness: containerized clients (npm, pip, go, cargo, bundler) install a fixed set of packages through the engine.
+- `test/fixtureregistry`: a Go server with static fixture packages for the five day-one protocols, with controllable publish times. PR CI never depends on public registries (ARCH-TEST-2). A nightly job runs the e2e suite against the real registries.
+- `internal/archtest`: an import-rule test enforcing ARCHITECTURE_STANDARDS §3. Extract ADR-1 to ADR-14 into `docs/adr/`.
 - Agent guidance documents: **ARCHITECTURE_STANDARDS.md, CODING_STANDARDS.md, CLAUDE.md/AGENTS.md** (see "Next documents" below).
 
 **Exit criteria**
