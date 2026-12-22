@@ -1,0 +1,692 @@
+# Airlock: Design
+
+| | |
+|---|---|
+| Status | Draft v0.2 (PRD §12 decisions D1–D6 applied) |
+| Date | 2026-12-21 |
+| Companion docs | [PRD.md](PRD.md), [ROADMAP.md](ROADMAP.md) |
+
+This document describes how Airlock meets the [PRD](PRD.md). It covers the system shape, the components, the data model, the key flows, the interfaces, and the decisions with their alternatives. Requirement IDs (`FR-x.y`, `NFR-n`) refer to the PRD.
+
+---
+
+## 1. Design principles
+
+1. **Compose the engine; don't fork it.** The git-pkgs proxy (the "engine") owns registry protocols, caching, integrity, cooldown, the denylist and the scan gate. Airlock drives it through configuration, its HTTP contracts and its logs, and adds what it lacks. Gaps are closed by upstream contributions first, and a minimal pinned patch set second.
+2. **The data plane never waits on the control plane.** Every request-time decision is made from local state, a signed policy snapshot. The control plane computes, the data plane enforces.
+3. **Decisions are data.** A decision is a durable record with state, reasons, evidence and validity. Rules produce decisions; enforcement consumes them. This is what makes asynchronous policy, audit and "why was this blocked?" possible.
+4. **Everything is attributable.** No anonymous fetches. Every event carries an identity.
+5. **Append-only facts, derived views.** Usage events, advisories and evaluator results are immutable facts. Findings, SBOMs, dashboards and reports are derived from them and can be recomputed.
+6. **Monitor before enforce.** Every policy rule can run in monitor mode. Rollout is observe, then warn, then enforce.
+7. **Always working.** Each component degrades gracefully. Every milestone ships something runnable end to end ([ROADMAP.md](ROADMAP.md)).
+
+---
+
+## 2. Prior art and lessons
+
+| Product | What it does | Lesson for Airlock |
+|---|---|---|
+| **Sonatype Nexus Repository Firewall** | Quarantines components that violate policy at the proxy repository. Releases them through waivers, or automatically when the violation clears. Waiver workflow with expiry alerts and webhooks. | Quarantine needs both **auto-release** (the condition cleared) and **waivers** (a human override). Both are first-class with expiry. Notify before a waiver expires. |
+| **JFrog Curation + Artifactory build-info** | Policies per remote repository or package type. Waivers per package version × repository, shared across requesters, 1–365 days or permanent. Pass-through traffic is not evaluated. Build-info records each build's dependencies, exportable as SBOM. | Key waivers on (version, scope), not on the requester, and deduplicate requests. **Build-level dependency recording** is a proven pattern: Airlock derives it from traffic plus declared SBOMs instead of a client plugin. Never leave an unevaluated pass-through path. |
+| **Cloudsmith Enterprise Policy Manager** | Policy as code in OPA/Rego. Distinguishes **index-applicable** policies (evaluated against registry metadata; cooldown is one) from **package-applicable** policies (need the artifact in hand). | Airlock's split is the same: **metadata-time** enforcement (hide versions) and **artifact-time** enforcement (admit or refuse bytes). Rules declare which they need. |
+| **Socket Firewall (registry mode)** | A self-hosted registry proxy that checks each package with Socket's API. Defaults to `fail_open: true`. Sits behind Artifactory/Nexus for caching. | The fail mode must be an explicit, visible configuration with a safe default (closed in enforce mode). A remote API on the hot path is a liability, so Airlock evaluates locally from snapshots. |
+| **Harbor** | Proxy-cache projects. Trivy scan on push. "Prevent vulnerable images from running" blocks pulls above a severity. Robot accounts for CI. Audit log of pulls. | Robot (service) accounts for CI are standard and expected. Severity-threshold pull blocking is a common and simple first rule. |
+| **OWASP Dependency-Track** | SBOM-driven continuous analysis with a policy engine, many advisory sources, and VEX. | Airlock should not rebuild Dependency-Track's portfolio analytics. It should **feed** it (push SBOMs per project/build) and ingest its findings. Native analysis covers OSV matching and the ledger joins only Airlock can do. |
+| **GUAC (OpenSSF)** | Aggregates SBOMs, SLSA attestations, OSV and Scorecard into a graph with a GraphQL API. | A good future consumer of Airlock exports. The usage ledger is the "who used what" edge GUAC lacks. |
+| **OpenSSF malicious-packages, via OSV `MAL-` IDs** | Open malicious-package reports in OSV format. Used by open-source proxies (pkggate, DevGuard) and by commercial ones. | Cheap, high-value deny source. But **withdrawals happen** (157 retracted in 2026), so ingest modifications and withdrawals, and make revocations reversible. |
+| **git-pkgs proxy (the engine)** | Caching for 25+ ecosystems; cooldown and profiles; a denylist with VERS ranges and reasons; a block/monitor scanner contract with signed fetch URLs; hosted packages; private routes; project inventory from SBOMs; JSONL access log; Postgres/S3 support; SIGHUP reload. | Most of Airlock's data plane already exists. Missing pieces: inbound identity, durable attribution, pending/approval states, continuous re-evaluation, and the control-plane split. |
+
+---
+
+## 3. System overview
+
+```
+                         ┌──────────────────────── CONTROL PLANE ────────────────────────┐
+  humans / CI / tools    │                                                                │
+  ───────────────────►   │  airlock-cp  (Go, one binary, modular)                         │
+   airlockctl, web UI,   │   ├─ api        REST/JSON (OpenAPI), authn/z, audit            │
+   webhooks, exports     │   ├─ identity   orgs, projects, principals, tokens, builds     │
+                         │   ├─ ledger     usage-event ingest, queries, retention         │
+                         │   ├─ policy     rules, decisions, evaluators, waivers,         │
+                         │   │             approvals, snapshot compiler                   │
+                         │   ├─ vuln       OSV ingest, matching, findings, VEX            │
+                         │   ├─ sbom       build/project SBOM assembly, declared SBOMs    │
+                         │   ├─ connectors Forgejo, Dependency-Track, webhooks, scanners  │
+                         │   └─ jobs       durable job queue (Postgres)                   │
+                         │            │                                                   │
+                         │        PostgreSQL                                              │
+                         └────────────┼──────────────────────────────▲────────────────────┘
+                                      │ signed policy snapshots      │ usage events, admission
+                                      │ (pull, ETag)                 │ notices (batched, spooled)
+                         ┌────────────▼──────────────────────────────┴────────────────────┐
+                         │                          DATA PLANE (per node)                  │
+  package clients        │  airlock-edge (Go)                                             │
+  npm/pip/go/mvn/cargo   │   ├─ gateway    TLS, authn, identity → attribution header,     │
+  docker ...             │   │             identity-aware checks, request classification  │
+  ──── creds ───────────►│   ├─ admission  engine "scanner" endpoint: local decision      │
+                         │   ├─ sync       snapshot pull, verify, render engine config,   │
+                         │   │             reload engine                                  │
+                         │   └─ shipper    tail engine access log, join, spool, ship      │
+                         │            │ HTTP (loopback/pod network)                        │
+                         │  engine: git-pkgs/proxy (pinned release)                       │
+                         │   cache · cooldown · denylist · scan gate · routes · hosted    │
+                         │            │                                                   │
+                         │   cache storage (FS/S3) + engine DB (SQLite/Postgres)          │
+                         └────────────┼───────────────────────────────────────────────────┘
+                                      ▼
+                    public registries · Forgejo package registry (first-party)
+```
+
+**Binaries (all Go):**
+
+| Binary | Plane | Role |
+|---|---|---|
+| `airlock-cp` | control | API server and background workers. One binary; modules are internal packages. Scale-out by running replicas with roles (`--role=api,workers`). |
+| `airlock-edge` | data | Sits next to one engine instance. Front door for clients, admission endpoint for the engine, config sync, event shipping. |
+| `airlockctl` | client | CLI and text dashboards. A pure client of the `airlock-cp` API. |
+| engine | data | `git-pkgs/proxy`, upstream container image pinned by digest. Not built by Airlock unless a patch is carried (§11). |
+
+**Plane boundary rules:**
+
+- The data plane holds no authoritative state. Its local state (snapshot, spool, engine cache) is either derivable from the control plane or flushed to it.
+- The control plane never sits on the synchronous request path of a package client.
+- The planes communicate over exactly two channels:
+  - **snapshots** (control plane → data plane, pulled)
+  - **events** (data plane → control plane, pushed with a durable spool)
+
+  Both are versioned schemas (§8).
+- Exception: async evaluators in the control plane may read artifact bytes from the data plane through signed, short-lived URLs (§6.4). This is an off-path read, not a request-path dependency.
+
+---
+
+## 4. Components
+
+### 4.1 Engine (git-pkgs/proxy)
+
+Used features and how Airlock drives them:
+
+| Engine feature | Airlock use |
+|---|---|
+| Ecosystem handlers, cache, integrity | As is. |
+| `cooldown` (default, per ecosystem, per package, patterns, exemptions) | Rendered from policy time rules. Exemptions come from waivers. |
+| `denylist` (exact PURLs, VERS ranges, reasons; hides versions from npm/PyPI/Cargo metadata; 403 on artifacts, including cached ones) | The **enforcement vector for `denied` and `pending` decisions** and for revocation. Rendered from the snapshot. The reason carries the decision ID and a help URL. |
+| `scanning` (block/monitor scanners, signed fetch URL, pre-cache) | `airlock-edge` registers itself as a **block-mode scanner**: this is admission on first fetch (§6.2). Third-party artifact scanners are configured alongside it. |
+| `upstream.*_routes`, `upstream.repositories`, `allow_private_hosts`, `upstream.auth` | First-party namespaces route to Forgejo (§6.6). |
+| Access log (JSONL) | Source of served-request facts, joined with the edge's identity records (§6.1). |
+| `/api/projects` SBOM inventory | Not used as the system of record. Airlock's ledger replaces it. It may be fed for the engine's UI. |
+| Mirror API | Cache pre-warming (FR-1.6). |
+| `proxy reload` / SIGHUP | Applies rendered config without a restart. |
+| Postgres + S3 backends | For HA data-plane deployments. |
+
+Engine configuration is **generated** by `airlock-edge` from a base file (operator-owned: storage, upstreams, auth) merged with the snapshot-derived sections (denylist, cooldown, scanners, routes). The engine is never hand-edited in a managed deployment.
+
+### 4.2 airlock-edge
+
+The edge runs as a sidecar to the engine, in the same pod or host. Its subsystems:
+
+**gateway**
+
+- An HTTP reverse proxy (`net/http/httputil`) in front of the engine. It terminates TLS, or sits behind an ingress.
+- Extracts the identity from every request (§5) and rejects requests that carry none (FR-2.1). In v1, identities are asserted, not verified.
+- Strips client credentials and adds `X-Airlock-Principal` (opaque principal ID) and `X-Airlock-Request` (ULID) before forwarding.
+- **Classifies** the request as metadata, artifact or other, with ecosystem, package URL, version and filename where derivable. Classifiers are per ecosystem and start with the day-one set: Go, Cargo, PyPI, RubyGems and npm. They are table-driven, with conformance tests.
+- Applies **identity-aware checks** for artifact requests, which the engine cannot do. In v1 these are the rollout allow-anonymous switch and the optional "registered projects only" check. Per-project rules (FR-4.12) come later.
+- Rewrites the Cargo `config.json` to add `auth-required: true`, so Cargo sends its identity (§5.2).
+- Writes an **edge record** per request: request ID, principal, classification, status, bytes, duration.
+
+**admission**
+
+- Implements the engine's scanner HTTP contract at `POST /_airlock/admission` (loopback only).
+- Evaluates real-time rules against the local snapshot (§6.2) and returns `allowed` / `reason`.
+- Emits an admission notice event so the control plane can start async evaluation for `pending` and `unknown` versions.
+
+**sync**
+
+- Pulls `GET /v1/dataplane/snapshot` with `If-None-Match`, using a long poll or a 10 s interval.
+- Verifies the ed25519 signature. Rejects snapshots that are older or unsigned.
+- Renders the engine config, validates it with the engine's own `--check` or config compare, writes it atomically, and runs `proxy reload`.
+- Keeps the last good snapshot on disk, so it can start with the control plane down (NFR-2).
+
+**shipper**
+
+- Tails the engine access log and joins engine records to edge records. Until the engine propagates our request ID (§11, U2), the join uses time plus method plus path plus remote within a small window.
+- Produces **usage events**, appends them to a local **spool** (segmented append-only files with fsync, or embedded SQLite), and ships batches to `POST /v1/dataplane/events` with at-least-once delivery. Event IDs are ULIDs, so the control plane can deduplicate.
+
+### 4.3 airlock-cp
+
+A modular monolith: one binary, internal packages per domain, one Postgres database with a schema per module. Modules communicate through Go interfaces and the job queue, never by reaching into each other's tables. This keeps a later split into services possible and keeps agent-made changes local.
+
+| Module | Responsibilities |
+|---|---|
+| `api` | HTTP server, OpenAPI-first handlers (generated server stubs), authn (OIDC for humans, tokens for automation), RBAC, audit log. |
+| `identity` | Orgs, projects, builds (auto-created from asserted identities), and edge principals. Later: token issuance and rotation, build tokens, CI OIDC exchange and personal identities. |
+| `ledger` | Event ingest (idempotent), partitioned `usage_events`, rollups (`usage_daily`), queries ("who used X"), retention and archive. |
+| `catalog` | Canonical package/version/artifact records keyed by package URL and digest, enriched with license, publish time, repository URL and first-party flag (via `git-pkgs/enrichment` and `git-pkgs/registries`). |
+| `policy` | Policy documents, rule compilation (CEL), decision computation, evaluator orchestration, waivers, approvals, re-evaluation triggers, and the snapshot compiler and signer. |
+| `vuln` | OSV ingest (bulk plus incremental), advisory store, matching (`git-pkgs/vers`), findings, VEX, external findings ingest. |
+| `sbom` | Assembles CycloneDX/SPDX for builds and projects (`git-pkgs/sbom`), parses declared SBOMs and lockfiles (`git-pkgs/manifests`), reconciliation. |
+| `connectors` | Forgejo (webhooks in, API out, via `git-pkgs/forge`), Dependency-Track (push SBOM, pull findings), outbound webhooks, external evaluators. |
+| `jobs` | Durable Postgres-backed queue (`SELECT … FOR UPDATE SKIP LOCKED`) with retries, scheduling and idempotency keys. No extra infrastructure in v1. |
+| `reports` | Read models for dashboards. Export jobs (CSV/JSONL, later Parquet). |
+
+### 4.4 airlockctl
+
+A Cobra CLI. Every command is a thin call to the API, rendering with `--output=table|json|csv`. The text dashboards (`airlockctl status`, `top`, `pending`, `project show`, `build show`, `package show`, `vulns`) are the first control-plane UI (FR-9.1). The web UI (FR-9.4) reuses the same API read models.
+
+### 4.5 Web UI (later)
+
+Server-rendered Go `html/template` plus htmx, embedded in `airlock-cp` with `//go:embed`. There is no JS build chain, which keeps the codebase all Go and agent-friendly. It is read-only first, then approvals and waivers.
+
+---
+
+## 5. Identity and attribution
+
+Identity is introduced in two stages (PRD §12, D6). Both stages use **the same wire format**, so moving from one to the other changes only what the edge checks and what secret CI holds. Package-manager configuration keeps its shape.
+
+### 5.1 Stage 1: asserted identity (v1)
+
+The client **names** itself, and the edge records that name without verifying a secret.
+
+- **Identity grammar:** `<project>[~<build>]`, for example `payments-api` or `payments-api~build-0123`.
+  - `project`: a lowercase project path. In URL userinfo, `/` is written `%2F`, as in `team-a%2Fpayments-api`.
+  - `build`: any CI run identifier, for example `${CI_RUN_ID}`.
+  - `~` is URL-safe and appears in neither part.
+- **Where the name goes:** the basic-auth **username**, or the bearer token value for clients that only send tokens (Cargo, and npm when configured with `_authToken`). The password, if any, is ignored in this stage. By convention it is `x`.
+- **Builds are implicit.** The first request naming a new `<project>~<build>` creates the build record. `POST /v1/builds` (FR-2.6) can attach metadata such as commit, branch and pipeline URL, before or after.
+- **Recorded with every event:** asserted identity, source IP and user agent. The control plane flags an identity seen from an unexpected network, or a build seen from many IPs.
+- **Strictness options:**
+  - `identity.requireRegisteredProject`: rejects names of unregistered projects, which catches typos. The snapshot carries the list of registered projects.
+  - `identity.allowAnonymous`: a rollout flag that records identity-less requests as `anonymous`.
+
+**Accepted risk:** anyone who can reach the edge can claim any project. With org-wide policy (D1), this can misattribute usage but cannot obtain packages that would otherwise be refused. The mitigation is network restriction to CI runners (PRD NFR-5).
+
+### 5.2 Getting the identity onto the wire (day-one ecosystems)
+
+The edge's public URL is `https://airlock.example` below. The engine's `base_url` is set to the same URL, so artifact URLs the engine writes into metadata stay on the same host. Clients then send the same credentials for artifact downloads.
+
+| Ecosystem | Client configuration (CI) | Credential form seen by the edge | Notes |
+|---|---|---|---|
+| npm (npm/pnpm/yarn) | `.npmrc`: `registry=https://airlock.example/npm/` and `//airlock.example/npm/:_authToken=payments-api~${RUN}` | `Authorization: Bearer <identity>` | npm sends the token for tarball URLs under the same path prefix, which the engine's rewrite guarantees. |
+| PyPI (pip/uv/poetry) | `PIP_INDEX_URL=https://payments-api~${RUN}:x@airlock.example/pypi/simple/` | Basic | pip reuses credentials per host for file downloads. Use `index-url`, never `extra-index-url`, to avoid public fallback. |
+| Go | `GOPROXY=https://airlock.example/go` (**no** `,direct`), `GOFLAGS=-mod=mod`, and `.netrc`: `machine airlock.example login payments-api~${RUN} password x` | Basic | Omitting `,direct` and setting `GONOSUMDB`/`GOPRIVATE` only for first-party modules prevents bypass. The engine also serves the checksum DB. |
+| Cargo | `.cargo/config.toml`: `[source.crates-io] replace-with = "airlock"`, `[registries.airlock] index = "sparse+https://airlock.example/cargo/"`, `[registry] global-credential-providers = ["cargo:token"]`, plus `CARGO_REGISTRIES_AIRLOCK_TOKEN=payments-api~${RUN}` | `Authorization: <identity>` | Cargo sends the token only if the registry's `config.json` sets `auth-required: true`. The edge adds that field (§4.2), or the engine does once U5 lands. |
+| RubyGems (Bundler/gem) | `bundle config set --global mirror.https://rubygems.org https://airlock.example/gem` and `bundle config set --global airlock.example payments-api~${RUN}:x` (or `BUNDLE_AIRLOCK__EXAMPLE=payments-api~${RUN}:x`) | Basic | Bundler sends host credentials for gem downloads on the same host. |
+
+`airlockctl setup <ecosystem> --project P [--build B]` prints these snippets. `airlockctl ci env` emits them as environment variables for a CI step. A CI pipeline template in `deploy/examples/` sets them once for all jobs.
+
+### 5.3 Stage 2: verified identity (later; FR-2.7)
+
+- **Tokens:** `alk_<kind>_<random>`, stored as SHA-256 hashes and scoped to kind, project and expiry. Tokens go in the **password** field (basic auth) or **replace** the identity in the bearer/token field. The edge derives the identity from the token, and a mismatched asserted name is rejected.
+- **Build tokens:** short-lived, stateless ed25519 JWS tokens minted by `POST /v1/builds` with a project token, or by CI OIDC exchange (`POST /v1/token/exchange`, in the style of PyPI trusted publishing). The edge verifies them offline with the public key in the snapshot.
+- **Rollout:** per project, `identity.mode: asserted | verified`. Then an org-wide switch makes verified mandatory. This stage must ship **before** per-project policy (FR-4.12).
+- **Personal identities** for laptops (FR-2.8) reuse this machinery with an `airlockctl login` OIDC flow.
+
+### 5.4 Principals (final model)
+
+| Kind | Example | Stage |
+|---|---|---|
+| `project` | `team-a/payments-api` | 1 (asserted), 2 (token) |
+| `build` | `team-a/payments-api~build-0123` | 1 (asserted), 2 (build token) |
+| `edge` | `edge-us-1` | 1. Edges always authenticate to the control plane with an edge token, because the planes' channel is never unauthenticated. |
+| `person` | `alice@example.org` | Later (laptops) |
+
+---
+
+## 6. Key flows
+
+### 6.1 Artifact fetch, cache hit (the hot path)
+
+```
+client ──GET /npm/lodash/-/lodash-4.17.21.tgz (Bearer payments-api~build-0123)──► edge.gateway
+  edge: parse asserted identity → project P, build B   (stage 2: verify token)
+  edge: classify → pkg:npm/lodash@4.17.21, artifact
+  edge: identity-aware checks (snapshot) → pass
+  edge ──(X-Airlock-Principal, X-Airlock-Request)──► engine
+  engine: denylist check → cache hit → stream (integrity verified)
+  edge: record {req, P, B, purl, status, bytes}; shipper joins with the engine log line
+  shipper → spool → control plane: UsageEvent{…, cache:"hit", decision:"allowed@rev42"}
+```
+
+The added cost is identity parsing (plus a hash lookup or signature check in stage 2), path classification (string operations) and one spool append. This is well within NFR-1.
+
+### 6.2 First fetch of a version (admission)
+
+1. The engine misses the cache, fetches upstream, stages the bytes, and calls the block-mode scanners concurrently: `airlock-edge/admission` plus any configured third-party scanners.
+2. Admission looks the version up in the snapshot:
+   - **`allowed`**: allow.
+   - **`denied`**: deny, with the reason.
+   - **`pending`**: should not normally occur, because pending versions are already on the denylist. Deny.
+   - **`unknown`**: evaluate the real-time rules (CEL) against the facts in the request plus snapshot facts (advisories index, first-party namespaces, license data from the catalog when known):
+     - Any enforce-mode deny rule fires: **deny**.
+     - The policy has async requirements for this class of package: **deny** with `pending: evaluation requested (decision d_…); retry after …`, and emit an `AdmissionNotice`.
+     - Otherwise: **allow** provisionally and emit an `AdmissionNotice`. The control plane records a durable decision.
+3. The engine commits or deletes the staged bytes according to the combined verdict.
+
+Third-party scanner verdicts are not directly visible to Airlock through the engine. To record them as evidence (FR-7.3), Airlock can act as a **fan-out proxy**: the edge's admission endpoint calls the configured scanners itself and returns the combined verdict. This is a mode toggle. The default is engine-native fan-out, with monitor findings scraped from the engine log.
+
+**Limitations to note:**
+
+- The engine's scanner contract carries no client identity. Admission is therefore org-scoped, and project-scoped rules are enforced at the gateway (§4.2).
+- Admission only runs on a cache miss. Changes to already cached versions are enforced through the denylist (revocation, §6.5).
+
+### 6.3 Metadata request
+
+The edge authenticates, classifies and forwards. The engine applies cooldown and the denylist, which hides denied and pending versions in npm, PyPI and Cargo metadata today. Resolvers then pick the newest acceptable version. For **Go and RubyGems** (the other day-one ecosystems), cooldown still hides young versions. However, denied and pending versions remain visible and fail at artifact fetch with an explained 403 until the engine filters their metadata (§11, U6). The per-ecosystem matrix is tracked in `docs/ecosystems.md`, created in M2. Metadata requests become `usage_daily` aggregates, not individual events (FR-3.2).
+
+### 6.4 Asynchronous evaluation (pending → decided)
+
+```
+AdmissionNotice / new upstream version / policy change / advisory change / waiver expiry
+      │
+      ▼
+policy.Recompute(version)  ──► requirements = rules applicable to version
+      │                         each requirement: satisfied | unsatisfied | failed | waiting(until)
+      │                         missing evidence → enqueue evaluator jobs
+      ▼
+decision = combine(requirements, waivers)
+      │   any enforce-deny             → denied
+      │   all satisfied                → allowed (expires_at = min(evidence validity))
+      │   else                         → pending (next_check_at = earliest waiting(until))
+      ▼
+decision changed? → bump snapshot revision → edges converge (≤ 60 s) → audit + webhook
+```
+
+**Evaluator kinds:**
+
+| Kind | Mechanism | Example |
+|---|---|---|
+| `time` | Scheduler: satisfied once `published_at + duration ≤ now`. | Cooldown beyond the engine's metadata-time cooldown, or applied to ecosystems the engine cannot filter. |
+| `scan` | HTTP call to an external analyzer with a signed artifact URL (same contract as the engine's scanner, async variant with callback). | Static analysis, malware sandbox, Trivy, Socket API, an in-house LLM reviewer. |
+| `approval` | Creates an `ApprovalRequest`. Approvers act through the CLI, API or UI. Webhook notification. Deduplicated per (version, scope). | "New package never used before in org" requires a tech-lead approval. |
+| `advisory` | Re-run on vuln module events. | "No critical CVE without a fix", "no `MAL-` match". |
+| `provenance` | First-party: verifies the Forgejo webhook record matches the artifact digest. | First-party policy set. |
+
+**Pre-evaluation (FR-4.11):** when the catalog learns of a new upstream version of a package already in the ledger, it creates the decision immediately. Async evaluators then run during the engine's cooldown window. By the time the version becomes visible, it is usually already `allowed` or `denied`.
+
+### 6.5 Revocation
+
+When a decision moves to `denied`, the next snapshot includes it in the rendered `denylist`. The edge renders and runs `proxy reload`. The engine refuses the artifact with 403 even on a cache hit, and hides it in metadata. Cached bytes are kept, so reversal is instant. Target time to effect is ≤ 60 s (FR-4.5). The control plane also emits `decision.revoked`, listing the projects and builds that used the version (ledger join), so owners can act.
+
+### 6.6 First-party packages via Forgejo
+
+1. The operator declares first-party namespaces per ecosystem, for example `npm: "@acme/*"`, `pypi: "acme-*"`, `go: "git.acme.dev/*"`, `cargo: registry "acme"`, `gem: "acme-*"`.
+2. The snapshot renders engine routes: `upstream.npm_routes`, `composer_routes`, `upstream.repositories` (Cargo, PyPI), and `allow_private_hosts`, with `upstream.auth` holding a Forgejo read token. Engine routes are never looked up publicly, which gives dependency-confusion protection (FR-1.5).
+3. A Forgejo `package` webhook goes to `POST /v1/connectors/forgejo/webhook` (signature verified). The control plane records provenance: owner, repository, publisher, time and package version. It enriches this through the Forgejo API (linked repository, commit where the package type exposes it) and creates the decision under the first-party policy set.
+4. First-party components are flagged in the catalog, SBOMs (`supplier`, Airlock properties) and reports.
+
+**Day-one ecosystem coverage:**
+
+| Ecosystem | Mechanism | Dependency-confusion safety |
+|---|---|---|
+| npm | Engine `npm_routes` for the scope, pointing at Forgejo's npm registry. | Engine route: the scope is never looked up publicly. |
+| Cargo | Engine named repository `/repo/acme/cargo/` pointing at Forgejo's Cargo index. Crates declare `registry = "acme"`. | Cargo's named registries are explicit per dependency. |
+| PyPI | Engine named repository for Forgejo's PyPI. pip does not support per-name routing, so a single index needs an **edge-level route**: the edge sends `/pypi/simple/acme-*` to the Forgejo-backed repository path. Alternatively, contribute prefix routes upstream (U5). | Edge or engine route, never public lookup. |
+| Go | Forgejo serves Go modules. The edge routes `/go/git.acme.dev/...` to the engine's generic or Git path backed by Forgejo, or upstream adds a Go route (U5). `GONOSUMDB=git.acme.dev`. | Module paths under a domain the org owns cannot be squatted publicly. |
+| RubyGems | Forgejo's RubyGems registry, with an edge-level route for configured gem names, or a Bundler `source "https://airlock.example/repo/acme/gem" do … end` block once the engine supports a named gem repository (U5). | Edge route, or an explicit Bundler source block. |
+
+The choice per ecosystem is made and documented in M8 (`docs/ecosystems.md`).
+
+### 6.7 Build SBOM
+
+- **Observed set:** distinct (package URL, version, digest) from `usage_events` where `build_id = B`.
+- **Declared set:** an SBOM or lockfile uploaded via `PUT /v1/builds/{id}/declared`.
+- **Merged SBOM:** components from both sets, each annotated with `airlock:observed`, `airlock:declared`, `airlock:decision`, `airlock:first-party` and `airlock:digest`.
+- **Reconciliation report:**
+  - **declared ∖ observed:** satisfied from a client cache, or fetched around Airlock (possible bypass).
+  - **observed ∖ declared:** tooling fetched but not part of the product, or an incomplete lockfile.
+
+  Reconciliation results surface in `airlockctl build show` and are exportable.
+
+### 6.8 Continuous vulnerability analysis
+
+1. **Ingest:** OSV bulk per ecosystem on bootstrap, then incremental via OSV's `modified_id.csv`, every 15 minutes, using `git-pkgs/vulns` for fetching and normalisation. Withdrawn and modified advisories are upserted with history.
+2. **Match:** for each changed advisory, find affected (package, version) in the catalog using its VERS ranges (`git-pkgs/vers`), then upsert `findings`. For each new catalog version, match against existing advisories.
+3. **Propagate:** a finding change becomes a `finding.*` event and a policy re-evaluation (`advisory` evaluator). Ledger joins produce the affected projects and builds for notifications and reports.
+4. **External findings:** VEX/VDR/SARIF/OSV JSON from scanners and Dependency-Track. Stored as `findings` with `source`. They never overwrite native findings; reports merge them by (advisory alias set, version).
+5. **VEX:** statements per (advisory, package version range, scope), applied at report time and, optionally, in policy.
+
+---
+
+## 7. Policy model
+
+### 7.1 Policy document (YAML, versioned in git, applied via the API)
+
+```yaml
+apiVersion: airlock/v1
+kind: Policy
+metadata: { name: org-default }
+spec:
+  scope: { org: acme }                 # P2: projects: [...]
+  failMode: closed                     # unknown versions when the control plane is unreachable
+  rules:
+    - name: deny-malware
+      when: 'advisories.exists(a, a.id.startsWith("MAL-") && !a.withdrawn)'
+      effect: deny
+      stage: [admission, continuous]
+      mode: enforce
+    - name: deny-critical-without-review
+      when: 'advisories.exists(a, a.severity == "CRITICAL")'
+      effect: require
+      require: { approval: { group: security } }
+      mode: monitor                    # observe first
+    - name: cooldown
+      when: '!pkg.firstParty'
+      effect: require
+      require: { age: 72h }            # rendered into engine cooldown + time evaluator
+    - name: license-allowlist
+      when: 'pkg.license != "" && !(pkg.license in ["MIT","Apache-2.0","BSD-3-Clause","ISC"])'
+      effect: require
+      require: { approval: { group: legal } }
+    - name: first-party-provenance
+      when: 'pkg.firstParty'
+      effect: require
+      require: { provenance: forgejo }
+```
+
+### 7.2 Rule language
+
+Rules use **CEL** (`github.com/google/cel-go`):
+
+- Go-native, sandboxed and non-Turing-complete, with fast compiled evaluation that is safe in the data plane.
+- Type-checked against a declared fact schema: `pkg.*`, `version.*`, `advisories[]`, `principal.*`, `now`.
+- Easy for agents and humans to read.
+
+**Rejected alternatives:**
+
+- **OPA/Rego:** more expressive, used by Cloudsmith and Harness. But it is heavier, harder to type-check, and less natural for this mostly boolean predicate use case. It can be added later as an evaluator kind.
+- **Go plugins:** rejected outright.
+
+### 7.3 Decision semantics
+
+- **Key:** `(purl@version, artifact_digest?, scope)`. Without a digest, a decision covers all artifacts of the version. With a digest, it pins one. A digest mismatch with a pinned decision is `denied: digest drift`.
+- **States:** `unknown → pending → allowed | denied`. Any state can move to any other on re-evaluation. Every transition is an immutable `decision_events` row with its cause.
+- **Combining rules:**
+  - Ordering: `deny` > unsatisfied `require` > `allow`.
+  - Waivers turn specific unsatisfied requirements or denies into satisfied, with expiry.
+  - Monitor-mode rules contribute to a shadow decision (recorded and reported, not enforced), which is how "what would enforce do?" is answered (FR-4.6, FR-4.9).
+- **Rendering to the engine:**
+  - `denied` and `pending` become denylist entries. Ranges are collapsed into VERS entries when a rule covers a range.
+  - `require.age` becomes engine cooldown (per ecosystem and package), and waivers become cooldown `exempt`.
+  - Everything else is enforced by admission and the gateway.
+- **Dry run:** `POST /v1/policies:dryRun` recomputes shadow decisions for all known versions under the candidate policy and returns a diff: newly denied or pending versions, plus the projects that used them in the last N days.
+
+---
+
+## 8. Interfaces
+
+### 8.1 Control plane public API (`/v1`, OpenAPI 3.1, JSON)
+
+| Group | Endpoints (illustrative) |
+|---|---|
+| Identity | `POST /v1/projects`, `POST /v1/projects/{p}/tokens`, `POST /v1/builds`, `POST /v1/token/exchange`, `DELETE /v1/tokens/{id}` |
+| Ledger | `GET /v1/usage?purl=&project=&build=&since=`, `GET /v1/packages/{purl}/users` |
+| Catalog | `GET /v1/packages/{purl}`, `GET /v1/packages/{purl}/versions` |
+| Policy | `PUT /v1/policies/{name}`, `POST /v1/policies:dryRun`, `GET /v1/decisions?state=pending`, `GET /v1/decisions/{id}`, `POST /v1/waivers`, `POST /v1/approvals/{id}:approve` |
+| Vuln | `GET /v1/findings?project=&build=&severity=`, `POST /v1/vex`, `POST /v1/findings:ingest` |
+| SBOM | `GET /v1/builds/{id}/sbom?format=cyclonedx`, `GET /v1/projects/{p}/sbom`, `PUT /v1/builds/{id}/declared` |
+| Reports/exports | `GET /v1/reports/{name}`, `POST /v1/exports` → job → download URL |
+| Connectors | `POST /v1/connectors/forgejo/webhook`, `POST /v1/connectors/dtrack/sync` |
+| System | `GET /v1/status` (planes, edges and snapshot revisions, queue depths), `/metrics`, `/healthz`, `/readyz` |
+
+### 8.2 Data plane ↔ control plane (`/v1/dataplane`, authenticated as an `edge` principal)
+
+**Snapshot (control plane → data plane):** `GET /v1/dataplane/snapshot`. The response is a signed envelope:
+
+```json
+{ "schema": "airlock.snapshot/v1", "revision": 1842, "issued_at": "…",
+  "policy": { "rules": [/* compiled CEL source + ids */], "fail_mode": "closed" },
+  "decisions": { "denied": [{"purl":"pkg:npm/x@1.2.3","id":"d_…","reason":"…"}],
+                 "pending": [ … ], "allowed_digests": [ … ] },
+  "cooldown": { … }, "routes": { … }, "first_party": { … },
+  "advisory_index": { "pkg:npm/x": [ {"id":"MAL-…","ranges":"vers:npm/…"} ] },
+  "identity": { "mode": "asserted", "registered_projects": [ … ],
+                /* stage 2: */ "token_hashes": [ … ], "revoked": [ … ], "build_token_jwks": { … } },
+  "signature": "ed25519:…" }
+```
+
+Delta snapshots (`?since=revision`) come later, once sizes warrant them.
+
+**Events (data plane → control plane):** `POST /v1/dataplane/events` takes `{edge_id, batch_id, events: [...]}`. Delivery is idempotent on event ID. Event types:
+
+- `usage.artifact`
+- `usage.metadata.rollup`
+- `admission.notice`
+- `edge.heartbeat` (snapshot revision, engine version, spool depth)
+
+All schemas live in `api/` as JSON Schema and generated Go types. Compatibility rule: add optional fields only within a major schema version, and support both N and N-1 in each direction (NFR-7).
+
+### 8.3 Edge ↔ engine
+
+- HTTP over loopback.
+- The scanner contract (engine → edge).
+- Config file plus `proxy reload` (edge → engine).
+- The JSONL access log (engine → edge).
+- Engine version compatibility is pinned and covered by a contract test suite in CI (§12).
+
+---
+
+## 9. Data model (control plane, PostgreSQL)
+
+Schemas per module. Main tables:
+
+```
+identity.orgs(id, name)
+identity.projects(id, org_id, path UNIQUE, owners, created_at)
+identity.principals(id, kind, project_id NULL, name, created_at, disabled_at)
+identity.tokens(id, principal_id, hash UNIQUE, scopes, expires_at, revoked_at, last_used_at)
+identity.builds(id, project_id, external_id, commit, branch, pipeline_url, started_at, finished_at)
+
+catalog.packages(purl PK, ecosystem, name, first_party bool, license, repository_url, ...)
+catalog.versions(purl PK, package_purl, version, published_at, yanked, source)
+catalog.artifacts(id, version_purl, filename, digest_sha256, size, first_seen_at)
+catalog.provenance(version_purl, source, repo, commit, publisher, published_at, raw jsonb)
+
+ledger.usage_events(id ULID, ts, edge_id, principal_id, project_id, build_id, purl, version,
+                    filename, digest, ecosystem, kind, cache, status, decision_id, decision_rev,
+                    client, bytes)                      -- PARTITION BY RANGE (ts), monthly
+ledger.usage_daily(day, project_id, principal_id, purl, version, kind, count, bytes)
+ledger.build_manifests(build_id PK, project_id, version_ids bytea, declared_ids bytea, sealed_at)
+                                                  -- compact per-build component set (§9.1)
+ledger.usage_summary(project_id, version_id, first_seen, last_seen, build_count, last_build_id)
+ledger.archive_segments(period, tier, uri, rows, sha256, archived_at)
+ledger.declared_sboms(id, build_id|project_id, format, blob_ref, uploaded_at)
+
+policy.policies(name, revision, doc jsonb, applied_by, applied_at)
+policy.decisions(id, purl_version, digest NULL, scope, state, shadow_state, reasons jsonb,
+                 not_before, expires_at, next_check_at, revision, updated_at)
+policy.decision_events(id, decision_id, from_state, to_state, cause, actor, at, evidence jsonb)
+policy.evidence(id, decision_id, kind, source, result, payload jsonb, valid_until, at)
+policy.waivers(id, selector, scope, waives jsonb, justification, approver, expires_at, revoked_at)
+policy.approval_requests(id, decision_id, group, requesters[], state, decided_by, decided_at)
+policy.snapshots(revision PK, issued_at, digest, size)
+
+vuln.advisories(id PK, aliases[], ecosystem, summary, severity, cvss, ranges jsonb,
+                withdrawn_at, modified_at, raw jsonb)
+vuln.findings(id, advisory_id, version_purl, source, state, first_seen_at, resolved_at)
+vuln.vex(id, advisory_id, selector, scope, status, justification, author, at)
+
+jobs.queue(id, kind, key UNIQUE NULL, payload, run_at, attempts, locked_until, last_error)
+audit.log(id, at, actor, action, target, before jsonb, after jsonb)
+```
+
+### 9.1 Ledger volume, tiers and retention
+
+**Where the volume comes from.** The scale problem is not "how many packages" but "how many builds × dependencies". Ephemeral CI runners start with empty caches, so every build re-fetches its whole dependency tree.
+
+| Driver | Example |
+|---|---|
+| Builds | 50k builds/month |
+| Artifacts per build | 300–1,500 (a typical npm app: about 1,000) |
+| Raw artifact events | **15–75M/month, roughly 200M–900M/year** |
+| Row size, with indexes | About 250 bytes heap + about 150 bytes index ≈ 400 bytes |
+| Raw ledger growth | **About 80–350 GB/year** in Postgres |
+
+Postgres can hold this, but at that size several things go wrong for unbounded raw history:
+
+- vacuum and index maintenance costs grow
+- backups and restores get slow
+- "who ever used X" scans touch every partition
+- the operational cost of the database is dominated by data nobody queries day to day
+
+Almost all queries need **which project or build used which version, and when**, not every individual fetch.
+
+**Tiers.** Each tier has its own retention setting. The defaults never delete data, only move it.
+
+| Tier | Contents | Size driver | Retention setting (default) |
+|---|---|---|---|
+| **Hot raw events** (`usage_events`, monthly partitions) | Every fetch: time, identity, IP, cache hit/miss, decision revision | builds × deps | `ledger.hot` (90 days) |
+| **Archive** (Parquet in object storage, one file set per month, listed in `archive_segments`) | Hot partitions past their window, exported then dropped | Compresses about 10–20× | `ledger.archive` (forever) |
+| **Build manifests** (`build_manifests`) | One row per build: sorted, delta-encoded version IDs (observed and declared). About 1–3 KB per build. | builds | `ledger.builds` (forever) |
+| **Usage summary** (`usage_summary`) | One row per project × version: first and last seen, build count, last build | projects × versions (about 1M rows) | `ledger.summary` (forever) |
+| **Daily rollups** (`usage_daily`) | Metadata and artifact counts per identity × package × day | Moderate | `ledger.daily` (2 years) |
+
+At target scale, build manifests and the usage summary together grow by only a few GB per year. That growth is what keeps FR-3.4 fast over all history:
+
+- **"Who used X?"** is an indexed lookup in `usage_summary`.
+- **"Which builds?"** decodes the manifests of the matching projects' builds within the time range.
+- **Build SBOMs** are reproducible from `build_manifests` plus the catalog. Raw events are never needed for them.
+
+**Archive access.** Archived periods are used in three ways:
+
+1. **Export:** the archive files are the export, handed out through signed URLs.
+2. **Rehydrate:** `airlockctl ledger rehydrate 2027-03` re-imports a month into a temporary partition for forensic queries, with a TTL.
+3. **External query:** the Parquet layout is documented, so DuckDB, Spark or a warehouse can read it directly.
+
+Airlock does not embed a Parquet query engine. In-process DuckDB needs cgo, which conflicts with the pure-Go build.
+
+**Retention as a setting, not a constant.** Every tier's retention is configuration, exposed through `airlockctl ledger retention show|set` and audited. The archive sweep is idempotent: it exports, verifies the row count and checksum, records the segment, and only then drops the partition. The only destructive settings are a finite `ledger.archive` or finite `builds`/`summary` values, and those require an explicit confirmation flag.
+
+---
+
+## 10. Cross-cutting concerns
+
+### Security
+
+- TLS everywhere outside loopback.
+- Package clients use asserted identity in stage 1, so the data plane must be reachable only from CI networks. Verified identity arrives in stage 2 (§5.3).
+- Edges always authenticate to the control plane with edge tokens (mTLS later).
+- Snapshots are signed. The signing key lives only in the control plane, the public key is configured on the edge.
+- Scanner fetch URLs stay HMAC-signed and internal-only (engine behaviour).
+- RBAC roles: `viewer`, `developer` (request approvals, own project views), `approver:<group>`, `policy-admin`, `admin`.
+- Audit log for every mutation.
+- Engine `/ui`, `/api` and `/_internal` are not exposed through the edge, except allow-listed paths.
+
+### Observability
+
+- `log/slog` JSON logs carrying `request_id` / `principal` / `decision_id`.
+- Prometheus metrics per component. Low-cardinality labels only, never package URLs or principals, which follows the engine's own rule.
+- OpenTelemetry tracing later.
+
+### Configuration
+
+- Each binary takes one YAML file plus `AIRLOCK_*` environment overrides, validated at start.
+- There is no hidden state. Engine config is generated, never edited.
+
+### Failure modes
+
+| Failure | Behaviour |
+|---|---|
+| Control plane down | Edges serve from the last snapshot. Events spool. Unknown versions follow `failMode`. Alert on snapshot age. |
+| Edge spool full | The edge fails closed on artifact requests (no unrecorded serving) unless `ledger.failOpen` is set. Alerts fire long before this. |
+| Engine down | The edge returns 503. Readiness fails. |
+| Upstream registry down | Engine serves cached content. Behaviour is unchanged. |
+| OSV unreachable | Findings get stale. The status shows feed age. |
+
+### Deployment
+
+- **Dev/single node:** `deploy/compose/` runs Postgres, airlock-cp, airlock-edge, the engine, Forgejo, and optionally Dependency-Track.
+- **Production:** Kubernetes. Multiple edge+engine pods share S3 storage and engine Postgres (engine-supported). airlock-cp runs as replicas with leader election via Postgres advisory locks for schedulers.
+
+---
+
+## 11. Engine integration strategy and upstream contributions
+
+**Default stance:** run the upstream release image unmodified. Each gap is tracked as an upstream contribution, with an interim Airlock-side workaround so no milestone is blocked.
+
+| ID | Upstream change | Why | Interim workaround |
+|---|---|---|---|
+| U1 | Read a trusted principal header (configurable name, trusted-hop only) and write it, with the resolved version package URL, filename, cache hit/miss and content hash, into access-log records. | Exact per-artifact attribution without duplicating ecosystem parsing. The engine docs explicitly invite this ("say so and it can be added"). | Edge-side classifiers for Go, Cargo, PyPI, RubyGems and npm, plus a time-window join with the access log. |
+| U2 | Accept the inbound request ID from a trusted hop. | Exact edge-to-engine log join. | Heuristic join (§4.2). |
+| U3 | A metadata-time external decision source: a dynamic denylist/allowlist file watch or URL, without a full reload. Optionally an "allowlist mode" that hides versions without an allow decision. | Faster, cheaper snapshot application. A strict mode where unknown versions are hidden, not merely refused. | Render the full config and `proxy reload`. |
+| U4 | Structured event stream (artifact served/cached/denied) by webhook or a durable file. | Avoid log tailing. | Tail the JSONL access log. |
+| U5 | Private routes for more ecosystems (PyPI by name prefix, Go module prefix, RubyGems; later Maven and OCI), and an option for Cargo `auth-required` in the served `config.json`. | First-party coverage for day-one ecosystems, and Cargo identity. | Edge-level routing, and an edge rewrite of Cargo `config.json`. |
+| U6 | Metadata filtering by denylist for more ecosystems: **Go (`@v/list`) and RubyGems (compact index / specs) first**. | Pending and denied versions are hidden rather than refused. | 403 with reason. |
+
+If an upstream change is declined or slow and the workaround is inadequate, Airlock carries it as a **minimal patch series** on a fork, rebased onto each engine release tag. Patches are kept in `third_party/engine/patches/`, built in CI, and tracked in `docs/engine.md`.
+
+**Licence note:** Airlock is **MIT** (PRD §12, D5). The engine is GPL-3.0. Airlock runs it as a separate process and talks to it over HTTP, config files and logs, which keeps Airlock's code independent of it. Rules that follow:
+
+- Never copy engine source into Airlock packages.
+- Never import engine packages.
+- Any patched engine build is kept in `third_party/engine/`, is GPL-3.0, and has its source published.
+- The git-pkgs libraries Airlock imports are MIT.
+
+---
+
+## 12. Testing strategy
+
+| Level | What |
+|---|---|
+| Unit | Pure packages: classifiers, CEL rule evaluation, decision combination, snapshot rendering, version matching. Table-driven. |
+| Contract | Edge ↔ engine: a pinned engine container in CI runs real npm, pip, go and mvn clients through edge and engine. Covers the scanner contract, reload behaviour and access-log field expectations. Fails loudly on engine upgrades. |
+| Integration | airlock-cp against a real Postgres (testcontainers or the compose service). Migrations up from empty and from the previous release. |
+| End-to-end | A compose stack plus scripted scenarios per milestone. Example: "build token installs lodash → ledger shows build → SBOM contains lodash → inject `MAL-` advisory → revoked within 60 s → install fails with reason". These are the roadmap's exit criteria. |
+| Golden | Rendered engine config, SBOM output and report text output, checked against golden files. |
+
+---
+
+## 13. Decision log (ADR summaries)
+
+| # | Decision | Alternatives | Rationale |
+|---|---|---|---|
+| ADR-1 | Engine as a separate, pinned, unmodified process. Airlock code never imports engine internals. | Fork and embed. Rewrite. | The engine's `internal/` packages are not importable anyway. Keeps licences separate. Upgrades stay cheap. |
+| ADR-2 | Edge sidecar in front of the engine. | Put auth in an ingress (nginx, Envoy) and do everything else in the control plane. | Identity-aware enforcement, offline token validation, admission and event spooling all need a Go process next to the engine. Ingress auth can't produce attributed events. |
+| ADR-3 | Signed snapshot pull for control plane → data plane. | Push, or the edge querying the control plane per request. | The data plane survives control-plane outages. Simple and cacheable. |
+| ADR-4 | Postgres-only control plane in v1 (job queue included). | Kafka/NATS, ClickHouse. | One dependency. Sufficient at target scale. Revisit if events exceed about 200M per year. |
+| ADR-5 | CEL for rules. | OPA/Rego, custom DSL. | Go-native, type-checked, fast, safe in the data plane. |
+| ADR-6 | Decisions as first-class records with states and evidence. | Stateless rule evaluation at request time. | Required for async policy, approvals, audit and explanations. |
+| ADR-7 | Usage and SBOM truth = observed ∪ declared, reconciled. | Observed only. | Client caches make observed usage incomplete. |
+| ADR-8 | Modular-monolith control plane. | Microservices. | Simpler operation. Clear module boundaries keep agent changes local. |
+| ADR-9 | Web UI as server-rendered templates plus htmx. | React SPA. | All-Go codebase, no JS toolchain, simpler for agents. |
+| ADR-10 | Integrate with Dependency-Track rather than replicate it. | Build portfolio analytics natively. | Avoids reinventing a mature tool. Native analysis is limited to what the ledger uniquely enables. |
+| ADR-11 | Asserted identity first, carried in native credential fields; verified tokens later, in the same fields. | Tokens from day one. Identity in a URL path prefix. | Simplest possible onboarding. A path prefix would be lost when the engine rewrites artifact URLs to its `base_url`. Native fields survive that rewrite and allow a seamless switch to verification. |
+| ADR-12 | Org-wide policy only until verified identity exists. | Per-project from the start. | Per-project policy on spoofable identity would let a project claim a laxer policy. |
+| ADR-13 | Airlock is MIT-licensed; the engine stays a separate GPL-3.0 process. | GPL-3.0 for Airlock. | Matches the git-pkgs libraries' licence and keeps adoption simple. |
+| ADR-14 | Tiered ledger: short hot raw window, Parquet archive, and indefinitely retained compact build manifests and usage summary. Retention is a per-tier setting. | Keep all raw events in Postgres. A fixed retention limit. A columnar store (ClickHouse). | Raw volume scales with builds × dependencies (hundreds of millions of rows per year). The questions people ask only need the compact tiers. Archiving keeps everything without operating a second database. |
+
+---
+
+## 14. Repository layout (proposed)
+
+```
+airlock/
+  cmd/airlock-cp/  cmd/airlock-edge/  cmd/airlockctl/
+  internal/
+    cp/{api,identity,ledger,catalog,policy,vuln,sbom,connectors,jobs,reports}/
+    edge/{gateway,classify,admission,sync,shipper,spool}/
+    shared/{purl,snapshot,events,auth,cel,obs,config}/
+  api/                 openapi.yaml, schemas/*.json (source of truth; Go types generated)
+  migrations/          SQL, forward-only, numbered
+  deploy/compose/  deploy/k8s/
+  third_party/engine/  version pin, patches/ (if any), contract tests
+  test/e2e/            scenario scripts per milestone
+  docs/                PRD, DESIGN, ROADMAP, ARCHITECTURE_STANDARDS, CODING_STANDARDS, ADRs, ecosystems.md
+```
+
+---
+
+## 15. Deferred scope: OS packages and container images (PRD §12, D4)
+
+Both are in scope eventually. The engine already caches them: Debian, RPM, Alpine, Arch and OCI. Policy over them raises questions that do not arise for language packages. These must be answered before they are scheduled:
+
+| Topic | Implication |
+|---|---|
+| **Metadata is signed** | APT, RPM and APK indexes are signed by the distribution. The engine cannot hide versions without breaking signatures, so denied and pending versions can only be refused (403). This can break `apt upgrade` mid-run instead of steering resolution. Hiding would need Airlock to re-sign indexes with an org key, a significant trust and operations change. |
+| **Versions are distro-specific** | `openssl 3.0.13-1~deb12u1` is not upstream `openssl 3.0.13`. Advisory matching must use distro feeds (Debian Security Tracker, Alpine secdb, RHEL OVAL/CSAF), which OSV covers only partly. Backported fixes make naive version matching wrong. |
+| **Scale and churn** | One base image upgrade pulls hundreds of packages. Distro mirrors refresh daily. Approval-style policy is impractical, and policy must work at the level of "snapshot of a distro release", not individual packages. |
+| **Container images are composite** | An image is a manifest of layers, each holding OS and language packages. Its "identity" is a digest, and tags are mutable. Meaningful policy needs image SBOMs (from Syft or Trivy) and attestations (cosign/SLSA), not just name and version rules. Decisions bind to digests, with tag resolution recorded. |
+| **Attribution** | Image pulls happen in CI (build stages) and in clusters (runtime). Runtime pulls are out of scope (PRD non-goals), but cluster nodes may share the proxy. Identity for container runtimes uses `docker login` / `imagePullSecrets`, and Docker needs a token endpoint at the edge. |
+| **Engine maturity** | Denylist support exists for OCI digests and tags, and APT version pinning exists. Cooldown is not supported for OS ecosystems. |
+
+**A likely first step, once scheduled:** cache plus ledger plus vulnerability reporting for base images only (observe, no blocking). Next, digest-pinned allow decisions for base images. Then OS-package policy at the level of distro snapshots.
+
