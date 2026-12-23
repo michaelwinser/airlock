@@ -23,6 +23,8 @@ export ENGINE_IMAGE
 UPSTREAM ?= fixtures
 COMPOSE  := docker compose -f deploy/compose/compose.yaml \
             $(if $(filter fixtures,$(UPSTREAM)),-f deploy/compose/compose.fixtures.yaml)
+# Stopping always names every file, so switching UPSTREAM leaves no orphans.
+COMPOSE_ALL := docker compose -f deploy/compose/compose.yaml -f deploy/compose/compose.fixtures.yaml
 
 # CODE-DEP-3: licences Airlock may depend on.
 ALLOWED_LICENSES := MIT,BSD-2-Clause,BSD-3-Clause,Apache-2.0,ISC,MPL-2.0
@@ -37,7 +39,7 @@ export PATH := $(GOROOT_BIN):$(PATH)
 
 .PHONY: all build test test-integration lint fmt fmt-check vet archtest \
         generate generate-check vuln licenses check tools clean help \
-        up down reset ps logs logs-dump e2e
+        up down reset ps logs logs-dump e2e demo demo-lint
 
 all: check build
 
@@ -105,10 +107,10 @@ up: ## Start the dev stack (UPSTREAM=fixtures|public) and wait until healthy
 	$(COMPOSE) up -d --build --wait
 
 down: ## Stop the dev stack, keeping its volumes
-	$(COMPOSE) down
+	$(COMPOSE_ALL) down --remove-orphans
 
 reset: ## Stop the dev stack and delete its volumes (engine cache, database)
-	$(COMPOSE) down --volumes
+	$(COMPOSE_ALL) down --volumes --remove-orphans
 
 ps: ## Show stack containers
 	$(COMPOSE) ps
@@ -121,6 +123,14 @@ logs-dump: ## Print stack logs and exit (CI)
 
 e2e: ## End-to-end scenarios against a running stack (make up first)
 	E2E_UPSTREAM=$(UPSTREAM) $(GO) test -tags e2e -count=1 -v ./test/e2e/
+
+M ?= 0
+demo: ## Milestone acceptance demo, e.g. make demo M=0 (see demo/README.md)
+	./demo/m$(M).sh
+
+SHELLCHECK_IMAGE := koalaman/shellcheck:v0.11.0
+demo-lint: ## shellcheck the demo scripts (needs Docker)
+	docker run --rm -v "$(CURDIR)":/mnt -w /mnt $(SHELLCHECK_IMAGE) -x demo/lib.sh demo/m[0-9]*.sh
 
 clean: ## Remove build output and installed tools
 	rm -rf ./bin

@@ -35,6 +35,7 @@ make check             # everything CI runs: fmt, lint, archtest, vet, unit test
 make test              # unit tests only
 make test-integration  # tests tagged `integration` (needs Docker)
 make e2e               # end-to-end scenarios against `make up`
+make demo M=0          # milestone acceptance demo (starts its own clean stack)
 make generate          # regenerate code from api/ and sqlc queries
 ```
 
@@ -56,6 +57,7 @@ make generate          # regenerate code from api/ and sqlc queries
 ## Definition of done
 
 - [ ] `make check` passes. If e2e-relevant, `make e2e` passes.
+- [ ] If the change adds or alters milestone behaviour, the milestone's demo (`demo/mN.sh`) shows it and passes, and every earlier demo still passes (ARCH-TEST-6). The owner accepts milestones by watching the demo, so it must tell the truth: check what it claims, never just print it.
 - [ ] New behaviour has tests. Parsers of external input have fuzz tests. Bug fixes have regression tests.
 - [ ] Docs are updated (see step 7). The PR description has What / Why / How tested / Docs (CODE-GIT-3).
 - [ ] No new dependency outside the approved list without a justification note (CODE-DEP-3).

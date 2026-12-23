@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -48,7 +49,7 @@ var cases = map[string][]installCase{
 // cache is served from the engine's cache without fetching upstream.
 func TestInstallThroughEngine(t *testing.T) {
 	mode := envOr("E2E_UPSTREAM", "fixtures")
-	engineURL := envOr("E2E_ENGINE_URL", "http://127.0.0.1:8080")
+	engineURL := engineURL()
 	tcs, ok := cases[mode]
 	if !ok {
 		t.Fatalf("E2E_UPSTREAM=%q: want fixtures or public", mode)
@@ -117,15 +118,7 @@ var sample = regexp.MustCompile(`^(proxy_cache_(?:hits|misses)_total)\{([^}]*)\}
 // one ecosystem from its Prometheus endpoint.
 func artifactCounts(t *testing.T, engineURL, ecosystem string) counts {
 	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, engineURL+"/metrics", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		t.Fatalf("GET /metrics: %v", err)
-	}
+	resp := get(t, engineURL+"/metrics")
 	defer func() { _ = resp.Body.Close() }() // Read-only; a close error changes nothing.
 	var c counts
 	sc := bufio.NewScanner(resp.Body)
@@ -154,9 +147,64 @@ func hasLabel(labels, name, value string) bool {
 	return strings.Contains(","+labels+",", fmt.Sprintf(",%s=%q,", name, value))
 }
 
+func engineURL() string {
+	return envOr("E2E_ENGINE_URL", "http://127.0.0.1:"+envOr("AIRLOCK_ENGINE_PORT", "8080"))
+}
+
 func envOr(key, def string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
 	}
 	return def
+}
+
+// TestRewrittenLinksWorkFromHost guards the engine's base URL: it rewrites
+// download links to it, so a link in a packument must be fetchable from the
+// host as well as from the client containers (which share the engine's
+// network namespace and are covered by TestInstallThroughEngine).
+func TestRewrittenLinksWorkFromHost(t *testing.T) {
+	pkg := cases[envOr("E2E_UPSTREAM", "fixtures")][0] // npm
+	base := engineURL()
+	var packument struct {
+		Versions map[string]struct {
+			Dist struct {
+				Tarball string `json:"tarball"`
+			} `json:"dist"`
+		} `json:"versions"`
+	}
+	getJSON(t, base+"/npm/"+pkg.pkg, &packument)
+	tarball := packument.Versions[pkg.version].Dist.Tarball
+	if !strings.HasPrefix(tarball, base+"/") {
+		t.Fatalf("tarball link %q does not point at the engine's host address %s", tarball, base)
+	}
+	resp := get(t, tarball)
+	defer func() { _ = resp.Body.Close() }() // Read-only; a close error changes nothing.
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET %s from the host: status %d", tarball, resp.StatusCode)
+	}
+}
+
+func get(t *testing.T, url string) *http.Response {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		t.Fatalf("GET %s: %v", url, err)
+	}
+	return resp
+}
+
+func getJSON(t *testing.T, url string, v any) {
+	t.Helper()
+	resp := get(t, url)
+	defer func() { _ = resp.Body.Close() }() // Read-only; a close error changes nothing.
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET %s: status %d", url, resp.StatusCode)
+	}
+	if err := json.NewDecoder(resp.Body).Decode(v); err != nil {
+		t.Fatalf("decode %s: %v", url, err)
+	}
 }
