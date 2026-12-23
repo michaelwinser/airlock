@@ -15,6 +15,15 @@ GOLANGCI_LINT_VERSION := v2.16.0
 GOVULNCHECK_VERSION   := v1.11.0
 GO_LICENSES_VERSION   := v2.0.1
 
+# Engine pin: ENGINE_VERSION and ENGINE_IMAGE (ARCH-ENG-4).
+include third_party/engine/VERSION
+export ENGINE_IMAGE
+
+# Stack upstream mode: fixtures (test/fixtureregistry; CI default) or public.
+UPSTREAM ?= fixtures
+COMPOSE  := docker compose -f deploy/compose/compose.yaml \
+            $(if $(filter fixtures,$(UPSTREAM)),-f deploy/compose/compose.fixtures.yaml)
+
 # CODE-DEP-3: licences Airlock may depend on.
 ALLOWED_LICENSES := MIT,BSD-2-Clause,BSD-3-Clause,Apache-2.0,ISC,MPL-2.0
 
@@ -27,12 +36,13 @@ GOROOT_BIN := $(shell $(GO) env GOROOT)/bin
 export PATH := $(GOROOT_BIN):$(PATH)
 
 .PHONY: all build test test-integration lint fmt fmt-check vet archtest \
-        generate generate-check vuln licenses check tools clean help
+        generate generate-check vuln licenses check tools clean help \
+        up down reset ps logs logs-dump e2e
 
 all: check build
 
 help: ## Show targets
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*## "}{printf "  %-18s %s\n",$$1,$$2}'
+	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*## "}{printf "  %-18s %s\n",$$1,$$2}'
 
 build: ## Build all binaries into bin/
 	@for b in $(BINARIES); do \
@@ -90,6 +100,27 @@ $(BIN)/govulncheck:
 
 $(BIN)/go-licenses:
 	GOBIN=$(BIN) $(GO) install github.com/google/go-licenses/v2@$(GO_LICENSES_VERSION)
+
+up: ## Start the dev stack (UPSTREAM=fixtures|public) and wait until healthy
+	$(COMPOSE) up -d --build --wait
+
+down: ## Stop the dev stack, keeping its volumes
+	$(COMPOSE) down
+
+reset: ## Stop the dev stack and delete its volumes (engine cache, database)
+	$(COMPOSE) down --volumes
+
+ps: ## Show stack containers
+	$(COMPOSE) ps
+
+logs: ## Follow stack logs
+	$(COMPOSE) logs -f
+
+logs-dump: ## Print stack logs and exit (CI)
+	$(COMPOSE) logs --no-color --timestamps
+
+e2e: ## End-to-end scenarios against a running stack (make up first)
+	E2E_UPSTREAM=$(UPSTREAM) $(GO) test -tags e2e -count=1 -v ./test/e2e/
 
 clean: ## Remove build output and installed tools
 	rm -rf ./bin
