@@ -39,7 +39,7 @@ export PATH := $(GOROOT_BIN):$(PATH)
 
 .PHONY: all build test test-integration lint fmt fmt-check vet archtest \
         generate generate-check vuln licenses check tools clean help \
-        up certs down reset ps logs requests logs-dump e2e demo demo-lint
+        up certs ctl-linux down reset ps logs requests logs-dump e2e demo demo-lint
 
 all: check build
 
@@ -103,11 +103,17 @@ $(BIN)/govulncheck:
 $(BIN)/go-licenses:
 	GOBIN=$(BIN) $(GO) install github.com/google/go-licenses/v2@$(GO_LICENSES_VERSION)
 
-up: certs ## Start the dev stack (UPSTREAM=fixtures|public) and wait until healthy
+up: certs ctl-linux ## Start the dev stack (UPSTREAM=fixtures|public) and wait until healthy
 	$(COMPOSE) up -d --build --wait
 
 certs: ## Create the dev stack's TLS CA and certificate if missing or near expiry
 	$(GO) run ./test/devcert/cmd/devcert -dir deploy/compose/.certs
+
+# The client containers configure themselves with airlockctl, as a CI job
+# would, so they need a Linux build for the Docker host's architecture.
+CTL_ARCH = $(shell docker version --format '{{.Server.Arch}}' 2>/dev/null || echo amd64)
+ctl-linux: ## Build airlockctl for the dev stack's client containers
+	GOOS=linux GOARCH=$(CTL_ARCH) $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o deploy/compose/.bin/airlockctl ./cmd/airlockctl
 
 down: ## Stop the dev stack, keeping its volumes
 	$(COMPOSE_ALL) down --remove-orphans
@@ -135,8 +141,8 @@ demo: ## Milestone acceptance demo, e.g. make demo M=0 (see demo/README.md)
 	./demo/m$(M).sh
 
 SHELLCHECK_IMAGE := koalaman/shellcheck:v0.11.0
-demo-lint: ## shellcheck the demo scripts (needs Docker)
-	docker run --rm -v "$(CURDIR)":/mnt -w /mnt $(SHELLCHECK_IMAGE) -x demo/lib.sh demo/stack.sh demo/m[0-9]*.sh
+demo-lint: ## shellcheck the demo and e2e client scripts (needs Docker)
+	docker run --rm -v "$(CURDIR)":/mnt -w /mnt $(SHELLCHECK_IMAGE) -x demo/lib.sh demo/stack.sh demo/m[0-9]*.sh test/e2e/clients/*.sh
 
 clean: ## Remove build output and installed tools
 	rm -rf ./bin

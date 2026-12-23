@@ -53,6 +53,12 @@ On `admin_listen`, labels from closed sets only (ARCH-OBS-2):
 - `airlock_edge_gateway_request_log_errors_total`
 - the Go runtime and process collectors.
 
+## airlockctl
+
+`airlockctl setup` and `airlockctl ci env` read `AIRLOCK_URL`,
+`AIRLOCK_PROJECT`, `AIRLOCK_BUILD` and `AIRLOCK_CA_FILE` when the matching
+flag is absent; [ci.md](ci.md) lists every flag and default.
+
 ## Development stack
 
 `deploy/compose/` reads these from the environment when you run `make up`:
@@ -66,6 +72,9 @@ On `admin_listen`, labels from closed sets only (ARCH-OBS-2):
 | `AIRLOCK_ALLOW_ANONYMOUS` | `false` | Sets the edge's `identity.allow_anonymous`. |
 
 TLS uses a development CA from `make certs` (run by `make up`), written to
-`deploy/compose/.certs/`. Trust `ca.crt` in a client to use the stack from
-the host, for example `NODE_EXTRA_CA_CERTS`, `pip --cert`,
-`SSL_CERT_FILE` (Go, Bundler) or `CARGO_HTTP_CAINFO`.
+`deploy/compose/.certs/`. `make up` also builds a Linux `airlockctl`
+(`make ctl-linux`, into `deploy/compose/.bin/`), with which each client
+container configures itself. To use the stack from the host, trust `ca.crt`:
+`airlockctl ci env --ca-file deploy/compose/.certs/ca.crt` sets
+`NODE_EXTRA_CA_CERTS`, `PIP_CERT`, `SSL_CERT_FILE` (Go, Ruby) and
+`CARGO_HTTP_CAINFO` for you.

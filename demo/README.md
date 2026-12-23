@@ -47,7 +47,7 @@ runs from a known clean state.
 | Milestone | Script | Shows |
 |---|---|---|
 | M0 | [m0.sh](m0.sh) | npm, pip, go, cargo and bundler install through the proxy; the first install is fetched upstream, a second from a fresh container is served from cache. |
-| M1 | [m1.sh](m1.sh) | A fetch that names no project is refused with an explanation; each client names its project and build; every request, package downloads included, is in the request log with who made it; the proxy's admin pages are hidden; the anonymous rollout switch. |
+| M1 | [m1.sh](m1.sh) | A fetch that names no project is refused with an explanation; `airlockctl setup` and `ci env` write the client configuration; each client names its project and build; every request, package downloads included, is in the request log with who made it; the proxy's admin pages are hidden; the anonymous rollout switch. |
 
 ## For contributors
 

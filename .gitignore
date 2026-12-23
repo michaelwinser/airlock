@@ -6,3 +6,4 @@ coverage.*
 .env
 .DS_Store
 /deploy/compose/.certs/
+/deploy/compose/.bin/

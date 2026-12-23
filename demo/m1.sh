@@ -47,17 +47,19 @@ artifact_pattern() {
   esac
 }
 
-# how CLIENT: the one line of client configuration that names the project
-# (DESIGN §5.2; airlockctl setup prints it in full).
+# how CLIENT: what airlockctl ci env configures for CLIENT that names the
+# project: the lines of its output and files that carry the build. Uses a
+# scratch directory, so nothing on this machine changes.
 how() {
-  local host=${EDGE#https://}
-  case "$1" in
-    npm) echo ".npmrc:  //$host/npm/:_authToken=$WHO" ;;
-    pypi) echo "pip:     --index-url https://$WHO:x@$host/pypi/simple/" ;;
-    golang) echo ".netrc:  machine $host login $WHO password x" ;;
-    cargo) echo "env:     CARGO_REGISTRIES_AIRLOCK_TOKEN=$WHO" ;;
-    gem) echo "bundler: bundle config set --global $EDGE/gem/ $WHO:x" ;;
-  esac
+  local eco=$1 dir
+  [[ "$eco" == golang ]] && eco=go
+  dir=$(mktemp -d /tmp/airlock-demo.XXXX)
+  {
+    bin/airlockctl ci env -o sh --url "$EDGE" --project "$PROJECT" --build "$BUILD" \
+      --ecosystems "$eco" --dir "$dir" --cargo-home "$dir/cargo" 2>/dev/null
+    find "$dir" -type f -exec cat {} +
+  } | grep -F "~$BUILD"
+  rm -rf "$dir"
 }
 
 log_lines() { reqlog | wc -l | tr -d ' '; }
@@ -65,7 +67,7 @@ log_lines() { reqlog | wc -l | tr -d ' '; }
 banner "Airlock M1: every package fetch names its project"
 say "M1 puts Airlock's edge in front of the caching proxy from M0. Package managers now talk to Airlock at $EDGE, and each must say which project (and, in CI, which build) it is fetching for. This demo shows that:"
 say "  • a fetch that names no project is refused, and told how to fix it"
-say "  • npm, pip, go, cargo and bundler name it in their usual credentials"
+say "  • npm, pip, go, cargo and bundler name it in their usual credentials, configured by airlockctl"
 say "  • every request is recorded with who made it, package downloads included"
 say "  • the proxy's own admin pages are not reachable through Airlock"
 note "In M1 the name is taken on trust (asserted identity, PRD decision D6); verified tokens come in M10."
@@ -93,12 +95,35 @@ check "Airlock recorded the refusals in its request log ($refusals)" test "$refu
 forwarded=$(reqlog | tail -n +"$((start + 1))" | grep -c '"outcome":"forwarded"' || true)
 check "and nothing reached the proxy without a project ($forwarded forwarded)" test "$forwarded" -eq 0
 
+step "airlockctl writes the configuration"
+say "The refusals point at airlockctl, which prints each client's configuration so nobody writes it by hand. For a person setting up a project or a laptop:"
+show make build
+show bin/airlockctl setup pypi --url "$EDGE" --project "$PROJECT"
+index=$(bin/airlockctl setup pypi --url "$EDGE" --project "$PROJECT" | sed -n "s/^export PIP_INDEX_URL='\(.*\)'$/\1/p")
+package_line "${PACKAGES[1]}"
+start=$(log_lines)
+code=$(curl -s -o /dev/null -w '%{http_code}' --cacert "$CA" "${index}$pkg/")
+check "the index URL it printed works: $pkg's page → $code" test "$code" = 200
+# A record with no build has no build field.
+named=$(reqlog | tail -n +"$((start + 1))" | grep -c "\"project\":\"$PROJECT\",\"ecosystem\"" || true)
+check "and Airlock recorded that request as $PROJECT" test "$named" -eq 1
+say "A CI job needs every client set up, without changing the repository. airlockctl ci env writes the few files the clients need into a scratch directory and prints environment variables that point the clients at them. In Forgejo or GitHub Actions the project and build default to the repository and the run, and the output goes straight into \$GITHUB_ENV:"
+scratch=$(mktemp -d /tmp/airlock-demo.XXXX)
+show bin/airlockctl ci env --url "$EDGE" --project "$PROJECT" --build "$BUILD" --dir "$scratch" --cargo-home "$scratch/cargo"
+vars=$(bin/airlockctl ci env --url "$EDGE" --project "$PROJECT" --build "$BUILD" --dir "$scratch" --cargo-home "$scratch/cargo" 2>/dev/null)
+check "it configured all five clients as $WHO" test "$(grep -c -E 'NPM_CONFIG_USERCONFIG|PIP_INDEX_URL=.*~'"$BUILD"'|NETRC|AIRLOCK_TOKEN=.*~'"$BUILD"'|BUNDLE_USER_CONFIG' <<<"$vars")" -eq 5
+check "and no GOPROXY fallback that would bypass Airlock (no \",direct\")" test "$(grep -c direct <<<"$vars")" -eq 0
+rm -rf "$scratch"
+say "The example Forgejo Actions pipeline deploy/examples/forgejo-actions/build.yaml does this once per job, before any install (this demo does not run it):"
+show grep -n 'airlockctl ci env >>' deploy/examples/forgejo-actions/build.yaml
+say "Each install below runs in a fresh container that configures itself exactly this way, with no configuration in the project."
+
 for line in "${PACKAGES[@]}"; do
   package_line "$line"
   eco=$(client_eco "$client")
   step "$(client_name "$client") names $WHO"
-  say "The client's usual credential field carries the name. For $(client_name "$client"):"
-  cmd "$(how "$client")"
+  say "The name travels in the client's usual credential setting. What airlockctl ci env set for $(client_name "$client"):"
+  while IFS= read -r l; do cmd "$l"; done < <(how "$client")
   start=$(log_lines)
   install "$client" "$pkg" "$version" "$WHO" || true
   check "$(client_name "$client") installed $pkg $version (got ${installed:-nothing})" test "$installed" = "$version"
@@ -158,8 +183,12 @@ cmd "make requests"
 say "  • fetch through Airlock from this machine as any project you like:"
 cmd "curl --cacert $CA -u my-project~my-build:x $EDGE/pypi/simple/${pkg}/"
 if [[ "$DEMO_UPSTREAM" == public ]]; then
-  cmd "NODE_EXTRA_CA_CERTS=$CA npm install --registry $EDGE/npm/ --//${EDGE#https://}/npm/:_authToken=my-project left-pad"
+  say "  • or point this shell's npm and pip at Airlock (until you close the shell):"
+  cmd "eval \"\$(bin/airlockctl ci env -o sh --url $EDGE --project my-project --ca-file $CA --ecosystems npm,pypi)\""
+  cmd "npm install left-pad"
 fi
+say "  • see what airlockctl would configure for any ecosystem:"
+cmd "bin/airlockctl setup all --url $EDGE --project my-project"
 say "  • change PROJECT, BUILD or the packages at the top of demo/m1.sh and run it again"
 say "  • stop it with make down, or make reset to also delete the cache and logs"
 echo

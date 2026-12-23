@@ -69,7 +69,9 @@ services:
 
   # Package-manager clients for the e2e suite and demos. Each run starts
   # with an empty client cache. Started only by `docker compose run`
-  # (profile: clients). AIRLOCK_IDENTITY empty means no credentials.
+  # (profile: clients). Each configures itself with `airlockctl ci env`, as
+  # a CI job would (test/e2e/clients/airlock-env.sh); AIRLOCK_IDENTITY
+  # empty means no credentials.
   client-npm:
     image: node:22-alpine
     profiles: [clients]
@@ -80,14 +82,12 @@ services:
       PKG: ${PKG:-}
       VERSION: ${VERSION:-}
       GONOSUMDB: ${GONOSUMDB:-}
-      # Trust the development CA, the only TLS server the clients talk to.
-      NODE_EXTRA_CA_CERTS: /certs/ca.crt
-      PIP_CERT: /certs/ca.crt
-      SSL_CERT_FILE: /certs/ca.crt
-      CARGO_HTTP_CAINFO: /certs/ca.crt
+      # airlockctl points each client at the development CA.
+      AIRLOCK_CA_FILE: /certs/ca.crt
     volumes: &client-mounts
       - ../../test/e2e/clients:/clients:ro
       - ./.certs/ca.crt:/certs/ca.crt:ro
+      - ./.bin/airlockctl:/usr/local/bin/airlockctl:ro
     entrypoint: ["sh", "/clients/npm.sh"]
   client-pypi:
     image: python:3.13-alpine

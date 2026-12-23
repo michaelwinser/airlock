@@ -1,0 +1,54 @@
+# Example Forgejo Actions workflow: every package fetch in the job goes
+# through Airlock and names the repository as the project and the run as
+# the build (DESIGN §5.2, docs/ci.md).
+#
+# To use it:
+#   1. Copy it to .forgejo/workflows/ in your repository.
+#   2. Set the variable AIRLOCK_URL (Settings → Actions → Variables) to the
+#      Airlock edge, such as https://airlock.example.
+#   3. Keep the "Route package managers through Airlock" steps before any
+#      step that installs packages, and replace the build steps with yours.
+#
+# The repository needs no Airlock configuration of its own: no .npmrc,
+# pip.conf, .cargo/config.toml or Gemfile changes. GitHub Actions accepts
+# the same file under .github/workflows/.
+name: build
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: docker
+    env:
+      AIRLOCK_URL: ${{ vars.AIRLOCK_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # airlockctl is best baked into the runner image. Until Airlock
+      # publishes release binaries, this installs it with Go, fetching it
+      # through Airlock itself: Go accepts the project name in the proxy
+      # URL's username.
+      - name: Install airlockctl
+        run: |
+          if ! command -v airlockctl >/dev/null; then
+            GOPROXY="https://airlock-bootstrap:x@${AIRLOCK_URL#https://}/go" \
+              go install github.com/michaelwinser/airlock/cmd/airlockctl@latest
+            echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          fi
+
+      # Writes the clients' settings under $RUNNER_TEMP and exports the
+      # variables that point npm, pip/uv, Go, Cargo and Bundler at them, for
+      # every later step. The project defaults to the repository (lower-cased)
+      # and the build to run-$GITHUB_RUN_ID; pass --project or --build to
+      # choose others.
+      - name: Route package managers through Airlock
+        run: airlockctl ci env >> "$GITHUB_ENV"
+
+      # Your build. Each line below is an example; keep the ones you use.
+      - run: npm ci
+      - run: pip install -r requirements.txt
+      - run: go build ./...
+      - run: cargo build --locked
+      - run: bundle install

@@ -1,13 +1,10 @@
 #!/bin/sh
-# Install $PKG==$VERSION with pip through the edge at $AIRLOCK_URL, naming
-# $AIRLOCK_IDENTITY (none if empty); print the installed version.
-# Configuration as in DESIGN §5.2.
+# Install $PKG==$VERSION with pip, configured by airlockctl ci env (an
+# index URL naming the identity); print the installed version.
 set -eu
-index="$AIRLOCK_URL/pypi/simple/"
-if [ -n "${AIRLOCK_IDENTITY:-}" ]; then
-  user=$(printf %s "$AIRLOCK_IDENTITY" | sed 's#/#%2F#g')
-  index="https://$user:x@${AIRLOCK_URL#https://}/pypi/simple/"
-fi
+AIRLOCK_ECOSYSTEM=pypi
+# shellcheck source=test/e2e/clients/airlock-env.sh
+. /clients/airlock-env.sh
 pip install --quiet --disable-pip-version-check --root-user-action=ignore --no-cache-dir \
-  --no-input --index-url "$index" "$PKG==$VERSION" >&2
+  --no-input "$PKG==$VERSION" >&2
 echo "AIRLOCK_E2E_INSTALLED=$(python -c "import importlib.metadata as m; print(m.version('$PKG'))")"
