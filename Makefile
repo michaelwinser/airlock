@@ -20,6 +20,12 @@ ALLOWED_LICENSES := MIT,BSD-2-Clause,BSD-3-Clause,Apache-2.0,ISC,MPL-2.0
 
 export CGO_ENABLED := 0
 
+# Put the toolchain go.mod selects (GOTOOLCHAIN=auto may switch to it) first
+# on PATH, so tools that run `go` themselves (govulncheck, go-licenses,
+# golangci-lint) see the same version as the build.
+GOROOT_BIN := $(shell $(GO) env GOROOT)/bin
+export PATH := $(GOROOT_BIN):$(PATH)
+
 .PHONY: all build test test-integration lint fmt fmt-check vet archtest \
         generate generate-check vuln licenses check tools clean help
 
