@@ -71,6 +71,8 @@ counter() {
 
 # install CLIENT PKG VERSION IDENTITY: install in a brand-new container (so
 # nothing is cached on the client side), naming IDENTITY (none if empty).
+# The container configures its client with `airlockctl ci env`, as a CI job
+# would (test/e2e/clients/airlock-env.sh).
 # Shows the last lines of the client's output and sets $installed to the
 # version it got; returns the client's status.
 install() {
@@ -80,7 +82,9 @@ install() {
     "$B" "$(client_cmd "$1" "$2" "$3")" "$X" "$D" "$as" "$X"
   out=$("${compose[@]}" run --rm --no-deps -e PKG="$2" -e VERSION="$3" -e AIRLOCK_IDENTITY="$4" \
     -e GONOSUMDB=fixtures.airlock.test "client-$1" 2>&1) || status=$?
-  install_output=$(grep -v -E 'AIRLOCK_E2E_INSTALLED|^ *Container |level=warning' <<<"$out" || true)
+  # The airlockctl line says what the container configured; the demo has
+  # already shown that, so leave room for the client's own output.
+  install_output=$(grep -v -E 'AIRLOCK_E2E_INSTALLED|^ *Container |level=warning|^airlockctl: ' <<<"$out" || true)
   tail -n "${INSTALL_LINES:-6}" <<<"$install_output" | _dim
   installed=$(sed -n 's/^AIRLOCK_E2E_INSTALLED=//p' <<<"$out" | tr -d '\r')
   return "$status"

@@ -38,6 +38,7 @@ make test-integration  # tests tagged `integration` (needs Docker)
 make e2e               # end-to-end scenarios against `make up`
 make demo M=0          # milestone acceptance demo (starts its own clean stack)
 make generate          # regenerate code from api/ and sqlc queries
+make build             # binaries into bin/; e.g. bin/airlockctl setup all --url https://localhost:8443 --project p (docs/ci.md)
 ```
 
 ## How to work

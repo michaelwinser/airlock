@@ -1,25 +1,24 @@
-// Command airlockctl is the Airlock command-line client.
-//
-// It is a placeholder until its roadmap milestone (docs/ROADMAP.md). Per
-// ARCH-LAYOUT-4, main contains wiring only.
+// Command airlockctl is the Airlock command-line client. Per
+// ARCH-LAYOUT-4, main contains wiring only; the commands are in
+// internal/ctl/cli.
 package main
 
 import (
-	"flag"
-	"fmt"
 	"os"
 
-	"github.com/michaelwinser/airlock/internal/shared/buildinfo"
+	"github.com/michaelwinser/airlock/internal/ctl/cli"
 )
 
 func main() {
-	version := flag.Bool("version", false, "print version and exit")
-	flag.Parse()
-	if *version {
-		// Nothing useful can be done if stdout is unwritable (CODE-ERR-1).
-		_, _ = fmt.Fprintln(os.Stdout, "airlockctl", buildinfo.Get())
-		return
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = "" // Commands that need it say so.
 	}
-	_, _ = fmt.Fprintln(os.Stderr, "airlockctl: not implemented yet; see docs/ROADMAP.md")
-	os.Exit(1)
+	os.Exit(cli.Run(os.Args[1:], cli.Env{
+		Stdout: os.Stdout,
+		Stderr: os.Stderr,
+		Lookup: os.LookupEnv,
+		Home:   home,
+		Getwd:  os.Getwd,
+	}))
 }
