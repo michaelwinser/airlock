@@ -76,6 +76,13 @@ func (g *Gateway) refuse(w http.ResponseWriter, outcome Outcome, requestID, eco,
 	if !ok { // Not reachable: every refusing outcome has a row. Fail closed.
 		rf = refusals[OutcomeUpstreamError]
 	}
+	status := rf.status
+	if eco == "npm" && status == http.StatusUnauthorized {
+		// npm replaces the body of any 401 with a canned "incorrect or
+		// missing password" message, but shows a 403's "error" field. npm
+		// sends its token unprompted, so it needs no 401 challenge.
+		status = http.StatusForbidden
+	}
 	if eco == "" {
 		eco = "<ecosystem>"
 	}
@@ -86,22 +93,22 @@ func (g *Gateway) refuse(w http.ResponseWriter, outcome Outcome, requestID, eco,
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
-	switch outcome {
-	case OutcomeNoIdentity, OutcomeInvalidIdentity:
+	switch {
+	case status == http.StatusUnauthorized:
 		// Cargo answers a 401 by retrying with its token; the challenge also
 		// lets interactive clients prompt.
 		h.Set("WWW-Authenticate", `Basic realm="airlock"`)
-	case OutcomeMethod:
+	case outcome == OutcomeMethod:
 		h.Set("Allow", "GET, HEAD")
 	}
 	if eco == "npm" {
 		h.Set("Content-Type", "application/json")
-		w.WriteHeader(rf.status)
+		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": msg}) // The client went away; nothing to do.
 		return
 	}
 	h.Set("Content-Type", "text/plain; charset=utf-8")
-	w.WriteHeader(rf.status)
+	w.WriteHeader(status)
 	//nolint:gosec // G705: a text/plain body with nosniff, never rendered as HTML.
 	_, _ = w.Write([]byte(strings.TrimSpace(msg) + "\n")) // The client went away; nothing to do.
 }

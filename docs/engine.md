@@ -22,7 +22,7 @@ The pin lives in [`third_party/engine/VERSION`](../third_party/engine/VERSION). 
 | Ecosystem handlers for npm, PyPI, Go, Cargo and RubyGems | README "Configuring Package Managers" | Serving and caching the day-one ecosystems | M0 |
 | `upstream.*` URLs and `upstream.allow_private_hosts` | configuration.md "Upstream Registries" | Pointing the engine at `test/fixtureregistry` in CI | M0 |
 | `/stats` | README "Stats Response" | e2e checks that a second install is served from cache | M0 |
-| `base_url` rewriting of artifact URLs | architecture.md "Request Flow" | Clients keep sending credentials to the same host (ADR-0011) | M1 |
+| `base_url` rewriting of artifact URLs | architecture.md "Request Flow" | Clients keep sending credentials to the same host (ADR-0011). `base_url` is set to the **edge's** public URL, so every download link leads back through the edge; verified for all five day-one clients (docs/ecosystems.md) | M1 |
 | JSONL access log | configuration.md "Access Log" | Usage events (M2) | M2 |
 | Denylist, cooldown, `proxy reload` | configuration.md "Version denylist", "Cooldown" | Enforcing decisions (M4) | M4 |
 | Scanner HTTP contract | configuration.md "Artifact Scanning" | Admission on first fetch (M4) | M4 |

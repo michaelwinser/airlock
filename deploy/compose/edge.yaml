@@ -1,0 +1,13 @@
+# airlock-edge configuration for the development stack. Keys are documented
+# in docs/configuration.md; compose.yaml overrides some with AIRLOCK_*.
+listen: ":8443"
+admin_listen: ":9090" # Inside the container; compose publishes it on host loopback only.
+tls:
+  cert_file: /etc/airlock/tls/tls.crt
+  key_file: /etc/airlock/tls/tls.key
+engine:
+  url: http://engine:8080
+identity:
+  allow_anonymous: false
+request_log:
+  path: /var/log/airlock/requests.jsonl

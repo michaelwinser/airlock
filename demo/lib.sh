@@ -52,7 +52,8 @@ show() {
 }
 
 _dim() {
-  grep -v -E '^ *(Container|Network|Volume) .*(Creat|Start|Stopp|Remov|Wait|Healthy|Running|Built|Recreat)' |
+  # Drop docker's progress chatter: container states and image build steps.
+  grep -v -E '^ *(Container|Network|Volume|Image) |^#[0-9]+ |^$' |
     sed "s/^/     $D/; s/\$/$X/" || true
 }
 

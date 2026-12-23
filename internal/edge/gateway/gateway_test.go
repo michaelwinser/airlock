@@ -291,7 +291,12 @@ func TestRefusals(t *testing.T) {
 func TestNPMRefusalIsJSON(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
-	_, raw := h.do(t, http.MethodGet, "/npm/left-pad", nil)
+	resp, raw := h.do(t, http.MethodGet, "/npm/left-pad", nil)
+	// npm hides 401 bodies behind a canned password message; a 403's
+	// "error" field is shown.
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("npm refusal status %d, want 403", resp.StatusCode)
+	}
 	var doc struct{ Error string }
 	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
 		t.Fatalf("npm refusal is not JSON: %v", err)
@@ -316,7 +321,7 @@ func TestAllowAnonymous(t *testing.T) {
 		t.Errorf("record %+v, want anonymous with no project", rec)
 	}
 	// Invalid credentials are still refused: they are a misconfiguration.
-	if resp, _ := h.do(t, http.MethodGet, "/npm/left-pad", auth("Bearer NotValid")); resp.StatusCode != 401 {
+	if resp, _ := h.do(t, http.MethodGet, "/gem/info/rake", basic("NotValid")); resp.StatusCode != 401 {
 		t.Errorf("invalid identity with AllowAnonymous: status %d, want 401", resp.StatusCode)
 	}
 }
