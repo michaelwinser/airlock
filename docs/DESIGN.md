@@ -150,8 +150,10 @@ The edge runs as a sidecar to the engine, in the same pod or host. Its subsystem
 
 **shipper**
 
-- Tails the engine access log and joins engine records to edge records. Until the engine propagates our request ID (§11, U2), the join uses time plus method plus path plus remote within a small window.
-- Produces **usage events**, appends them to a local **spool** (segmented append-only files with fsync, or embedded SQLite), and ships batches to `POST /v1/dataplane/events` with at-least-once delivery. Event IDs are ULIDs, so the control plane can deduplicate.
+- Tails the engine access log and joins engine records to edge records on the request ID, which the gateway sends as `X-Request-Id` and the engine logs as its `request_id` (§11, U2). A request with `upstream` records was a cache miss. A record whose engine line has not arrived within 5 s ships with `cache: unknown`.
+- Produces **usage events** for the artifacts the gateway forwarded (metadata requests are summarized later, as `usage.metadata.rollup`). The event ID is the request ID, a ULID, so the control plane can deduplicate.
+- Appends events to a local **spool**: segmented append-only JSON-lines files with fsync, at most 500 events per segment, sealed within 1 s. Each sealed segment is shipped to `POST /v1/dataplane/events` as one batch, oldest first, and removed only after a 200. Failures are retried with backoff (1 s to 30 s), so a control-plane outage loses nothing.
+- Never blocks the request path: a full in-memory queue or a full spool (`spool.max_bytes`) drops events and counts them. Events still waiting for their join, or not yet flushed (200 ms), are lost if the process dies; a clean shutdown spools them.
 
 ### 4.3 airlock-cp
 

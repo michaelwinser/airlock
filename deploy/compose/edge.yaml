@@ -7,6 +7,13 @@ tls:
   key_file: /etc/airlock/tls/tls.key
 engine:
   url: http://engine:8080
+  access_log: /var/lib/engine/access.jsonl # The engine's data volume, mounted read-only.
+control_plane:
+  url: https://cp:8444
+  token_file: /run/airlock/edge-token # Written by the edge-enroll service.
+  ca_file: /etc/airlock/tls/ca.crt
+spool:
+  dir: /var/lib/airlock/spool
 identity:
   allow_anonymous: false
 request_log:

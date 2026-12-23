@@ -21,6 +21,12 @@ Durations take Go syntax (`90s`, `2m`, `1h30m`) or whole days (`7d`).
 | `engine.url` | `http://127.0.0.1:8080` | The engine's internal address. No path. |
 | `engine.response_header_timeout` | `2m` | How long to wait for the engine to start answering. A cache miss includes the engine's upstream fetch, so keep it generous. Bodies then stream without a deadline. |
 | `engine.dial_timeout` | `5s` | Connection timeout to the engine. |
+| `engine.access_log` | none | The engine's access log (`PROXY_ACCESS_LOG_PATH`), read to learn whether each artifact was a cache hit or miss. The edge needs read access (same uid in the dev stack). It follows rotation and truncation. Empty: events say `cache: unknown`. |
+| `control_plane.url` | none | airlock-cp's URL, such as `https://cp:8444`: where usage events go. https, or http only to loopback. Empty: no events are shipped (logged at `WARN`). |
+| `control_plane.token_file` | none | File holding the edge's token, from `airlockctl edge token <edge> --out FILE`. Required with `control_plane.url`. |
+| `control_plane.ca_file` | none | PEM CA added to the system roots for the control plane's certificate. |
+| `spool.dir` | `/var/lib/airlock/spool` | Durable outbox for events the control plane has not accepted yet. Keep it on a persistent volume. |
+| `spool.max_bytes` | `1073741824` (1 GiB) | Spool size limit (at least 1 MiB). When full, new events are dropped and counted in `airlock_edge_events_total{result="dropped"}`; package requests are never held up. |
 | `identity.allow_anonymous` | `false` | Admit requests that name no project, recorded as anonymous. A rollout switch only; it is logged at `WARN` on startup. Requests with an invalid identity are refused regardless. |
 | `request_log.path` | `-` | File the request log is appended to, one JSON object per request; `-` is standard output. Application logs always go to standard error. |
 | `help_url` | the repository's `docs/ecosystems.md` | Link included in every refusal a client sees. |

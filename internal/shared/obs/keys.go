@@ -16,4 +16,6 @@ const (
 	KeyRevision   = "revision"
 	KeyErr        = "err"
 	KeyMigration  = "migration"
+	KeyFile       = "file"
+	KeyBatch      = "batch"
 )

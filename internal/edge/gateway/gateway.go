@@ -26,6 +26,11 @@ const (
 	HeaderRequest   = "X-Airlock-Request"
 	HeaderPrincipal = "X-Airlock-Principal"
 	headerPrefix    = "X-Airlock-"
+	// HeaderEngineRequest carries the request ID to the engine, which
+	// logs it as its own request_id: the shipper joins the engine's
+	// access log to the edge's records on it (docs/engine.md, U2). Any
+	// client-sent value is replaced.
+	HeaderEngineRequest = "X-Request-Id"
 )
 
 // Options configures a Gateway. All fields except AllowAnonymous are
@@ -186,6 +191,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, st *reqState) (i
 		}
 	}
 	out.Header.Set(HeaderRequest, st.id)
+	out.Header.Set(HeaderEngineRequest, st.id)
 	principal := identity.Anonymous
 	if !anonymous {
 		principal = who.String()

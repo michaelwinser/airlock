@@ -56,3 +56,47 @@ func TestValidateReportsEverything(t *testing.T) {
 		}
 	}
 }
+
+func TestControlPlane(t *testing.T) {
+	t.Parallel()
+	base := func() edgeconfig.Config {
+		c := edgeconfig.Default()
+		c.TLS.Disabled = true
+		return c
+	}
+	for name, tc := range map[string]struct {
+		cp    edgeconfig.ControlPlane
+		spool int64
+		want  string // "" for valid
+	}{
+		"off":               {edgeconfig.ControlPlane{}, 1 << 30, ""},
+		"https":             {edgeconfig.ControlPlane{URL: "https://cp:8444", TokenFile: "/t"}, 1 << 30, ""},
+		"loopback http":     {edgeconfig.ControlPlane{URL: "http://127.0.0.1:8444", TokenFile: "/t"}, 1 << 30, ""},
+		"plain http":        {edgeconfig.ControlPlane{URL: "http://cp:8444", TokenFile: "/t"}, 1 << 30, "must use https"},
+		"path":              {edgeconfig.ControlPlane{URL: "https://cp/v1", TokenFile: "/t"}, 1 << 30, "no path"},
+		"credentials":       {edgeconfig.ControlPlane{URL: "https://u:p@cp", TokenFile: "/t"}, 1 << 30, "no path or credentials"},
+		"no token":          {edgeconfig.ControlPlane{URL: "https://cp"}, 1 << 30, "token_file is required"},
+		"token without url": {edgeconfig.ControlPlane{TokenFile: "/t"}, 1 << 30, "without control_plane.url"},
+		"tiny spool":        {edgeconfig.ControlPlane{URL: "https://cp", TokenFile: "/t"}, 10, "spool.max_bytes"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := base()
+			c.ControlPlane, c.Spool.MaxBytes = tc.cp, tc.spool
+			err := c.Validate()
+			switch {
+			case tc.want == "" && err != nil:
+				t.Errorf("unexpected error %v", err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Errorf("error %v, want %q", err, tc.want)
+			}
+		})
+	}
+	c, err := edgeconfig.Load("", env(map[string]string{
+		"AIRLOCK_TLS_DISABLED": "true", "AIRLOCK_CONTROL_PLANE_URL": "https://cp:8444",
+		"AIRLOCK_CONTROL_PLANE_TOKEN_FILE": "/run/token", "AIRLOCK_ENGINE_ACCESS_LOG": "/data/access.jsonl",
+	}))
+	if err != nil || c.ControlPlane.TokenFile != "/run/token" || c.Engine.AccessLog != "/data/access.jsonl" {
+		t.Errorf("from environment: %+v (%v)", c.ControlPlane, err)
+	}
+}

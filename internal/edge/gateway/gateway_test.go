@@ -347,10 +347,13 @@ func TestStripsClientSentAirlockHeaders(t *testing.T) {
 	hdr.Set(gateway.HeaderRequest, "spoofed")
 	hdr.Set("X-Airlock-Other", "x")
 	hdr.Set("Proxy-Authorization", "Basic eDp5")
+	hdr.Set(gateway.HeaderEngineRequest, "spoofed")
 	_, _ = h.do(t, http.MethodGet, "/npm/left-pad", hdr)
 	in := h.engine.requests()[0]
-	if in.Header.Get(gateway.HeaderPrincipal) != "real" || in.Header.Get(gateway.HeaderRequest) != "req-1" {
-		t.Errorf("engine got principal %q request %q", in.Header.Get(gateway.HeaderPrincipal), in.Header.Get(gateway.HeaderRequest))
+	if in.Header.Get(gateway.HeaderPrincipal) != "real" || in.Header.Get(gateway.HeaderRequest) != "req-1" ||
+		in.Header.Values(gateway.HeaderEngineRequest)[0] != "req-1" || len(in.Header.Values(gateway.HeaderEngineRequest)) != 1 {
+		t.Errorf("engine got principal %q request %q engine request %q", in.Header.Get(gateway.HeaderPrincipal),
+			in.Header.Get(gateway.HeaderRequest), in.Header.Values(gateway.HeaderEngineRequest))
 	}
 	if in.Header.Get("X-Airlock-Other") != "" || in.Header.Get("Proxy-Authorization") != "" {
 		t.Errorf("client headers reached the engine: %v", in.Header)

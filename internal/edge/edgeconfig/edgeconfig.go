@@ -24,6 +24,10 @@ type Config struct {
 	Engine      Engine     `yaml:"engine"`
 	Identity    Identity   `yaml:"identity"`
 	RequestLog  RequestLog `yaml:"request_log"`
+	// ControlPlane is where usage events go. With no URL, the edge ships
+	// nothing: requests are only in the request log.
+	ControlPlane ControlPlane `yaml:"control_plane"`
+	Spool        Spool        `yaml:"spool"`
 	// HelpURL is linked from every refusal a client sees.
 	HelpURL string `yaml:"help_url"`
 }
@@ -45,6 +49,26 @@ type Engine struct {
 	// is generous; bodies then stream without a deadline.
 	ResponseHeaderTimeout config.Duration `yaml:"response_header_timeout"`
 	DialTimeout           config.Duration `yaml:"dial_timeout"`
+	// AccessLog is the engine's JSON-lines access log
+	// (PROXY_ACCESS_LOG_PATH), read to learn which requests were cache
+	// hits. Empty means hits and misses are recorded as unknown.
+	AccessLog string `yaml:"access_log"`
+}
+
+// ControlPlane is how the edge reaches airlock-cp.
+type ControlPlane struct {
+	URL string `yaml:"url"`
+	// TokenFile holds the edge's token (airlockctl edge token --out).
+	TokenFile string `yaml:"token_file"`
+	// CAFile adds a CA to the system roots for the control plane's
+	// certificate.
+	CAFile string `yaml:"ca_file"`
+}
+
+// Spool is the edge's durable outbox for usage events.
+type Spool struct {
+	Dir      string `yaml:"dir"`
+	MaxBytes int64  `yaml:"max_bytes"`
 }
 
 // Identity holds the asserted-identity options (DESIGN §5.1).
@@ -71,6 +95,7 @@ func Default() Config {
 			DialTimeout:           config.Duration(5 * time.Second),
 		},
 		RequestLog: RequestLog{Path: "-"},
+		Spool:      Spool{Dir: "/var/lib/airlock/spool", MaxBytes: 1 << 30},
 		HelpURL:    "https://github.com/michaelwinser/airlock/blob/main/docs/ecosystems.md",
 	}
 }
@@ -95,6 +120,7 @@ func (c Config) Validate() error {
 	c.validateListeners(bad)
 	c.validateTLS(bad)
 	c.validateEngine(bad)
+	c.validateControlPlane(bad)
 	if c.RequestLog.Path == "" {
 		bad(`request_log.path is empty (use "-" for standard output)`)
 	}
@@ -136,4 +162,41 @@ func (c Config) validateEngine(bad reporter) {
 	if c.Engine.ResponseHeaderTimeout <= 0 || c.Engine.DialTimeout <= 0 {
 		bad("engine timeouts must be positive")
 	}
+}
+
+// minSpool keeps the spool above one segment's worth of events.
+const minSpool = 1 << 20
+
+func (c Config) validateControlPlane(bad reporter) {
+	cp := c.ControlPlane
+	if cp.URL == "" {
+		if cp.TokenFile != "" || cp.CAFile != "" {
+			bad("control_plane.token_file or ca_file is set without control_plane.url")
+		}
+		return
+	}
+	u, err := url.Parse(cp.URL)
+	switch {
+	case err != nil || u.Host == "" || (u.Path != "" && u.Path != "/") || u.User != nil:
+		bad("control_plane.url %q must be an https URL with no path or credentials", cp.URL)
+	case u.Scheme != "https" && (u.Scheme != "http" || !isLoopback(u.Hostname())):
+		bad("control_plane.url %q must use https (http only to loopback): the edge token crosses it", cp.URL)
+	}
+	if cp.TokenFile == "" {
+		bad("control_plane.token_file is required with control_plane.url (airlockctl edge token --out)")
+	}
+	if c.Spool.Dir == "" {
+		bad("spool.dir is empty")
+	}
+	if c.Spool.MaxBytes < minSpool {
+		bad("spool.max_bytes %d is below %d", c.Spool.MaxBytes, minSpool)
+	}
+}
+
+func isLoopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

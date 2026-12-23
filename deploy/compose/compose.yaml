@@ -72,6 +72,9 @@ services:
       PROXY_DATABASE_DRIVER: postgres
       PROXY_DATABASE_URL: postgres://airlock:airlock@postgres:5432/engine?sslmode=disable
       PROXY_STORAGE_URL: file:///data/cache
+      # The edge reads this (read-only, same uid) to learn cache hits and
+      # misses. Development only: production rotates it.
+      PROXY_ACCESS_LOG_PATH: /data/access.jsonl
     volumes:
       - enginedata:/data
     # Published on loopback so the e2e suite and demos can read the engine's
@@ -85,6 +88,32 @@ services:
       start_period: 5s
       retries: 20
 
+  # Adds the development edge to the control plane and writes its token,
+  # once: the token persists in the edgesecrets volume (make reset clears
+  # it with the database).
+  edge-enroll:
+    image: alpine:3.22
+    depends_on:
+      cp:
+        condition: service_healthy
+    environment:
+      AIRLOCK_SERVER: https://cp:8444
+      AIRLOCK_TOKEN: ${AIRLOCK_ADMIN_TOKEN:-dev-admin-token-0123456789abcdef} # Development only.
+      AIRLOCK_CA_FILE: /certs/ca.crt
+    volumes:
+      - ./.bin/airlockctl:/usr/local/bin/airlockctl:ro
+      - ./.certs/ca.crt:/certs/ca.crt:ro
+      - edgesecrets:/run/airlock
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        set -e
+        if [ -s /run/airlock/edge-token ]; then exit 0; fi
+        airlockctl edge create dev-edge || true
+        airlockctl edge token dev-edge --out /run/airlock/edge-token
+        chown 1000:1000 /run/airlock/edge-token
+    restart: "no"
+
   edge:
     build:
       context: ../..
@@ -92,6 +121,8 @@ services:
     depends_on:
       engine:
         condition: service_healthy
+      edge-enroll:
+        condition: service_completed_successfully
     command: ["-config", "/etc/airlock/edge.yaml"]
     environment:
       AIRLOCK_LISTEN: ":${AIRLOCK_PORT:-8443}"
@@ -100,6 +131,9 @@ services:
       - ./edge.yaml:/etc/airlock/edge.yaml:ro
       - ./.certs:/etc/airlock/tls:ro
       - edgelog:/var/log/airlock
+      - edgespool:/var/lib/airlock
+      - edgesecrets:/run/airlock:ro
+      - enginedata:/var/lib/engine:ro
     ports:
       - "127.0.0.1:${AIRLOCK_PORT:-8443}:${AIRLOCK_PORT:-8443}"
       - "127.0.0.1:${AIRLOCK_ADMIN_PORT:-9090}:9090"
@@ -159,3 +193,5 @@ volumes:
   pgdata:
   enginedata:
   edgelog:
+  edgespool:
+  edgesecrets:

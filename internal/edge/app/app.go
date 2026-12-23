@@ -7,11 +7,17 @@
 // response byte engine.response_header_timeout, readiness check 3 s
 // (ARCH-FAIL-1). Failure: client requests fail closed with a 502 from the
 // gateway; /readyz reports 503.
+//
+// Outbound dependency, when control_plane.url is set: airlock-cp, for
+// usage events, never on the request path (ARCH-PLANE-1). Timeout 30 s per
+// delivery. Failure: events wait in the spool and are retried with backoff;
+// client requests are unaffected.
 package app
 
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +26,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -30,9 +37,12 @@ import (
 	"github.com/michaelwinser/airlock/internal/edge/classify/builtin"
 	"github.com/michaelwinser/airlock/internal/edge/edgeconfig"
 	"github.com/michaelwinser/airlock/internal/edge/gateway"
+	"github.com/michaelwinser/airlock/internal/edge/shipper"
+	"github.com/michaelwinser/airlock/internal/edge/spool"
 	"github.com/michaelwinser/airlock/internal/shared/clock"
 	"github.com/michaelwinser/airlock/internal/shared/id"
 	"github.com/michaelwinser/airlock/internal/shared/obs"
+	"github.com/michaelwinser/airlock/internal/shared/secret"
 )
 
 // shutdownGrace is how long in-flight requests get to finish on shutdown.
@@ -65,9 +75,17 @@ func Run(ctx context.Context, opts Options) error {
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	transport := engineTransport(cfg.Engine)
+	ship, err := newShipper(cfg, opts, reg)
+	if err != nil {
+		return err
+	}
+	sinks := multiSink{gateway.NewJSONLog(reqLog)}
+	if ship != nil {
+		sinks = append(sinks, ship)
+	}
 	gw, err := gateway.New(gateway.Options{
 		Engine: engineURL, Transport: transport, AllowAnonymous: cfg.Identity.AllowAnonymous,
-		HelpURL: cfg.HelpURL, Classifiers: builtin.Registry(), Requests: gateway.NewJSONLog(reqLog), Log: opts.Log,
+		HelpURL: cfg.HelpURL, Classifiers: builtin.Registry(), Requests: sinks, Log: opts.Log,
 		Clock: opts.Clock, IDs: id.NewULID(opts.Clock), Metrics: reg,
 	})
 	if err != nil {
@@ -97,6 +115,7 @@ func Run(ctx context.Context, opts Options) error {
 		newServer(adminMux(reg, engineURL, transport), opts.Log, false),
 	}
 	listeners := []net.Listener{public, admin}
+	defer startShipping(ctx, ship)()
 	g, gctx := errgroup.WithContext(ctx)
 	for i, srv := range servers {
 		g.Go(func() error {
@@ -229,4 +248,84 @@ func openRequestLog(path string, stdout io.Writer) (io.Writer, func(), error) {
 		return nil, nil, fmt.Errorf("open request log: %w", err)
 	}
 	return f, func() { _ = f.Close() }, nil // Closed at exit; writes were already reported.
+}
+
+// multiSink writes each record to every sink.
+type multiSink []gateway.RecordSink
+
+func (m multiSink) Write(rec gateway.Record) error {
+	var errs []error
+	for _, s := range m {
+		if err := s.Write(rec); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// startShipping runs ship, if any, and returns the function that stops
+// it. The shipper outlives the servers (Run defers the stop), so that
+// requests finishing during shutdown still reach the spool.
+func startShipping(ctx context.Context, ship *shipper.Shipper) (stop func()) {
+	if ship == nil {
+		return func() {}
+	}
+	shipCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ship.Run(shipCtx)
+	}()
+	return func() { cancel(); <-done }
+}
+
+// newShipper builds the shipper, or returns nil when no control plane is
+// configured.
+func newShipper(cfg edgeconfig.Config, opts Options, reg prometheus.Registerer) (*shipper.Shipper, error) {
+	cp := cfg.ControlPlane
+	if cp.URL == "" {
+		opts.Log.Warn("no control_plane.url: usage is recorded only in the request log")
+		return nil, nil
+	}
+	raw, err := os.ReadFile(cp.TokenFile)
+	if err != nil {
+		return nil, fmt.Errorf("read control_plane.token_file: %w", err)
+	}
+	token := strings.TrimSpace(string(raw))
+	if token == "" {
+		return nil, fmt.Errorf("control_plane.token_file %s is empty: issue a token with airlockctl edge token --out", cp.TokenFile)
+	}
+	roots, err := x509.SystemCertPool()
+	if err != nil {
+		roots = x509.NewCertPool()
+	}
+	if cp.CAFile != "" {
+		pem, err := os.ReadFile(cp.CAFile)
+		if err != nil {
+			return nil, fmt.Errorf("read control_plane.ca_file: %w", err)
+		}
+		if !roots.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("control_plane.ca_file %s holds no PEM certificates", cp.CAFile)
+		}
+	}
+	client := &http.Client{Transport: &http.Transport{
+		Proxy:               http.ProxyFromEnvironment,
+		TLSClientConfig:     &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
+		DialContext:         (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
+		TLSHandshakeTimeout: 5 * time.Second,
+		IdleConnTimeout:     90 * time.Second,
+	}}
+	sender, err := shipper.NewHTTPSender(strings.TrimSuffix(cp.URL, "/"), client, secret.New(token))
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Already says what failed.
+	}
+	sp, err := spool.Open(spool.Options{
+		Dir: cfg.Spool.Dir, MaxBytes: cfg.Spool.MaxBytes, MaxRecords: shipper.MaxBatch, IDs: id.NewULID(opts.Clock),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("open spool: %w", err)
+	}
+	return shipper.New(shipper.Options{
+		Spool: sp, Sender: sender, EngineLog: cfg.Engine.AccessLog, Clock: opts.Clock, Log: opts.Log, Metrics: reg,
+	}), nil
 }
