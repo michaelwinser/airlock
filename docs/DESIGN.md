@@ -128,7 +128,8 @@ The edge runs as a sidecar to the engine, in the same pod or host. Its subsystem
 
 - An HTTP reverse proxy (`net/http/httputil`) in front of the engine. It terminates TLS, or sits behind an ingress.
 - Extracts the identity from every request (§5) and rejects requests that carry none (FR-2.1). In v1, identities are asserted, not verified.
-- Strips client credentials and adds `X-Airlock-Principal` (opaque principal ID) and `X-Airlock-Request` (ULID) before forwarding.
+- Strips client credentials and any client-sent `X-Airlock-*` headers, and adds `X-Airlock-Principal` and `X-Airlock-Request` (ULID) before forwarding. In the asserted stage the principal is the identity string (`anonymous:` for admitted anonymous requests); it becomes an opaque principal ID once projects are registered (M2).
+- Admits only GET and HEAD, on an allowlist of ecosystem path prefixes (ARCH-SEC-3).
 - **Classifies** the request as metadata, artifact or other, with ecosystem, package URL, version and filename where derivable. Classifiers are per ecosystem and start with the day-one set: Go, Cargo, PyPI, RubyGems and npm. They are table-driven, with conformance tests.
 - Applies **identity-aware checks** for artifact requests, which the engine cannot do. In v1 these are the rollout allow-anonymous switch and the optional "registered projects only" check. Per-project rules (FR-4.12) come later.
 - Rewrites the Cargo `config.json` to add `auth-required: true`, so Cargo sends its identity (§5.2).
@@ -208,9 +209,11 @@ The edge's public URL is `https://airlock.example` below. The engine's `base_url
 |---|---|---|---|
 | npm (npm/pnpm/yarn) | `.npmrc`: `registry=https://airlock.example/npm/` and `//airlock.example/npm/:_authToken=payments-api~${RUN}` | `Authorization: Bearer <identity>` | npm sends the token for tarball URLs under the same path prefix, which the engine's rewrite guarantees. |
 | PyPI (pip/uv/poetry) | `PIP_INDEX_URL=https://payments-api~${RUN}:x@airlock.example/pypi/simple/` | Basic | pip reuses credentials per host for file downloads. Use `index-url`, never `extra-index-url`, to avoid public fallback. |
-| Go | `GOPROXY=https://airlock.example/go` (**no** `,direct`), `GOFLAGS=-mod=mod`, and `.netrc`: `machine airlock.example login payments-api~${RUN} password x` | Basic | Omitting `,direct` and setting `GONOSUMDB`/`GOPRIVATE` only for first-party modules prevents bypass. The engine also serves the checksum DB. |
-| Cargo | `.cargo/config.toml`: `[source.crates-io] replace-with = "airlock"`, `[registries.airlock] index = "sparse+https://airlock.example/cargo/"`, `[registry] global-credential-providers = ["cargo:token"]`, plus `CARGO_REGISTRIES_AIRLOCK_TOKEN=payments-api~${RUN}` | `Authorization: <identity>` | Cargo sends the token only if the registry's `config.json` sets `auth-required: true`. The edge adds that field (§4.2), or the engine does once U5 lands. |
+| Go | `GOPROXY=https://airlock.example/go` (**no** `,direct`), `GOFLAGS=-mod=mod`, and `.netrc`: `machine airlock.example login payments-api~${RUN} password x` | Basic | Omitting `,direct` and setting `GONOSUMDB`/`GOPRIVATE` only for first-party modules prevents bypass. The engine also serves the checksum DB. Go sends credentials **only over HTTPS**, and the `.netrc` `machine` must include any non-443 port, so the edge always serves TLS, also in development. |
+| Cargo | `.cargo/config.toml`: `[source.crates-io] replace-with = "airlock"`, `[source.airlock] registry = "sparse+https://airlock.example/cargo/"`, `[registries.airlock] index = "sparse+https://airlock.example/cargo/"`, `[registry] global-credential-providers = ["cargo:token"]`, plus `CARGO_REGISTRIES_AIRLOCK_TOKEN=payments-api~${RUN}` | `Authorization: <identity>` | Cargo sends the token only if the registry's `config.json` sets `auth-required: true`. The edge adds that field (§4.2), or the engine does once U5 lands. Cargo first fetches `config.json` without a token and retries after the edge's 401. |
 | RubyGems (Bundler/gem) | `bundle config set --global mirror.https://rubygems.org https://airlock.example/gem` and `bundle config set --global airlock.example payments-api~${RUN}:x` (or `BUNDLE_AIRLOCK__EXAMPLE=payments-api~${RUN}:x`) | Basic | Bundler sends host credentials for gem downloads on the same host. |
+
+Observed client behaviour, including what each client sends on artifact downloads, is recorded in [ecosystems.md](ecosystems.md).
 
 `airlockctl setup <ecosystem> --project P [--build B]` prints these snippets. `airlockctl ci env` emits them as environment variables for a CI step. A CI pipeline template in `deploy/examples/` sets them once for all jobs.
 
