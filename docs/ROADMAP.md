@@ -19,7 +19,7 @@ These decisions are recorded in PRD §12.
 
 ## Operating rules (apply to every milestone)
 
-1. **Always working.** `main` always builds, passes tests and passes the e2e suite. `make up` always gives a working stack. Each milestone ends with a demo scenario automated in `test/e2e/`.
+1. **Always working.** `main` always builds, passes tests and passes the e2e suite. `make up` always gives a working stack. Each milestone ends with its exit criteria automated in `test/e2e/` and an acceptance demo (rule 9).
 2. **Thin vertical slices.** Each milestone delivers a user-visible capability end to end: data plane, then control plane, then CLI. Nothing is built "for later" without a consumer in the same milestone.
 3. **Monitor before enforce.** Any new blocking behaviour ships first in monitor mode and is switched on by configuration.
 4. **Forward-compatible interfaces.**
@@ -30,6 +30,14 @@ These decisions are recorded in PRD §12.
 6. **Docs move with code.** Update DESIGN.md where reality diverged, add an ADR for each new decision, and keep `docs/ecosystems.md` current (from M2).
 7. **Agent-sized work.** Milestones are broken into issues of at most about 500 lines of change, each with a written acceptance test.
 8. **All five day-one ecosystems in every e2e scenario** unless a milestone says otherwise. Gaps are recorded in `docs/ecosystems.md`, not silently skipped.
+9. **Accepted by demo.** The project owner accepts a milestone by running `demo/mN.sh` and watching it, not by reading code. The demo:
+   - says in plain language what the milestone promises, then shows it working through the real interfaces (package clients, `airlockctl`, the API, the UI), never test internals;
+   - checks each claim as it goes and ends with a pass/fail summary, exiting non-zero on any failure;
+   - starts from a clean stack, and keeps the stack running afterwards with suggestions for trying it by hand;
+   - keeps the settings worth changing (packages, projects, policies) at the top of the script;
+   - runs against the public registries by default, and in CI on the fixture registry (`DEMO_UPSTREAM=fixtures`). Earlier milestones' demos stay in CI and must keep passing.
+
+   The demo is written with the milestone's first slice and grows with it; a milestone is not done until it passes. See [demo/README.md](../demo/README.md).
 
 Sizes are relative: S ≈ 1 week, M ≈ 2–3 weeks, L ≈ 4+ weeks. They assume agent-driven implementation with human review.
 
@@ -55,6 +63,7 @@ Sizes are relative: S ≈ 1 week, M ≈ 2–3 weeks, L ≈ 4+ weeks. They assume
 
 **Exit criteria**
 - `make up && make e2e` passes locally and in CI for all five ecosystems.
+- `demo/m0.sh` (rule 9) shows the installs, the upstream fetch and the cache hit, and passes.
 - On a second install from an empty client cache, the engine's artifact cache-hit counters (`/metrics`) rise and its miss counters do not.
 
 **Value:** CI can already point at a caching proxy.

@@ -5,6 +5,6 @@
 // Environment:
 //
 //	E2E_UPSTREAM    fixtures (default) or public; must match the stack's mode
-//	E2E_ENGINE_URL  engine URL reachable from the host (default http://127.0.0.1:8080)
+//	E2E_ENGINE_URL  engine URL reachable from the host (default http://127.0.0.1:$AIRLOCK_ENGINE_PORT, port 8080)
 //	ENGINE_IMAGE    set by make; docker compose needs it to parse the stack
 package e2e

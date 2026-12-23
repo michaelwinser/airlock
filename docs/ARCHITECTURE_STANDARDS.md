@@ -167,6 +167,7 @@ docs/                    PRD, DESIGN, ROADMAP, standards, adr/, engine.md, ecosy
 | ARCH-TEST-3 | The engine contract suite (`third_party/engine/contract`) pins how Airlock depends on engine behaviour: the scanner contract, reload, access-log fields, denylist and cooldown effects, and the URL rewrite that preserves credentials. It runs on every engine version change. |
 | ARCH-TEST-4 | Control-plane code is tested against real PostgreSQL, never a mock database. |
 | ARCH-TEST-5 | Cross-plane compatibility tests run the current edge against the previous control plane, and the reverse (from M4). |
+| ARCH-TEST-6 | Each milestone has an acceptance demo, `demo/mN.sh` (ROADMAP operating rule 9, `demo/README.md`). It exercises the milestone through real interfaces only, checks every claim it makes, and runs in CI on fixtures. Demos of earlier milestones are kept passing. |
 
 ## 10. Configuration
 

@@ -21,22 +21,27 @@ services:
       timeout: 3s
       retries: 30
 
+  # The engine's address is http://127.0.0.1:$AIRLOCK_ENGINE_PORT both on the
+  # host and inside the client containers (which share its network
+  # namespace). One address matters: the engine rewrites download links to
+  # its base URL, so that URL must work for every client.
   engine:
     image: ${ENGINE_IMAGE:?run via make, which reads third_party/engine/VERSION}
     depends_on:
       postgres:
         condition: service_healthy
     environment:
-      PROXY_BASE_URL: http://engine:8080
+      PROXY_LISTEN: ":${AIRLOCK_ENGINE_PORT:-8080}"
+      PROXY_BASE_URL: http://127.0.0.1:${AIRLOCK_ENGINE_PORT:-8080}
       PROXY_DATABASE_DRIVER: postgres
       PROXY_DATABASE_URL: postgres://airlock:airlock@postgres:5432/engine?sslmode=disable
       PROXY_STORAGE_URL: file:///data/cache
     volumes:
       - enginedata:/data
     ports:
-      - "127.0.0.1:${AIRLOCK_ENGINE_PORT:-8080}:8080"
+      - "127.0.0.1:${AIRLOCK_ENGINE_PORT:-8080}:${AIRLOCK_ENGINE_PORT:-8080}"
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:${AIRLOCK_ENGINE_PORT:-8080}/health"]
       interval: 3s
       timeout: 11s
       start_period: 5s
@@ -47,8 +52,9 @@ services:
   client-npm:
     image: node:22-alpine
     profiles: [clients]
+    network_mode: &engine-net "service:engine"
     environment: &client-env
-      AIRLOCK_URL: http://engine:8080
+      AIRLOCK_URL: http://127.0.0.1:${AIRLOCK_ENGINE_PORT:-8080}
       PKG: ${PKG:-}
       VERSION: ${VERSION:-}
       GONOSUMDB: ${GONOSUMDB:-}
@@ -58,24 +64,28 @@ services:
   client-pypi:
     image: python:3.13-alpine
     profiles: [clients]
+    network_mode: *engine-net
     environment: *client-env
     volumes: *client-scripts
     entrypoint: ["sh", "/clients/pypi.sh"]
   client-golang:
     image: golang:1.27-alpine
     profiles: [clients]
+    network_mode: *engine-net
     environment: *client-env
     volumes: *client-scripts
     entrypoint: ["sh", "/clients/golang.sh"]
   client-cargo:
     image: rust:1-alpine
     profiles: [clients]
+    network_mode: *engine-net
     environment: *client-env
     volumes: *client-scripts
     entrypoint: ["sh", "/clients/cargo.sh"]
   client-gem:
     image: ruby:3.4-alpine
     profiles: [clients]
+    network_mode: *engine-net
     environment: *client-env
     volumes: *client-scripts
     entrypoint: ["sh", "/clients/gem.sh"]
