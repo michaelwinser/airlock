@@ -1,0 +1,80 @@
+-- Bulk statements take parallel arrays, one element per row, so that a
+-- batch of events is one round trip. Several unnest calls in one select
+-- list are zipped by PostgreSQL. Callers pre-aggregate rollup rows, so no
+-- statement touches a row twice, and sort them, so that concurrent
+-- batches lock rows in the same order.
+
+-- name: InsertEvents :many
+-- Returns the events that were new: the rest are redeliveries.
+INSERT INTO ledger.usage_events (
+    id, at, received_at, edge_id, identity, project_id, build_id, ecosystem, kind,
+    purl, version, version_id, filename, status, cache, bytes, duration_ms,
+    source_ip, user_agent, request_id)
+SELECT e.id, e.at, sqlc.arg(received_at)::timestamptz, sqlc.arg(edge_id)::uuid, e.identity, e.project_id, e.build_id,
+    e.ecosystem, e.kind, e.purl, e.version, NULLIF(e.version_id, 0), e.filename, e.status, e.cache, e.bytes,
+    e.duration_ms, NULLIF(e.source_ip, '')::inet, e.user_agent, e.request_id
+FROM (SELECT
+    unnest(sqlc.arg(ids)::uuid[]) AS id,
+    unnest(sqlc.arg(ats)::timestamptz[]) AS at,
+    unnest(sqlc.arg(identities)::text[]) AS identity,
+    unnest(sqlc.arg(project_ids)::uuid[]) AS project_id,
+    unnest(sqlc.arg(build_ids)::uuid[]) AS build_id,
+    unnest(sqlc.arg(ecosystems)::text[]) AS ecosystem,
+    unnest(sqlc.arg(kinds)::text[]) AS kind,
+    unnest(sqlc.arg(purls)::text[]) AS purl,
+    unnest(sqlc.arg(versions)::text[]) AS version,
+    unnest(sqlc.arg(version_ids)::bigint[]) AS version_id, -- 0 for none
+    unnest(sqlc.arg(filenames)::text[]) AS filename,
+    unnest(sqlc.arg(statuses)::integer[]) AS status,
+    unnest(sqlc.arg(caches)::text[]) AS cache,
+    unnest(sqlc.arg(byte_counts)::bigint[]) AS bytes,
+    unnest(sqlc.arg(durations)::bigint[]) AS duration_ms,
+    unnest(sqlc.arg(source_ips)::text[]) AS source_ip,
+    unnest(sqlc.arg(user_agents)::text[]) AS user_agent,
+    unnest(sqlc.arg(request_ids)::text[]) AS request_id
+) AS e
+ON CONFLICT (id, at) DO NOTHING
+RETURNING id;
+
+-- name: AddDaily :exec
+INSERT INTO ledger.usage_daily (day, project_id, version_id, count, bytes)
+SELECT unnest(sqlc.arg(days)::date[]), unnest(sqlc.arg(project_ids)::uuid[]), unnest(sqlc.arg(version_ids)::bigint[]),
+       unnest(sqlc.arg(counts)::bigint[]), unnest(sqlc.arg(byte_counts)::bigint[])
+ON CONFLICT (day, project_id, version_id) DO UPDATE SET
+    count = ledger.usage_daily.count + EXCLUDED.count,
+    bytes = ledger.usage_daily.bytes + EXCLUDED.bytes;
+
+-- name: AddSummary :exec
+INSERT INTO ledger.usage_summary (project_id, version_id, first_seen, last_seen, build_count, last_build_id)
+SELECT unnest(sqlc.arg(project_ids)::uuid[]), unnest(sqlc.arg(version_ids)::bigint[]),
+       unnest(sqlc.arg(firsts)::timestamptz[]), unnest(sqlc.arg(lasts)::timestamptz[]),
+       unnest(sqlc.arg(new_builds)::bigint[]), unnest(sqlc.arg(last_build_ids)::uuid[])
+ON CONFLICT (project_id, version_id) DO UPDATE SET
+    first_seen = least(ledger.usage_summary.first_seen, EXCLUDED.first_seen),
+    last_seen = greatest(ledger.usage_summary.last_seen, EXCLUDED.last_seen),
+    build_count = ledger.usage_summary.build_count + EXCLUDED.build_count,
+    last_build_id = CASE
+        WHEN EXCLUDED.last_build_id IS NOT NULL AND EXCLUDED.last_seen >= ledger.usage_summary.last_seen
+        THEN EXCLUDED.last_build_id ELSE ledger.usage_summary.last_build_id END;
+
+-- name: EnsureManifests :exec
+-- Creates empty manifests for new builds, so that LockManifests has a row
+-- to lock for every build even when two batches see a build first.
+INSERT INTO ledger.build_manifests (build_id, project_id, version_ids, first_at, last_at)
+SELECT m.b, m.p, '{}', m.a, m.a
+FROM (SELECT unnest(sqlc.arg(build_ids)::uuid[]) AS b, unnest(sqlc.arg(project_ids)::uuid[]) AS p,
+             unnest(sqlc.arg(ats)::timestamptz[]) AS a) AS m
+ON CONFLICT (build_id) DO NOTHING;
+
+-- name: LockManifests :many
+SELECT build_id, version_ids FROM ledger.build_manifests
+WHERE build_id = ANY(sqlc.arg(build_ids)::uuid[])
+ORDER BY build_id
+FOR UPDATE;
+
+-- name: UpdateManifest :batchexec
+UPDATE ledger.build_manifests SET
+    version_ids = sqlc.arg(version_ids)::bigint[],
+    first_at = least(first_at, sqlc.arg(first_at)::timestamptz),
+    last_at = greatest(last_at, sqlc.arg(last_at)::timestamptz)
+WHERE build_id = sqlc.arg(build_id)::uuid;

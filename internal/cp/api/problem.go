@@ -9,6 +9,7 @@ import (
 
 	gen "github.com/michaelwinser/airlock/api"
 	"github.com/michaelwinser/airlock/internal/cp/identity"
+	"github.com/michaelwinser/airlock/internal/cp/ledger"
 	"github.com/michaelwinser/airlock/internal/shared/obs"
 )
 
@@ -29,6 +30,7 @@ var (
 	kindNotFound     = kind{"not-found", "Not found", http.StatusNotFound}
 	kindBadRequest   = kind{"bad-request", "Invalid request", http.StatusBadRequest}
 	kindConflict     = kind{"conflict", "Already exists", http.StatusConflict}
+	kindForbidden    = kind{"forbidden", "Forbidden", http.StatusForbidden}
 	kindUnavailable  = kind{"unavailable", "Control plane temporarily unavailable", http.StatusServiceUnavailable}
 	kindInternal     = kind{"internal", "Internal error", http.StatusInternalServerError}
 )
@@ -43,8 +45,12 @@ func classify(err error) (kind, string) {
 	switch {
 	case errors.Is(err, errUnauthorized):
 		return kindUnauthorized, err.Error()
+	case errors.Is(err, errForbidden):
+		return kindForbidden, err.Error()
 	case errors.As(err, &bad):
 		return kindBadRequest, bad.Error()
+	case errors.Is(err, ledger.ErrTooLarge):
+		return kindBadRequest, err.Error()
 	case errors.Is(err, identity.ErrInvalid):
 		return kindBadRequest, err.Error()
 	case errors.Is(err, identity.ErrNotFound):

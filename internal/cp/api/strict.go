@@ -21,6 +21,14 @@ var strictBodies = map[string]reflect.Type{
 	"POST /v1/edges":    reflect.TypeFor[gen.CreateEdgeJSONRequestBody](),
 }
 
+// lenientBodies are operations whose bodies may carry fields this
+// version does not know: the data plane's, since a newer edge may add
+// optional fields (ARCH-API-4). TestStrictBodies checks that every
+// operation with a body is in exactly one of the two tables.
+var lenientBodies = map[string]bool{
+	"POST /v1/dataplane/events": true,
+}
+
 // strictJSON decodes the body of a listed operation into its type with
 // unknown fields disallowed, then hands the same bytes on. It runs as a
 // per-route middleware, after routing has set r.Pattern.

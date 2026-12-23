@@ -68,6 +68,26 @@ type EdgeToken struct {
 	Token string `json:"token"`
 }
 
+// EventBatch defines model for EventBatch.
+type EventBatch struct {
+	// BatchId A ULID the edge chose, for logs; idempotency is per event.
+	BatchId string       `json:"batch_id"`
+	Events  []UsageEvent `json:"events"`
+
+	// Schema The event schema version. Must be airlock.events/v1.
+	Schema string `json:"schema"`
+}
+
+// IngestResult defines model for IngestResult.
+type IngestResult struct {
+	// Accepted Events recorded now.
+	Accepted int `json:"accepted"`
+
+	// Duplicates Events recorded by an earlier delivery.
+	Duplicates int         `json:"duplicates"`
+	Rejected   []Rejection `json:"rejected"`
+}
+
 // Problem An RFC 9457 problem. `type` is stable per error kind (docs/api.md).
 type Problem struct {
 	// Detail What went wrong in this case.
@@ -110,12 +130,57 @@ type ProjectList struct {
 	NextCursor *string `json:"next_cursor,omitempty"`
 }
 
+// Rejection defines model for Rejection.
+type Rejection struct {
+	Id     string `json:"id"`
+	Reason string `json:"reason"`
+}
+
 // Status defines model for Status.
 type Status struct {
 	Database DatabaseStatus `json:"database"`
 
 	// Version airlock-cp build version.
 	Version string `json:"version"`
+}
+
+// UsageEvent One request the edge served (type usage.artifact).
+type UsageEvent struct {
+	// At When the edge served the request.
+	At    time.Time `json:"at"`
+	Bytes int64     `json:"bytes"`
+
+	// Cache hit, miss or unknown: whether the engine fetched upstream.
+	Cache      string  `json:"cache"`
+	DurationMs int64   `json:"duration_ms"`
+	Ecosystem  string  `json:"ecosystem"`
+	Filename   *string `json:"filename,omitempty"`
+
+	// Id A ULID the edge chose; the idempotency key.
+	Id string `json:"id"`
+
+	// Identity The identity the client asserted (project~build); absent for anonymous requests.
+	Identity *string `json:"identity,omitempty"`
+
+	// Kind artifact, metadata or other (docs/ecosystems.md).
+	Kind string `json:"kind"`
+
+	// Purl Versionless package URL; absent if not classified.
+	Purl *string `json:"purl,omitempty"`
+
+	// RequestId The edge's request ID, also in its logs.
+	RequestId *string `json:"request_id,omitempty"`
+
+	// SourceIp The client's address.
+	SourceIp *string `json:"source_ip,omitempty"`
+
+	// Status The HTTP status the client got.
+	Status int `json:"status"`
+
+	// Type usage.artifact. Other types are rejected per event.
+	Type      string  `json:"type"`
+	UserAgent *string `json:"user_agent,omitempty"`
+	Version   *string `json:"version,omitempty"`
 }
 
 // Cursor defines model for Cursor.
@@ -141,6 +206,9 @@ type ListProjectsParams struct {
 	// Limit The most items to return.
 	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
 }
+
+// IngestEventsJSONRequestBody defines body for IngestEvents for application/json ContentType.
+type IngestEventsJSONRequestBody = EventBatch
 
 // CreateEdgeJSONRequestBody defines body for CreateEdge for application/json ContentType.
 type CreateEdgeJSONRequestBody = EdgeCreate
@@ -222,6 +290,24 @@ func WithRequestEditorFn(fn RequestEditorFn) ClientOption {
 // The interface specification for the client above.
 type ClientInterface interface {
 
+	// IngestEventsWithBody Ship usage events (edges only)
+	//
+	// Records a batch of events from the authenticated edge (DESIGN §8.2). Delivery is at least once: an event already recorded counts as a duplicate and changes nothing, so an edge resends a batch until it gets a 200. An event the control plane refuses is listed in rejected; resending it cannot succeed. Takes an edge token, not the admin token. Unknown fields are ignored, so that newer edges can add optional fields (ARCH-API-4).
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/dataplane/events (the `IngestEvents` operationId).
+	IngestEventsWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// IngestEvents Ship usage events (edges only)
+	//
+	// Records a batch of events from the authenticated edge (DESIGN §8.2). Delivery is at least once: an event already recorded counts as a duplicate and changes nothing, so an edge resends a batch until it gets a 200. An event the control plane refuses is listed in rejected; resending it cannot succeed. Takes an edge token, not the admin token. Unknown fields are ignored, so that newer edges can add optional fields (ARCH-API-4).
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/dataplane/events (the `IngestEvents` operationId).
+	IngestEvents(ctx context.Context, body IngestEventsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListEdges List edges
 	//
 	// Edges in name order, one page at a time.
@@ -290,6 +376,44 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /v1/status (the `GetStatus` operationId).
 	GetStatus(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+}
+
+// IngestEventsWithBody Ship usage events (edges only)
+//
+// Records a batch of events from the authenticated edge (DESIGN §8.2). Delivery is at least once: an event already recorded counts as a duplicate and changes nothing, so an edge resends a batch until it gets a 200. An event the control plane refuses is listed in rejected; resending it cannot succeed. Takes an edge token, not the admin token. Unknown fields are ignored, so that newer edges can add optional fields (ARCH-API-4).
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/dataplane/events (the `IngestEvents` operationId).
+func (c *Client) IngestEventsWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewIngestEventsRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// IngestEvents Ship usage events (edges only)
+//
+// Records a batch of events from the authenticated edge (DESIGN §8.2). Delivery is at least once: an event already recorded counts as a duplicate and changes nothing, so an edge resends a batch until it gets a 200. An event the control plane refuses is listed in rejected; resending it cannot succeed. Takes an edge token, not the admin token. Unknown fields are ignored, so that newer edges can add optional fields (ARCH-API-4).
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/dataplane/events (the `IngestEvents` operationId).
+func (c *Client) IngestEvents(ctx context.Context, body IngestEventsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewIngestEventsRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
 }
 
 // ListEdges List edges
@@ -449,6 +573,46 @@ func (c *Client) GetStatus(ctx context.Context, reqEditors ...RequestEditorFn) (
 		return nil, err
 	}
 	return c.Client.Do(req)
+}
+
+// NewIngestEventsRequest calls the generic IngestEvents builder with application/json body
+func NewIngestEventsRequest(server string, body IngestEventsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewIngestEventsRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewIngestEventsRequestWithBody constructs an http.Request for the IngestEvents method, with any body, and a specified content type
+func NewIngestEventsRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/dataplane/events"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
 }
 
 // NewListEdgesRequest constructs an http.Request for the ListEdges method
@@ -802,6 +966,24 @@ func WithBaseURL(baseURL string) ClientOption {
 // ClientWithResponsesInterface is the interface specification for the client with responses above.
 type ClientWithResponsesInterface interface {
 
+	// IngestEventsWithBodyWithResponse Ship usage events (edges only)
+	//
+	// Records a batch of events from the authenticated edge (DESIGN §8.2). Delivery is at least once: an event already recorded counts as a duplicate and changes nothing, so an edge resends a batch until it gets a 200. An event the control plane refuses is listed in rejected; resending it cannot succeed. Takes an edge token, not the admin token. Unknown fields are ignored, so that newer edges can add optional fields (ARCH-API-4).
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/dataplane/events (the `IngestEvents` operationId).
+	IngestEventsWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*IngestEventsResponse, error)
+
+	// IngestEventsWithResponse Ship usage events (edges only)
+	//
+	// Records a batch of events from the authenticated edge (DESIGN §8.2). Delivery is at least once: an event already recorded counts as a duplicate and changes nothing, so an edge resends a batch until it gets a 200. An event the control plane refuses is listed in rejected; resending it cannot succeed. Takes an edge token, not the admin token. Unknown fields are ignored, so that newer edges can add optional fields (ARCH-API-4).
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/dataplane/events (the `IngestEvents` operationId).
+	IngestEventsWithResponse(ctx context.Context, body IngestEventsJSONRequestBody, reqEditors ...RequestEditorFn) (*IngestEventsResponse, error)
+
 	// ListEdgesWithResponse List edges
 	//
 	// Edges in name order, one page at a time.
@@ -880,6 +1062,54 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /v1/status (the `GetStatus` operationId).
 	GetStatusWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetStatusResponse, error)
+}
+
+type IngestEventsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *IngestResult
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r IngestEventsResponse) GetJSON200() *IngestResult {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r IngestEventsResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r IngestEventsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r IngestEventsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r IngestEventsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r IngestEventsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
 }
 
 type ListEdgesResponse struct {
@@ -1218,6 +1448,36 @@ func (r GetStatusResponse) ContentType() string {
 	return ""
 }
 
+// IngestEventsWithBodyWithResponse Ship usage events (edges only)
+//
+// Records a batch of events from the authenticated edge (DESIGN §8.2). Delivery is at least once: an event already recorded counts as a duplicate and changes nothing, so an edge resends a batch until it gets a 200. An event the control plane refuses is listed in rejected; resending it cannot succeed. Takes an edge token, not the admin token. Unknown fields are ignored, so that newer edges can add optional fields (ARCH-API-4).
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/dataplane/events (the `IngestEvents` operationId).
+func (c *ClientWithResponses) IngestEventsWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*IngestEventsResponse, error) {
+	rsp, err := c.IngestEventsWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseIngestEventsResponse(rsp)
+}
+
+// IngestEventsWithResponse Ship usage events (edges only)
+//
+// Records a batch of events from the authenticated edge (DESIGN §8.2). Delivery is at least once: an event already recorded counts as a duplicate and changes nothing, so an edge resends a batch until it gets a 200. An event the control plane refuses is listed in rejected; resending it cannot succeed. Takes an edge token, not the admin token. Unknown fields are ignored, so that newer edges can add optional fields (ARCH-API-4).
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/dataplane/events (the `IngestEvents` operationId).
+func (c *ClientWithResponses) IngestEventsWithResponse(ctx context.Context, body IngestEventsJSONRequestBody, reqEditors ...RequestEditorFn) (*IngestEventsResponse, error) {
+	rsp, err := c.IngestEvents(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseIngestEventsResponse(rsp)
+}
+
 // ListEdgesWithResponse List edges
 //
 // Edges in name order, one page at a time.
@@ -1349,6 +1609,39 @@ func (c *ClientWithResponses) GetStatusWithResponse(ctx context.Context, reqEdit
 		return nil, err
 	}
 	return ParseGetStatusResponse(rsp)
+}
+
+// ParseIngestEventsResponse parses an HTTP response from a IngestEventsWithResponse call
+func ParseIngestEventsResponse(rsp *http.Response) (*IngestEventsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &IngestEventsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest IngestResult
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
 }
 
 // ParseListEdgesResponse parses an HTTP response from a ListEdgesWithResponse call
@@ -1584,6 +1877,9 @@ func ParseGetStatusResponse(rsp *http.Response) (*GetStatusResponse, error) {
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// IngestEvents Ship usage events (edges only)
+	// (POST /v1/dataplane/events)
+	IngestEvents(w http.ResponseWriter, r *http.Request)
 	// ListEdges List edges
 	// (GET /v1/edges)
 	ListEdges(w http.ResponseWriter, r *http.Request, params ListEdgesParams)
@@ -1615,6 +1911,20 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// IngestEvents operation middleware
+func (siw *ServerInterfaceWrapper) IngestEvents(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.IngestEvents(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // ListEdges operation middleware
 func (siw *ServerInterfaceWrapper) ListEdges(w http.ResponseWriter, r *http.Request) {
@@ -1929,11 +2239,51 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/edges", wrapper.ListEdges)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/edges", wrapper.CreateEdge)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/edges/{edge}/tokens", wrapper.IssueEdgeToken)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/dataplane/events", wrapper.IngestEvents)
 
 	return m
 }
 
 type ProblemApplicationProblemPlusJSONResponse Problem
+
+type IngestEventsRequestObject struct {
+	Body *IngestEventsJSONRequestBody
+}
+
+type IngestEventsResponseObject interface {
+	VisitIngestEventsResponse(w http.ResponseWriter) error
+}
+
+type IngestEvents200JSONResponse IngestResult
+
+func (response IngestEvents200JSONResponse) VisitIngestEventsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type IngestEventsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response IngestEventsdefaultApplicationProblemPlusJSONResponse) VisitIngestEventsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
 
 type ListEdgesRequestObject struct {
 	Params ListEdgesParams
@@ -2209,6 +2559,9 @@ func (response GetStatusdefaultApplicationProblemPlusJSONResponse) VisitGetStatu
 
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
+	// IngestEvents Ship usage events (edges only)
+	// (POST /v1/dataplane/events)
+	IngestEvents(ctx context.Context, request IngestEventsRequestObject) (IngestEventsResponseObject, error)
 	// ListEdges List edges
 	// (GET /v1/edges)
 	ListEdges(ctx context.Context, request ListEdgesRequestObject) (ListEdgesResponseObject, error)
@@ -2272,6 +2625,37 @@ type strictHandler struct {
 	ssi         StrictServerInterface
 	middlewares []StrictMiddlewareFunc
 	options     StrictHTTPServerOptions
+}
+
+// IngestEvents operation middleware
+func (sh *strictHandler) IngestEvents(w http.ResponseWriter, r *http.Request) {
+	var request IngestEventsRequestObject
+
+	var body IngestEventsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.IngestEvents(ctx, request.(IngestEventsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "IngestEvents")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(IngestEventsResponseObject); ok {
+		if err := validResponse.VisitIngestEventsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
 }
 
 // ListEdges operation middleware

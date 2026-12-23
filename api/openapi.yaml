@@ -140,6 +140,31 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/EdgeToken" }
         default: { $ref: "#/components/responses/Problem" }
+  /v1/dataplane/events:
+    post:
+      operationId: ingestEvents
+      summary: Ship usage events (edges only)
+      description: >-
+        Records a batch of events from the authenticated edge (DESIGN §8.2).
+        Delivery is at least once: an event already recorded counts as a
+        duplicate and changes nothing, so an edge resends a batch until it
+        gets a 200. An event the control plane refuses is listed in
+        rejected; resending it cannot succeed. Takes an edge token, not
+        the admin token. Unknown fields are ignored, so that newer edges
+        can add optional fields (ARCH-API-4).
+      tags: [dataplane]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EventBatch" }
+      responses:
+        "200":
+          description: What became of each event.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IngestResult" }
+        default: { $ref: "#/components/responses/Problem" }
 components:
   parameters:
     Cursor:
@@ -157,8 +182,9 @@ components:
       type: http
       scheme: bearer
       description: >-
-        An API token. In M2 the only token is the admin token from the
-        control plane's configuration (auth.admin_token).
+        An API token: the admin token from the control plane's
+        configuration (auth.admin_token), or an edge token (alk_edge_…),
+        which is accepted only by /v1/dataplane endpoints.
   responses:
     Problem:
       description: An error (RFC 9457).
@@ -252,6 +278,58 @@ components:
           type: string
           description: The secret, shown only here. Starts with alk_edge_.
         created_at: { type: string, format: date-time }
+    EventBatch:
+      type: object
+      required: [schema, batch_id, events]
+      properties:
+        schema:
+          type: string
+          description: The event schema version. Must be airlock.events/v1.
+        batch_id:
+          type: string
+          description: A ULID the edge chose, for logs; idempotency is per event.
+        events:
+          type: array
+          maxItems: 500
+          items: { $ref: "#/components/schemas/UsageEvent" }
+    UsageEvent:
+      type: object
+      description: One request the edge served (type usage.artifact).
+      required: [id, type, at, ecosystem, kind, status, cache, bytes, duration_ms]
+      properties:
+        id: { type: string, description: "A ULID the edge chose; the idempotency key." }
+        type: { type: string, description: "usage.artifact. Other types are rejected per event." }
+        at: { type: string, format: date-time, description: "When the edge served the request." }
+        identity:
+          type: string
+          description: The identity the client asserted (project~build); absent for anonymous requests.
+        ecosystem: { type: string }
+        kind: { type: string, description: "artifact, metadata or other (docs/ecosystems.md)." }
+        purl: { type: string, description: "Versionless package URL; absent if not classified." }
+        version: { type: string }
+        filename: { type: string }
+        status: { type: integer, description: "The HTTP status the client got." }
+        cache: { type: string, description: "hit, miss or unknown: whether the engine fetched upstream." }
+        bytes: { type: integer, format: int64 }
+        duration_ms: { type: integer, format: int64 }
+        source_ip: { type: string, description: "The client's address." }
+        user_agent: { type: string }
+        request_id: { type: string, description: "The edge's request ID, also in its logs." }
+    IngestResult:
+      type: object
+      required: [accepted, duplicates, rejected]
+      properties:
+        accepted: { type: integer, description: "Events recorded now." }
+        duplicates: { type: integer, description: "Events recorded by an earlier delivery." }
+        rejected:
+          type: array
+          items: { $ref: "#/components/schemas/Rejection" }
+    Rejection:
+      type: object
+      required: [id, reason]
+      properties:
+        id: { type: string }
+        reason: { type: string }
     Status:
       type: object
       required: [version, database]

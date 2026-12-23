@@ -4,10 +4,12 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
-	"strings"
+
+	"github.com/prometheus/client_golang/prometheus"
 
 	gen "github.com/michaelwinser/airlock/api"
 	"github.com/michaelwinser/airlock/internal/cp/identity"
+	"github.com/michaelwinser/airlock/internal/cp/ledger"
 	"github.com/michaelwinser/airlock/internal/shared/obs"
 	"github.com/michaelwinser/airlock/internal/shared/secret"
 )
@@ -26,7 +28,10 @@ type Options struct {
 	AdminToken secret.String
 	Database   Database
 	Identity   identity.Service
+	Ledger     ledger.Service
 	Log        *slog.Logger
+	// Metrics registers the API's metrics; nil registers none.
+	Metrics prometheus.Registerer
 }
 
 // server implements gen.StrictServerInterface.
@@ -34,7 +39,9 @@ type server struct {
 	version  string
 	db       Database
 	identity identity.Service
+	ledger   ledger.Service
 	log      *slog.Logger
+	events   *prometheus.CounterVec
 }
 
 var _ gen.StrictServerInterface = (*server)(nil)
@@ -42,7 +49,14 @@ var _ gen.StrictServerInterface = (*server)(nil)
 // Handler returns the /v1 API, authenticated.
 func Handler(opts Options) http.Handler {
 	p := problems{log: opts.Log}
-	s := &server{version: opts.Version, db: opts.Database, identity: opts.Identity, log: opts.Log}
+	s := &server{version: opts.Version, db: opts.Database, identity: opts.Identity, ledger: opts.Ledger, log: opts.Log}
+	s.events = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "airlock_cp_events_total",
+		Help: "Usage events received from edges, by what became of them: accepted, duplicate or rejected.",
+	}, []string{"result"})
+	if opts.Metrics != nil {
+		opts.Metrics.MustRegister(s.events)
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/", func(w http.ResponseWriter, r *http.Request) {
 		p.send(w, kindNotFound, "no such endpoint: "+r.Method+" "+r.URL.Path)
@@ -54,25 +68,14 @@ func Handler(opts Options) http.Handler {
 		ResponseErrorHandlerFunc: p.write,
 	})
 	h := gen.HandlerWithOptions(strict, gen.StdHTTPServerOptions{
-		BaseRouter:  mux,
-		Middlewares: []gen.MiddlewareFunc{strictJSON},
+		BaseRouter: mux,
+		// Applied last to first: authorize, then strictJSON.
+		Middlewares: []gen.MiddlewareFunc{strictJSON, authorize(p)},
 		ErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
 			p.write(w, r, &badRequest{err})
 		},
 	})
-	return authenticate(opts.AdminToken, p, limitBody(h))
-}
-
-// authenticate admits requests carrying the admin token (ARCH-SEC-1).
-func authenticate(admin secret.String, p problems, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
-		if !ok || !strings.EqualFold(scheme, "Bearer") || admin.Empty() || !admin.Equal(strings.TrimSpace(token)) {
-			p.write(w, r, errUnauthorized)
-			return
-		}
-		next.ServeHTTP(w, r.WithContext(withActor(r.Context(), adminActor)))
-	})
+	return authenticate(opts.AdminToken, opts.Identity, p, limitBody(h))
 }
 
 // limitBody caps request bodies, and marks every response uncacheable:

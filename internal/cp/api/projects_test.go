@@ -137,7 +137,7 @@ func TestStrictBodies(t *testing.T) {
 	h := handlerWith(&identitytest.Fake{Now: t0})
 	for path, ops := range spec.Paths {
 		for method, op := range ops {
-			if op.RequestBody == nil {
+			if op.RequestBody == nil || api.LenientBody(strings.ToUpper(method)+" "+path) {
 				continue
 			}
 			w := send(t, h, strings.ToUpper(method), path, `{"airlock_unknown_field":1}`)

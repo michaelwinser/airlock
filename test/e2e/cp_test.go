@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oklog/ulid/v2"
+
 	gen "github.com/michaelwinser/airlock/api"
 )
 
@@ -21,9 +23,14 @@ func adminToken() string { return envOr("AIRLOCK_ADMIN_TOKEN", "dev-admin-token-
 // development admin token.
 func cpClient(t *testing.T) *gen.ClientWithResponses {
 	t.Helper()
+	return cpClientWith(t, adminToken())
+}
+
+func cpClientWith(t *testing.T, token string) *gen.ClientWithResponses {
+	t.Helper()
 	c, err := gen.NewClientWithResponses(cpURL(), gen.WithHTTPClient(edgeClient(t)),
 		gen.WithRequestEditorFn(func(_ context.Context, r *http.Request) error {
-			r.Header.Set("Authorization", "Bearer "+adminToken())
+			r.Header.Set("Authorization", "Bearer "+token)
 			return nil
 		}))
 	if err != nil {
@@ -86,5 +93,43 @@ func TestEdgeTokens(t *testing.T) {
 	}
 	if got := tok.HTTPResponse.Header.Get("Cache-Control"); got != "no-store" {
 		t.Errorf("token response Cache-Control %q, want no-store", got)
+	}
+}
+
+// TestEventIngestIsIdempotent: an edge's batch is recorded once however
+// often it is delivered, and only edge tokens may deliver.
+func TestEventIngestIsIdempotent(t *testing.T) {
+	admin := cpClient(t)
+	name := fmt.Sprintf("e2e-ingest-%d", time.Now().UnixNano())
+	if r, err := admin.CreateEdgeWithResponse(t.Context(), gen.CreateEdgeJSONRequestBody{Name: name}); err != nil || r.JSON201 == nil {
+		t.Fatalf("create edge: %v", err)
+	}
+	tok, err := admin.IssueEdgeTokenWithResponse(t.Context(), name)
+	if err != nil || tok.JSON201 == nil {
+		t.Fatalf("issue token: %v", err)
+	}
+	edge := cpClientWith(t, tok.JSON201.Token)
+
+	now := time.Now().UTC()
+	ident, purl, version := "e2e/ingest~"+name, "pkg:npm/lodash", "4.17.21"
+	batch := gen.EventBatch{Schema: "airlock.events/v1", BatchId: ulid.Make().String()}
+	for i := range 3 {
+		batch.Events = append(batch.Events, gen.UsageEvent{
+			Id: ulid.Make().String(), Type: "usage.artifact", At: now.Add(time.Duration(i) * time.Millisecond),
+			Identity: &ident, Ecosystem: "npm", Kind: "artifact", Purl: &purl, Version: &version,
+			Status: 200, Cache: "hit", Bytes: 100, DurationMs: 1,
+		})
+	}
+	for i, want := range []gen.IngestResult{{Accepted: 3, Rejected: []gen.Rejection{}}, {Duplicates: 3, Rejected: []gen.Rejection{}}} {
+		r, err := edge.IngestEventsWithResponse(t.Context(), batch)
+		if err != nil || r.JSON200 == nil {
+			t.Fatalf("delivery %d: %v %s", i+1, err, r.Body)
+		}
+		if got := *r.JSON200; got.Accepted != want.Accepted || got.Duplicates != want.Duplicates || len(got.Rejected) != 0 {
+			t.Errorf("delivery %d: %+v, want %+v", i+1, got, want)
+		}
+	}
+	if r, err := admin.IngestEventsWithResponse(t.Context(), batch); err != nil || r.StatusCode() != http.StatusForbidden {
+		t.Errorf("admin token on ingest: %v status %d, want 403", err, r.StatusCode())
 	}
 }

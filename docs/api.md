@@ -12,6 +12,16 @@ Every `/v1` request needs `Authorization: Bearer <token>`. In M2 the only
 token is the admin token (`auth.admin_token`, docs/configuration.md); roles
 and per-user tokens come later (DESIGN §10).
 
+## Data plane
+
+Edges call `POST /v1/dataplane/events` with their edge token
+(`airlockctl edge token`). The body's `schema` must be
+`airlock.events/v1`. Delivery is at least once and idempotent on each
+event's `id`: resend a batch until it gets a 200. The response says how
+many events were `accepted` (new) and `duplicates` (already recorded),
+and lists `rejected` events with a reason; resending those cannot
+succeed. Unknown fields are ignored on this endpoint only.
+
 ## Lists
 
 List endpoints return `{"items": [...], "next_cursor": "..."}`. Pass
@@ -54,6 +64,11 @@ valid. The response carries `WWW-Authenticate: Bearer`.
 
 409. The object already exists, such as a project path that is already
 registered.
+
+### forbidden
+
+403. The token is valid but cannot call this endpoint: an edge token
+outside `/v1/dataplane`, or the admin token on it.
 
 ### bad-request
 

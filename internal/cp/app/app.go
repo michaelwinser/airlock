@@ -26,8 +26,10 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/michaelwinser/airlock/internal/cp/api"
+	catalogstore "github.com/michaelwinser/airlock/internal/cp/catalog/store"
 	"github.com/michaelwinser/airlock/internal/cp/cpconfig"
 	identitystore "github.com/michaelwinser/airlock/internal/cp/identity/store"
+	ledgerstore "github.com/michaelwinser/airlock/internal/cp/ledger/store"
 	"github.com/michaelwinser/airlock/internal/cp/postgres"
 	"github.com/michaelwinser/airlock/internal/shared/buildinfo"
 	"github.com/michaelwinser/airlock/internal/shared/clock"
@@ -64,10 +66,12 @@ func Run(ctx context.Context, opts Options) error {
 
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
+	idents := identitystore.New(pool, opts.Clock, id.NewULID(opts.Clock))
 	mux := http.NewServeMux()
 	mux.Handle("/v1/", api.Handler(api.Options{
 		Version: buildinfo.Get().Version, AdminToken: cfg.Auth.AdminToken,
-		Database: database{pool}, Identity: identitystore.New(pool, opts.Clock, id.NewULID(opts.Clock)), Log: opts.Log,
+		Database: database{pool}, Identity: idents, Ledger: ledgerstore.New(pool, opts.Clock, idents, catalogstore.New(pool)), Log: opts.Log,
+		Metrics: reg,
 	}))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "ok\n") // Liveness only; nothing to do on a failed write.

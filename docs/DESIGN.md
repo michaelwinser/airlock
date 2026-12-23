@@ -449,7 +449,7 @@ Rules use **CEL** (`github.com/google/cel-go`):
 
 Delta snapshots (`?since=revision`) come later, once sizes warrant them.
 
-**Events (data plane → control plane):** `POST /v1/dataplane/events` takes `{edge_id, batch_id, events: [...]}`. Delivery is idempotent on event ID. Event types:
+**Events (data plane → control plane):** `POST /v1/dataplane/events` takes `{schema: "airlock.events/v1", batch_id, events: [...]}`, authenticated with the edge's token (which names the edge, so the body does not). Delivery is idempotent on event ID: the response counts `accepted` and `duplicates`, and lists `rejected` events with a reason, which the edge drops because resending cannot succeed. Unknown fields are ignored, so newer edges can add optional ones; an unknown event type is rejected per event, not per batch. Event types (M2 implements `usage.artifact`, with kind `artifact`, `metadata` or `other`):
 
 - `usage.artifact`
 - `usage.metadata.rollup`
@@ -489,8 +489,8 @@ catalog.provenance(version_purl, source, repo, commit, publisher, published_at, 
 ledger.usage_events(id ULID, ts, edge_id, principal_id, project_id, build_id, purl, version,
                     filename, digest, ecosystem, kind, cache, status, decision_id, decision_rev,
                     client, bytes)                      -- PARTITION BY RANGE (ts), monthly
-ledger.usage_daily(day, project_id, principal_id, purl, version, kind, count, bytes)
-ledger.build_manifests(build_id PK, project_id, version_ids bytea, declared_ids bytea, sealed_at)
+ledger.usage_daily(day, project_id, version_id, count, bytes)   -- M2: artifacts only
+ledger.build_manifests(build_id PK, project_id, version_ids bigint[], first_at, last_at)
                                                   -- compact per-build component set (§9.1)
 ledger.usage_summary(project_id, version_id, first_seen, last_seen, build_count, last_build_id)
 ledger.archive_segments(period, tier, uri, rows, sha256, archived_at)
@@ -513,6 +513,14 @@ vuln.vex(id, advisory_id, selector, scope, status, justification, author, at)
 jobs.queue(id, kind, key UNIQUE NULL, payload, run_at, attempts, locked_until, last_error)
 audit.log(id, at, actor, action, target, before jsonb, after jsonb)
 ```
+
+**As built in M2:**
+- Catalog versions have `bigint` IDs (`catalog.versions.id`), which the ledger's compact tiers refer to.
+- `build_manifests.version_ids` is a sorted `bigint[]` for now, not the delta-encoded `bytea`; declared IDs come with M5.
+- The compact tiers count only events that are usage: an `artifact` with a package and version, a 2xx status, and a named project. Every event is still kept raw in `usage_events`, including anonymous and failed requests.
+- The ledger refers to identity and catalog rows by ID, with no foreign keys across modules (ARCH-MOD-3).
+- Monthly `usage_events` partitions are created by the ingest as events for a new month arrive.
+- Ingest rejects events older than 90 days (the default hot window) or more than an hour in the future.
 
 ### 9.1 Ledger volume, tiers and retention
 
