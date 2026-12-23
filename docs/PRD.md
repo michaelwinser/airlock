@@ -259,6 +259,7 @@ Priorities: **P0** is needed for the first production use. **P1** is needed for 
 | D4 | OS packages and container images? | **In scope eventually; deferred.** | DESIGN §15 lists the implications to resolve before scheduling. |
 | D5 | Airlock licence? | **MIT.** | Never copy engine (GPL-3.0) code into Airlock. Integrate only over HTTP, config and logs. |
 | D6 | Identity mechanism? | **Simplest first: asserted, unauthenticated identity**, accepting the spoofing risk. | No token issuance or CI secrets to start. Verified identity is a later milestone that reuses the same wire format. |
+| D7 | When does Forgejo integration land? (decided 2026-12-23) | **M8, not M0.** Forgejo joins the stack with its first consumer, first-party packages. | M0 and M1 shipped without it. The M1 Forgejo Actions example needs only a runner, not a Forgejo instance in the stack. |
 
 ### CI vs. laptops: why the difference matters
 

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Draft v0.2 (PRD §12 decisions D1–D6 applied) |
+| Status | Draft v0.3 (PRD §12 decisions D1–D7 applied) |
 | Date | 2026-12-21 |
 | Companion docs | [PRD.md](PRD.md), [DESIGN.md](DESIGN.md) |
 
@@ -16,6 +16,7 @@ These decisions are recorded in PRD §12.
 - **OS packages and containers:** deferred (D4). M14 starts with a discovery step.
 - **Licence:** MIT (D5).
 - **Identity:** asserted (named, unverified) to start (D6). Verified identity comes in M10.
+- **Forgejo:** joins in M8 with first-party packages, not in M0 (D7).
 
 ## Operating rules (apply to every milestone)
 

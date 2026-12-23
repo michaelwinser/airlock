@@ -13,7 +13,7 @@ All new code is Go. Airlock is MIT-licensed. The engine is GPL-3.0 and is used o
 
 ## Current state
 
-**M1 (edge gateway with asserted identity) is complete,** awaiting the owner's acceptance by demo (`make demo M=1`); M2 is next. M0 is done. See [docs/ROADMAP.md](docs/ROADMAP.md). Everything in "Commands" works. The stack runs the engine behind `airlock-edge` (`https://localhost:8443`, development CA in `deploy/compose/.certs/`); `airlock-cp` is a stub until M2.
+**M0 and M1 (edge gateway with asserted identity) are done and accepted;** M2 (control plane skeleton and usage ledger) is next. See [docs/ROADMAP.md](docs/ROADMAP.md). Everything in "Commands" works. The stack runs the engine behind `airlock-edge` (`https://localhost:8443`, development CA in `deploy/compose/.certs/`); `airlock-cp` is a stub until M2.
 
 ## Read before you change anything
 
