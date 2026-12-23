@@ -24,7 +24,8 @@ starting containers.
   ends with `all N checks passed`. Any ✘ makes the script exit with an error.
 
 When it finishes, the stack is left running and the demo suggests things to
-try by hand. `make down` stops it; `make reset` also deletes its data.
+try by hand. `make requests` follows Airlock's request log (who fetched
+what) while you do. `make down` stops it; `make reset` also deletes its data.
 
 ## Options
 
@@ -46,6 +47,7 @@ runs from a known clean state.
 | Milestone | Script | Shows |
 |---|---|---|
 | M0 | [m0.sh](m0.sh) | npm, pip, go, cargo and bundler install through the proxy; the first install is fetched upstream, a second from a fresh container is served from cache. |
+| M1 | [m1.sh](m1.sh) | A fetch that names no project is refused with an explanation; each client names its project and build; every request, package downloads included, is in the request log with who made it; the proxy's admin pages are hidden; the anonymous rollout switch. |
 
 ## For contributors
 
@@ -60,7 +62,8 @@ ROADMAP operating rule 9 and ARCH-TEST-6 define the rules; in short:
   (counts, IDs, versions) in the check text.
 - Keep the earlier demos passing; CI runs them all on fixtures.
 - Demos are bash, built on [lib.sh](lib.sh) (`banner`, `step`, `say`, `note`,
-  `show`, `cmd`, `check`, `summary`), because they are meant to be read and
+  `show`, `cmd`, `check`, `summary`) and [stack.sh](stack.sh) (reaching the
+  stack, `install` with a real client, reading the request log), because they are meant to be read and
   edited by a person. They must stay thin: anything with logic belongs in
   Go, behind `airlockctl` or the API, where the demo can show it.
   They must run on the bash 3.2 that ships with macOS.

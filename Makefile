@@ -39,7 +39,7 @@ export PATH := $(GOROOT_BIN):$(PATH)
 
 .PHONY: all build test test-integration lint fmt fmt-check vet archtest \
         generate generate-check vuln licenses check tools clean help \
-        up down reset ps logs logs-dump e2e demo demo-lint
+        up certs down reset ps logs requests logs-dump e2e demo demo-lint
 
 all: check build
 
@@ -103,8 +103,11 @@ $(BIN)/govulncheck:
 $(BIN)/go-licenses:
 	GOBIN=$(BIN) $(GO) install github.com/google/go-licenses/v2@$(GO_LICENSES_VERSION)
 
-up: ## Start the dev stack (UPSTREAM=fixtures|public) and wait until healthy
+up: certs ## Start the dev stack (UPSTREAM=fixtures|public) and wait until healthy
 	$(COMPOSE) up -d --build --wait
+
+certs: ## Create the dev stack's TLS CA and certificate if missing or near expiry
+	$(GO) run ./test/devcert/cmd/devcert -dir deploy/compose/.certs
 
 down: ## Stop the dev stack, keeping its volumes
 	$(COMPOSE_ALL) down --remove-orphans
@@ -118,6 +121,9 @@ ps: ## Show stack containers
 logs: ## Follow stack logs
 	$(COMPOSE) logs -f
 
+requests: ## Follow the edge's request log (who fetched what)
+	$(COMPOSE) exec edge tail -n 20 -f /var/log/airlock/requests.jsonl
+
 logs-dump: ## Print stack logs and exit (CI)
 	$(COMPOSE) logs --no-color --timestamps
 
@@ -130,7 +136,7 @@ demo: ## Milestone acceptance demo, e.g. make demo M=0 (see demo/README.md)
 
 SHELLCHECK_IMAGE := koalaman/shellcheck:v0.11.0
 demo-lint: ## shellcheck the demo scripts (needs Docker)
-	docker run --rm -v "$(CURDIR)":/mnt -w /mnt $(SHELLCHECK_IMAGE) -x demo/lib.sh demo/m[0-9]*.sh
+	docker run --rm -v "$(CURDIR)":/mnt -w /mnt $(SHELLCHECK_IMAGE) -x demo/lib.sh demo/stack.sh demo/m[0-9]*.sh
 
 clean: ## Remove build output and installed tools
 	rm -rf ./bin

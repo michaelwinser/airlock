@@ -1,9 +1,13 @@
-# Airlock development stack. Use `make up` / `make down`, which set
-# ENGINE_IMAGE from third_party/engine/VERSION and choose the upstream mode:
+# Airlock development stack. Use `make up` / `make down`, which create the
+# development TLS certificates (test/devcert), set ENGINE_IMAGE from
+# third_party/engine/VERSION and choose the upstream mode:
 #   make up                     engine fetches from test/fixtureregistry (default, used in CI)
 #   make up UPSTREAM=public     engine fetches from the public registries
 #
-# M0 runs the engine alone; airlock-edge and airlock-cp join in M1 and M2.
+# Package clients use the edge only: https://localhost:8443 (AIRLOCK_PORT),
+# from the host and from the client containers, which share the edge's
+# network namespace. The engine rewrites download links to that same URL,
+# so artifact downloads pass through the edge too.
 name: airlock
 
 services:
@@ -21,75 +25,100 @@ services:
       timeout: 3s
       retries: 30
 
-  # The engine's address is http://127.0.0.1:$AIRLOCK_ENGINE_PORT both on the
-  # host and inside the client containers (which share its network
-  # namespace). One address matters: the engine rewrites download links to
-  # its base URL, so that URL must work for every client.
   engine:
     image: ${ENGINE_IMAGE:?run via make, which reads third_party/engine/VERSION}
     depends_on:
       postgres:
         condition: service_healthy
     environment:
-      PROXY_LISTEN: ":${AIRLOCK_ENGINE_PORT:-8080}"
-      PROXY_BASE_URL: http://127.0.0.1:${AIRLOCK_ENGINE_PORT:-8080}
+      PROXY_BASE_URL: https://localhost:${AIRLOCK_PORT:-8443}
       PROXY_DATABASE_DRIVER: postgres
       PROXY_DATABASE_URL: postgres://airlock:airlock@postgres:5432/engine?sslmode=disable
       PROXY_STORAGE_URL: file:///data/cache
     volumes:
       - enginedata:/data
+    # Published on loopback so the e2e suite and demos can read the engine's
+    # cache counters. Development only: this port bypasses the edge.
     ports:
-      - "127.0.0.1:${AIRLOCK_ENGINE_PORT:-8080}:${AIRLOCK_ENGINE_PORT:-8080}"
+      - "127.0.0.1:${AIRLOCK_ENGINE_PORT:-8080}:8080"
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:${AIRLOCK_ENGINE_PORT:-8080}/health"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
       interval: 3s
       timeout: 11s
       start_period: 5s
       retries: 20
 
-  # Package-manager clients for the e2e suite. Each run starts with an empty
-  # client cache. Started only by `docker compose run` (profile: clients).
+  edge:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/airlock-edge.Dockerfile
+    depends_on:
+      engine:
+        condition: service_healthy
+    command: ["-config", "/etc/airlock/edge.yaml"]
+    environment:
+      AIRLOCK_LISTEN: ":${AIRLOCK_PORT:-8443}"
+      AIRLOCK_IDENTITY_ALLOW_ANONYMOUS: ${AIRLOCK_ALLOW_ANONYMOUS:-false}
+    volumes:
+      - ./edge.yaml:/etc/airlock/edge.yaml:ro
+      - ./.certs:/etc/airlock/tls:ro
+      - edgelog:/var/log/airlock
+    ports:
+      - "127.0.0.1:${AIRLOCK_PORT:-8443}:${AIRLOCK_PORT:-8443}"
+      - "127.0.0.1:${AIRLOCK_ADMIN_PORT:-9090}:9090"
+
+  # Package-manager clients for the e2e suite and demos. Each run starts
+  # with an empty client cache. Started only by `docker compose run`
+  # (profile: clients). AIRLOCK_IDENTITY empty means no credentials.
   client-npm:
     image: node:22-alpine
     profiles: [clients]
-    network_mode: &engine-net "service:engine"
+    network_mode: &edge-net "service:edge"
     environment: &client-env
-      AIRLOCK_URL: http://127.0.0.1:${AIRLOCK_ENGINE_PORT:-8080}
+      AIRLOCK_URL: https://localhost:${AIRLOCK_PORT:-8443}
+      AIRLOCK_IDENTITY: ${AIRLOCK_IDENTITY:-}
       PKG: ${PKG:-}
       VERSION: ${VERSION:-}
       GONOSUMDB: ${GONOSUMDB:-}
-    volumes: &client-scripts
+      # Trust the development CA, the only TLS server the clients talk to.
+      NODE_EXTRA_CA_CERTS: /certs/ca.crt
+      PIP_CERT: /certs/ca.crt
+      SSL_CERT_FILE: /certs/ca.crt
+      CARGO_HTTP_CAINFO: /certs/ca.crt
+    volumes: &client-mounts
       - ../../test/e2e/clients:/clients:ro
+      - ./.certs/ca.crt:/certs/ca.crt:ro
     entrypoint: ["sh", "/clients/npm.sh"]
   client-pypi:
     image: python:3.13-alpine
     profiles: [clients]
-    network_mode: *engine-net
+    network_mode: *edge-net
     environment: *client-env
-    volumes: *client-scripts
+    volumes: *client-mounts
     entrypoint: ["sh", "/clients/pypi.sh"]
   client-golang:
     image: golang:1.27-alpine
     profiles: [clients]
-    network_mode: *engine-net
+    network_mode: *edge-net
     environment: *client-env
-    volumes: *client-scripts
+    volumes: *client-mounts
     entrypoint: ["sh", "/clients/golang.sh"]
   client-cargo:
     image: rust:1-alpine
     profiles: [clients]
-    network_mode: *engine-net
+    network_mode: *edge-net
     environment: *client-env
-    volumes: *client-scripts
+    volumes: *client-mounts
     entrypoint: ["sh", "/clients/cargo.sh"]
   client-gem:
     image: ruby:3.4-alpine
     profiles: [clients]
-    network_mode: *engine-net
+    network_mode: *edge-net
     environment: *client-env
-    volumes: *client-scripts
+    volumes: *client-mounts
     entrypoint: ["sh", "/clients/gem.sh"]
 
 volumes:
   pgdata:
   enginedata:
+  edgelog:
