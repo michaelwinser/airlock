@@ -13,7 +13,7 @@ All new code is Go. Airlock is MIT-licensed. The engine is GPL-3.0 and is used o
 
 ## Current state
 
-**M1 (edge gateway with asserted identity) is in progress;** M0 is done. See [docs/ROADMAP.md](docs/ROADMAP.md). Everything in "Commands" works. The stack runs the engine behind `airlock-edge` (`https://localhost:8443`, development CA in `deploy/compose/.certs/`); `airlock-cp` is a stub until M2.
+**M1 (edge gateway with asserted identity) is complete,** awaiting the owner's acceptance by demo (`make demo M=1`); M2 is next. M0 is done. See [docs/ROADMAP.md](docs/ROADMAP.md). Everything in "Commands" works. The stack runs the engine behind `airlock-edge` (`https://localhost:8443`, development CA in `deploy/compose/.certs/`); `airlock-cp` is a stub until M2.
 
 ## Read before you change anything
 
@@ -36,6 +36,7 @@ make check             # everything CI runs: fmt, lint, archtest, vet, unit test
 make test              # unit tests only
 make test-integration  # tests tagged `integration` (needs Docker)
 make e2e               # end-to-end scenarios against `make up`
+make bench             # cache-hit latency the edge adds (M1 budget: p99 under 5 ms)
 make demo M=0          # milestone acceptance demo (starts its own clean stack)
 make generate          # regenerate code from api/ and sqlc queries
 make build             # binaries into bin/; e.g. bin/airlockctl setup all --url https://localhost:8443 --project p (docs/ci.md)
