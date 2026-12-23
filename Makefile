@@ -1,0 +1,89 @@
+# Airlock developer tasks. `make check` runs everything CI runs (CODE-TOOL-5).
+
+SHELL      := /bin/bash
+GO         ?= go
+BIN        := $(CURDIR)/bin
+MODULE     := github.com/michaelwinser/airlock
+BINARIES   := airlock-cp airlock-edge airlockctl
+VERSION    ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+COMMIT     ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
+LDFLAGS    := -s -w -X $(MODULE)/internal/shared/buildinfo.Version=$(VERSION) \
+              -X $(MODULE)/internal/shared/buildinfo.Commit=$(COMMIT)
+
+# Pinned tool versions. Bump deliberately, in their own commit.
+GOLANGCI_LINT_VERSION := v2.16.0
+GOVULNCHECK_VERSION   := v1.11.0
+GO_LICENSES_VERSION   := v2.0.1
+
+# CODE-DEP-3: licences Airlock may depend on.
+ALLOWED_LICENSES := MIT,BSD-2-Clause,BSD-3-Clause,Apache-2.0,ISC,MPL-2.0
+
+export CGO_ENABLED := 0
+
+.PHONY: all build test test-integration lint fmt fmt-check vet archtest \
+        generate generate-check vuln licenses check tools clean help
+
+all: check build
+
+help: ## Show targets
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*## "}{printf "  %-18s %s\n",$$1,$$2}'
+
+build: ## Build all binaries into bin/
+	@for b in $(BINARIES); do \
+		$(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN)/$$b ./cmd/$$b || exit 1; \
+	done
+
+test: ## Unit tests with the race detector (-race needs cgo)
+	CGO_ENABLED=1 $(GO) test -race -count=1 ./...
+
+test-integration: ## Tests tagged `integration` (needs Docker)
+	CGO_ENABLED=1 $(GO) test -race -count=1 -tags integration ./...
+
+archtest: ## Import-rule architecture test (ARCH-LAYOUT-5)
+	$(GO) test -count=1 ./internal/archtest/
+
+vet: ## go vet
+	$(GO) vet ./...
+
+lint: tools ## golangci-lint
+	$(BIN)/golangci-lint run ./...
+
+fmt: tools ## Format code (gofumpt + goimports)
+	$(BIN)/golangci-lint fmt ./...
+
+fmt-check: tools ## Fail if code is not formatted
+	@out="$$($(BIN)/golangci-lint fmt --diff ./...)"; \
+	if [ -n "$$out" ]; then echo "$$out"; echo "run 'make fmt'"; exit 1; fi
+
+generate: ## Regenerate code (api/, sqlc)
+	$(GO) generate ./...
+
+# Compares the tree before and after generating, so uncommitted work in
+# progress does not trip the check; only changes made by `go generate` do.
+generate-check: ## Fail if generated code is stale (ARCH-API-2)
+	@before="$$(git status --porcelain=v1 -uall; git diff)"; \
+	$(GO) generate ./... || exit 1; \
+	after="$$(git status --porcelain=v1 -uall; git diff)"; \
+	if [ "$$before" != "$$after" ]; then git status --short; echo "generated code is stale: run 'make generate' and commit"; exit 1; fi
+
+vuln: tools ## govulncheck
+	$(BIN)/govulncheck ./...
+
+licenses: tools ## Dependency licence allowlist (CODE-DEP-3)
+	$(BIN)/go-licenses check ./... --allowed_licenses=$(ALLOWED_LICENSES)
+
+check: fmt-check lint vet archtest test generate-check vuln licenses ## Everything CI runs
+
+tools: $(BIN)/golangci-lint $(BIN)/govulncheck $(BIN)/go-licenses ## Install pinned tools into bin/
+
+$(BIN)/golangci-lint:
+	GOBIN=$(BIN) $(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
+
+$(BIN)/govulncheck:
+	GOBIN=$(BIN) $(GO) install golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
+
+$(BIN)/go-licenses:
+	GOBIN=$(BIN) $(GO) install github.com/google/go-licenses/v2@$(GO_LICENSES_VERSION)
+
+clean: ## Remove build output and installed tools
+	rm -rf ./bin

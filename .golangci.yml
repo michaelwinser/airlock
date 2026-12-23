@@ -1,0 +1,102 @@
+# Lint configuration. See docs/CODING_STANDARDS.md (CODE-TOOL-4).
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: none
+  enable:
+    - bodyclose
+    - contextcheck
+    - depguard
+    - errcheck
+    - errorlint
+    - forbidigo
+    - gocognit
+    - gosec
+    - govet
+    - ineffassign
+    - misspell
+    - noctx
+    - nolintlint
+    - revive
+    - rowserrcheck
+    - sqlclosecheck
+    - staticcheck
+    - unparam
+    - unused
+    - wrapcheck
+  settings:
+    depguard:
+      rules:
+        engine-boundary:
+          deny:
+            - pkg: github.com/git-pkgs/proxy
+              desc: "talk to the engine over HTTP, config and logs only"
+        test-frameworks:
+          deny:
+            - pkg: github.com/stretchr/testify
+              desc: "use testing and github.com/google/go-cmp/cmp"
+            - pkg: github.com/golang/mock
+              desc: "write small hand-written fakes"
+            - pkg: go.uber.org/mock
+              desc: "write small hand-written fakes"
+        no-orm:
+          deny:
+            - pkg: gorm.io/gorm
+              desc: "use sqlc-generated queries"
+            - pkg: github.com/lib/pq
+              desc: "use github.com/jackc/pgx/v5"
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: '^time\.Now$'
+          msg: "ARCH-TIME-1: use the injected clock"
+        - pattern: '^fmt\.Print(f|ln)?$'
+          msg: "CODE-LOG-1: use the injected slog logger"
+        - pattern: '^log\.'
+          msg: "CODE-LOG-1: use the injected slog logger"
+        - pattern: '^panic$'
+          msg: "CODE-ERR-5: return an error"
+        - pattern: '^http\.DefaultClient$'
+          msg: "CODE-CTX-2: construct a client with timeouts"
+    gocognit:
+      min-complexity: 20
+    misspell:
+      locale: US
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    revive:
+      rules:
+        - name: exported
+        - name: package-comments
+        - name: var-naming
+        - name: error-strings
+        - name: error-naming
+        - name: receiver-naming
+        - name: context-as-argument
+        - name: unexported-return
+        - name: indent-error-flow
+  exclusions:
+    generated: strict
+    rules:
+      # Tests may use real time and print; wiring in cmd/ may read the clock.
+      - path: _test\.go
+        linters: [forbidigo, wrapcheck, gosec]
+      - path: ^cmd/
+        linters: [forbidigo]
+        text: "time.Now"
+      - path: ^internal/shared/clock/
+        linters: [forbidigo]
+        text: "time.Now"
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/michaelwinser/airlock

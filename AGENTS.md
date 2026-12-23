@@ -13,7 +13,7 @@ All new code is Go. Airlock is MIT-licensed. The engine is GPL-3.0 and is used o
 
 ## Current state
 
-**Planning is complete. Implementation has not started.** The next work is **M0** in [docs/ROADMAP.md](docs/ROADMAP.md): repository scaffolding, compose stack, fixture registry, e2e harness, and extracting ADRs into `docs/adr/`. Until M0 lands, the `make` targets below do not exist yet. Creating them is part of M0.
+**M0 (foundations) is in progress.** See [docs/ROADMAP.md](docs/ROADMAP.md). `make check`, `make build` and `make help` work now. `make up`, `make down` and `make e2e` arrive with the compose stack later in M0.
 
 ## Read before you change anything
 
@@ -26,7 +26,7 @@ All new code is Go. Airlock is MIT-licensed. The engine is GPL-3.0 and is used o
 
 Standards rules have IDs (`ARCH-PLANE-1`, `CODE-ERR-2`). Cite them in commit messages, PR descriptions and review comments.
 
-## Commands (available after M0)
+## Commands
 
 ```
 make up                # start the dev stack (engine, edge, cp, postgres, forgejo, fixture registry)

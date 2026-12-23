@@ -190,4 +190,4 @@ docs/                    PRD, DESIGN, ROADMAP, standards, adr/, engine.md, ecosy
 |---|---|
 | ARCH-ADR-1 | Write an ADR in `docs/adr/NNNN-short-title.md` (context, decision, alternatives, consequences) before: adding a datastore, broker or external service; adding a module or binary; adding or changing an inter-plane channel or schema major version; changing the engine integration approach; or breaking any MUST rule in this document. |
 | ARCH-ADR-2 | An accepted ADR updates DESIGN.md and this document in the same PR. ADRs are never edited after acceptance. They are superseded by new ADRs. |
-| ARCH-ADR-3 | ADR-1 to ADR-14 are summarized in DESIGN §13. They are extracted into individual files in `docs/adr/` as part of M0. |
+| ARCH-ADR-3 | ADR-0001 to ADR-0014 live in `docs/adr/` and are summarized in DESIGN §13. Keep the summary table in step when adding an ADR. |
