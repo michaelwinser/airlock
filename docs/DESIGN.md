@@ -480,8 +480,10 @@ identity.tokens(id, principal_id, hash UNIQUE, scopes, expires_at, revoked_at, l
 identity.builds(id, project_id, external_id, commit, branch, pipeline_url, started_at, finished_at)
 
 catalog.packages(purl PK, ecosystem, name, first_party bool, license, repository_url, ...)
-catalog.versions(purl PK, package_purl, version, published_at, yanked, source)
-catalog.artifacts(id, version_purl, filename, digest_sha256, size, first_seen_at)
+catalog.versions(id bigint PK, package_purl, version, first_seen_at, published_at, yanked, source)
+                                                  -- (package_purl, version) UNIQUE; the ledger's compact
+                                                  -- tiers refer to versions by id
+catalog.artifacts(version_id, filename, digest_sha256, size, first_seen_at)
 catalog.provenance(version_purl, source, repo, commit, publisher, published_at, raw jsonb)
 
 ledger.usage_events(id ULID, ts, edge_id, principal_id, project_id, build_id, purl, version,
