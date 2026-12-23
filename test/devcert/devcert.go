@@ -36,14 +36,15 @@ const (
 )
 
 // Hosts the development certificate is valid for: the host's loopback name
-// and address, and the edge's compose service name.
-var Hosts = []string{"localhost", "127.0.0.1", "edge"}
+// and address, and the compose service names of the edge and the control
+// plane.
+var Hosts = []string{"localhost", "127.0.0.1", "edge", "cp"}
 
 // Ensure makes sure dir holds a CA and a server certificate for hosts,
 // valid at now, generating new ones if they are missing or near expiry. It
 // reports whether it generated.
 func Ensure(dir string, hosts []string, now time.Time) (bool, error) {
-	if valid(filepath.Join(dir, CertFile), now) {
+	if valid(filepath.Join(dir, CertFile), hosts, now) {
 		return false, nil
 	}
 	// World-readable: the edge container's user is not the host user, and
@@ -72,7 +73,8 @@ func Ensure(dir string, hosts []string, now time.Time) (bool, error) {
 	return true, nil
 }
 
-func valid(certFile string, now time.Time) bool {
+// valid reports whether certFile is current at now and covers every host.
+func valid(certFile string, hosts []string, now time.Time) bool {
 	b, err := os.ReadFile(certFile) //nolint:gosec // G304: path built by Ensure.
 	if err != nil {
 		return false
@@ -82,7 +84,15 @@ func valid(certFile string, now time.Time) bool {
 		return false
 	}
 	c, err := x509.ParseCertificate(block.Bytes)
-	return err == nil && now.After(c.NotBefore) && now.Add(renewBefore).Before(c.NotAfter)
+	if err != nil || !now.After(c.NotBefore) || !now.Add(renewBefore).Before(c.NotAfter) {
+		return false
+	}
+	for _, h := range hosts {
+		if c.VerifyHostname(h) != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // Generate returns PEM-encoded CA certificate, server certificate (signed

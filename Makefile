@@ -14,10 +14,16 @@ LDFLAGS    := -s -w -X $(MODULE)/internal/shared/buildinfo.Version=$(VERSION) \
 GOLANGCI_LINT_VERSION := v2.16.0
 GOVULNCHECK_VERSION   := v1.11.0
 GO_LICENSES_VERSION   := v2.0.1
+OAPI_CODEGEN_VERSION  := v2.9.0
+SQLC_VERSION          := v1.32.0
 
 # Engine pin: ENGINE_VERSION and ENGINE_IMAGE (ARCH-ENG-4).
 include third_party/engine/VERSION
 export ENGINE_IMAGE
+
+# The PostgreSQL image for the dev stack and integration tests.
+POSTGRES_IMAGE := postgres:17-alpine
+export POSTGRES_IMAGE
 
 # Stack upstream mode: fixtures (test/fixtureregistry; CI default) or public.
 UPSTREAM ?= fixtures
@@ -54,8 +60,19 @@ build: ## Build all binaries into bin/
 test: ## Unit tests with the race detector (-race needs cgo)
 	CGO_ENABLED=1 $(GO) test -race -count=1 ./...
 
-test-integration: ## Tests tagged `integration` (needs Docker)
-	CGO_ENABLED=1 $(GO) test -race -count=1 -tags integration ./...
+# A throwaway PostgreSQL for integration tests (ARCH-TEST-4); each test
+# creates and drops its own database on it (internal/cp/postgres/pgtest).
+TEST_PG      := airlock-test-postgres
+TEST_PG_PORT ?= 55432
+TEST_PG_URL  := postgres://airlock:airlock@127.0.0.1:$(TEST_PG_PORT)/postgres?sslmode=disable
+
+test-integration: ## Tests tagged `integration`, against a throwaway PostgreSQL (needs Docker)
+	@docker rm -f $(TEST_PG) >/dev/null 2>&1 || true
+	@docker run -d --rm --name $(TEST_PG) -p 127.0.0.1:$(TEST_PG_PORT):5432 \
+		-e POSTGRES_USER=airlock -e POSTGRES_PASSWORD=airlock $(POSTGRES_IMAGE) >/dev/null
+	@for i in $$(seq 60); do docker exec $(TEST_PG) pg_isready -q -h 127.0.0.1 -U airlock && break; sleep 1; done
+	AIRLOCK_TEST_DATABASE_URL='$(TEST_PG_URL)' CGO_ENABLED=1 $(GO) test -race -count=1 -tags integration ./...; \
+		status=$$?; docker rm -f $(TEST_PG) >/dev/null; exit $$status
 
 archtest: ## Import-rule architecture test (ARCH-LAYOUT-5)
 	$(GO) test -count=1 ./internal/archtest/
@@ -73,14 +90,14 @@ fmt-check: tools ## Fail if code is not formatted
 	@out="$$($(BIN)/golangci-lint fmt --diff ./...)"; \
 	if [ -n "$$out" ]; then echo "$$out"; echo "run 'make fmt'"; exit 1; fi
 
-generate: ## Regenerate code (api/, sqlc)
-	$(GO) generate ./...
+generate: tools ## Regenerate code (api/, sqlc)
+	PATH="$(BIN):$$PATH" $(GO) generate ./...
 
 # Compares the tree before and after generating, so uncommitted work in
 # progress does not trip the check; only changes made by `go generate` do.
-generate-check: ## Fail if generated code is stale (ARCH-API-2)
+generate-check: tools ## Fail if generated code is stale (ARCH-API-2)
 	@before="$$(git status --porcelain=v1 -uall; git diff)"; \
-	$(GO) generate ./... || exit 1; \
+	PATH="$(BIN):$$PATH" $(GO) generate ./... || exit 1; \
 	after="$$(git status --porcelain=v1 -uall; git diff)"; \
 	if [ "$$before" != "$$after" ]; then git status --short; echo "generated code is stale: run 'make generate' and commit"; exit 1; fi
 
@@ -92,7 +109,7 @@ licenses: tools ## Dependency licence allowlist (CODE-DEP-3)
 
 check: fmt-check lint vet archtest test generate-check vuln licenses ## Everything CI runs
 
-tools: $(BIN)/golangci-lint $(BIN)/govulncheck $(BIN)/go-licenses ## Install pinned tools into bin/
+tools: $(BIN)/golangci-lint $(BIN)/govulncheck $(BIN)/go-licenses $(BIN)/oapi-codegen $(BIN)/sqlc ## Install pinned tools into bin/
 
 $(BIN)/golangci-lint:
 	GOBIN=$(BIN) $(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
@@ -102,6 +119,14 @@ $(BIN)/govulncheck:
 
 $(BIN)/go-licenses:
 	GOBIN=$(BIN) $(GO) install github.com/google/go-licenses/v2@$(GO_LICENSES_VERSION)
+
+$(BIN)/oapi-codegen:
+	GOBIN=$(BIN) $(GO) install github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@$(OAPI_CODEGEN_VERSION)
+
+# sqlc builds without cgo (CODE-TOOL-2), parsing SQL with its WebAssembly
+# build of the PostgreSQL parser.
+$(BIN)/sqlc:
+	GOBIN=$(BIN) $(GO) install github.com/sqlc-dev/sqlc/cmd/sqlc@$(SQLC_VERSION)
 
 up: certs ctl-linux ## Start the dev stack (UPSTREAM=fixtures|public) and wait until healthy
 	$(COMPOSE) up -d --build --wait

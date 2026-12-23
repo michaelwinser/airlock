@@ -22,6 +22,9 @@ func TestEnsureWritesAVerifiableChainOnce(t *testing.T) {
 	if made, err := devcert.Ensure(dir, devcert.Hosts, now); err != nil || made {
 		t.Fatalf("second Ensure = %v, %v; want reuse", made, err)
 	}
+	if made, err := devcert.Ensure(dir, append(devcert.Hosts, "new-service"), now); err != nil || !made {
+		t.Fatalf("Ensure with a new host = %v, %v; want regenerated", made, err)
+	}
 	later := now.Add(80 * 24 * time.Hour)
 	if made, err := devcert.Ensure(dir, devcert.Hosts, later); err != nil || !made {
 		t.Fatalf("Ensure near expiry = %v, %v; want regenerated", made, err)

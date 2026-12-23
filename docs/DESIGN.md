@@ -670,13 +670,18 @@ airlock/
     cp/{api,identity,ledger,catalog,policy,vuln,sbom,connectors,jobs,reports}/
     edge/{gateway,classify,admission,sync,shipper,spool}/
     shared/{purl,snapshot,events,auth,cel,obs,config}/
-  api/                 openapi.yaml, schemas/*.json (source of truth; Go types generated)
-  migrations/          SQL, forward-only, numbered
+  api/                 openapi.yaml (source of truth) and the Go package generated from it
+  migrations/          SQL, forward-only, numbered; a Go package embedding them
   deploy/compose/  deploy/k8s/
   third_party/engine/  version pin, patches/ (if any), contract tests
   test/e2e/            scenario scripts per milestone
   docs/                PRD, DESIGN, ROADMAP, ARCHITECTURE_STANDARDS, CODING_STANDARDS, ADRs, ecosystems.md
 ```
+
+Besides its modules, `internal/cp/` holds infrastructure that is not a
+module and owns no schema: `app` (startup and serving), `cpconfig` and
+`postgres` (connection and migrations). `internal/edge/` has the same
+shape (`app`, `edgeconfig`).
 
 ---
 

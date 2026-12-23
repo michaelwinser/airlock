@@ -56,11 +56,37 @@ On `admin_listen`, labels from closed sets only (ARCH-OBS-2):
 - `airlock_edge_gateway_request_log_errors_total`
 - the Go runtime and process collectors.
 
+## airlock-cp
+
+| Key | Default | Meaning |
+|---|---|---|
+| `listen` | `:8444` | Address for the API (`/v1`), `/healthz`, `/readyz` (the database answers within 3 s) and `/metrics`. |
+| `tls.cert_file` | none | PEM certificate served on `listen`. Required unless `tls.disabled`. |
+| `tls.key_file` | none | Its private key. |
+| `tls.disabled` | `false` | Serve plain HTTP, for a control plane behind a TLS-terminating proxy. |
+| `database.url` | none (required) | PostgreSQL URL, such as `postgres://airlock:…@db:5432/airlock`. It holds a password: set it with `AIRLOCK_DATABASE_URL`, not in the file. Never logged. |
+| `database.max_conns` | `0` (pgx's default: the larger of 4 and the CPU count) | Connection pool size, at most 1000. |
+| `auth.admin_token` | none (required) | Bearer token with every permission, at least 32 characters. Until roles and per-user tokens arrive it is the only API credential. Set it with `AIRLOCK_AUTH_ADMIN_TOKEN`. Never logged. |
+
+At startup airlock-cp connects (10 s timeout), applies any migrations not
+yet applied (under an advisory lock, so replicas take turns) and only then
+serves. It exits if either fails.
+
 ## airlockctl
 
 `airlockctl setup` and `airlockctl ci env` read `AIRLOCK_URL`,
 `AIRLOCK_PROJECT`, `AIRLOCK_BUILD` and `AIRLOCK_CA_FILE` when the matching
 flag is absent; [ci.md](ci.md) lists every flag and default.
+
+Commands that query the control plane (`airlockctl status`, and more as M2
+continues) take:
+
+| Flag | Variable | Meaning |
+|---|---|---|
+| `--server` | `AIRLOCK_SERVER` | The control plane's URL, such as `https://localhost:8444`. HTTPS, or plain HTTP to a loopback address only. |
+| `--token` | `AIRLOCK_TOKEN` | An API token. Prefer the variable: a flag ends up in shell history. |
+| `--ca-file` | `AIRLOCK_CA_FILE` | An extra CA certificate to trust, such as `deploy/compose/.certs/ca.crt`. |
+| `-o`, `--output` | | `text` (default) or `json`, which is the API's JSON unmodified. |
 
 ## Development stack
 
@@ -73,6 +99,18 @@ flag is absent; [ci.md](ci.md) lists every flag and default.
 | `AIRLOCK_ADMIN_PORT` | `9090` | The edge's admin listener, on host loopback. |
 | `AIRLOCK_ENGINE_PORT` | `8080` | The engine, on host loopback, for its counters and UI. Development only: it bypasses the edge. |
 | `AIRLOCK_ALLOW_ANONYMOUS` | `false` | Sets the edge's `identity.allow_anonymous`. |
+| `AIRLOCK_CP_PORT` | `8444` | The control plane's API, on host loopback: `https://localhost:$AIRLOCK_CP_PORT`. |
+| `AIRLOCK_ADMIN_TOKEN` | `dev-admin-token-0123456789abcdef` | The control plane's `auth.admin_token`. Development only. |
+
+The control plane's database (`airlock`) lives on the same PostgreSQL server
+as the engine's (`engine`); the `cp-db` service creates it when missing.
+To use the API from the host:
+
+```
+export AIRLOCK_SERVER=https://localhost:8444 AIRLOCK_TOKEN=dev-admin-token-0123456789abcdef \
+       AIRLOCK_CA_FILE=deploy/compose/.certs/ca.crt
+bin/airlockctl status
+```
 
 TLS uses a development CA from `make certs` (run by `make up`), written to
 `deploy/compose/.certs/`. `make up` also builds a Linux `airlockctl`

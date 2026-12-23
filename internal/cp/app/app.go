@@ -1,0 +1,168 @@
+// Package app runs airlock-cp: it connects to PostgreSQL, applies the
+// migrations, and serves the API with /healthz, /readyz and /metrics
+// (ARCH-OBS-1). cmd/airlock-cp only parses flags and calls Run.
+//
+// Outbound dependency: PostgreSQL (internal/cp/postgres documents its
+// timeouts). Failure: Run fails if the database cannot be reached or
+// migrated at startup; later, /readyz reports 503 while the database is
+// unreachable, with a 3 s check.
+package app
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"golang.org/x/sync/errgroup"
+
+	"github.com/michaelwinser/airlock/internal/cp/api"
+	"github.com/michaelwinser/airlock/internal/cp/cpconfig"
+	"github.com/michaelwinser/airlock/internal/cp/postgres"
+	"github.com/michaelwinser/airlock/internal/shared/buildinfo"
+	"github.com/michaelwinser/airlock/internal/shared/clock"
+	"github.com/michaelwinser/airlock/internal/shared/obs"
+	"github.com/michaelwinser/airlock/migrations"
+)
+
+// shutdownGrace is how long in-flight requests get to finish on shutdown.
+const shutdownGrace = 10 * time.Second
+
+// Options are Run's dependencies.
+type Options struct {
+	Config cpconfig.Config
+	Log    *slog.Logger
+	Clock  clock.Clock
+	// Ready, if set, is called with the bound address once the listener
+	// accepts connections (for tests and ":0" ports).
+	Ready func(net.Addr)
+}
+
+// Run serves until ctx is done, then shuts down gracefully.
+func Run(ctx context.Context, opts Options) error {
+	cfg := opts.Config
+	pool, err := postgres.Open(ctx, cfg.Database.URL, int32(cfg.Database.MaxConns)) //nolint:gosec // G115: Validate caps max_conns at 1000.
+	if err != nil {
+		return err //nolint:wrapcheck // Already says what failed.
+	}
+	defer pool.Close()
+	version, err := postgres.Migrate(ctx, pool, migrations.FS, opts.Log)
+	if err != nil {
+		return err //nolint:wrapcheck // Already says what failed.
+	}
+
+	reg := prometheus.NewRegistry()
+	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
+	mux := http.NewServeMux()
+	mux.Handle("/v1/", api.Handler(api.Options{
+		Version: buildinfo.Get().Version, AdminToken: cfg.Auth.AdminToken,
+		Database: database{pool}, Log: opts.Log,
+	}))
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "ok\n") // Liveness only; nothing to do on a failed write.
+	})
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		rctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
+		if err := pool.Ping(rctx); err != nil {
+			http.Error(w, "not ready: database unreachable", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = io.WriteString(w, "ok\n") // Nothing to do on a failed write.
+	})
+	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
+
+	l, err := listen(ctx, cfg.Listen, cfg.TLS)
+	if err != nil {
+		return err
+	}
+	if opts.Ready != nil {
+		opts.Ready(l.Addr())
+	}
+	opts.Log.InfoContext(ctx, "control plane serving", "listen", l.Addr().String(), "tls", !cfg.TLS.Disabled, "schema_version", version)
+	return serve(ctx, l, newServer(recoverer(opts.Log, mux), opts.Log))
+}
+
+func serve(ctx context.Context, l net.Listener, srv *http.Server) error {
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() error {
+		if err := srv.Serve(l); !errors.Is(err, http.ErrServerClosed) {
+			return fmt.Errorf("serve %s: %w", l.Addr(), err)
+		}
+		return nil
+	})
+	g.Go(func() error {
+		<-gctx.Done()
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(gctx), shutdownGrace)
+		defer cancel()
+		if err := srv.Shutdown(sctx); err != nil {
+			return fmt.Errorf("shutdown: %w", err)
+		}
+		return nil
+	})
+	return g.Wait() //nolint:wrapcheck // Each goroutine's error is already wrapped.
+}
+
+// database adapts the pool to what the API asks of it.
+type database struct{ pool *pgxpool.Pool }
+
+func (d database) SchemaVersion(ctx context.Context) (int64, error) {
+	return postgres.SchemaVersion(ctx, d.pool) //nolint:wrapcheck // Already wrapped.
+}
+
+func listen(ctx context.Context, addr string, t cpconfig.TLS) (net.Listener, error) {
+	l, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("listen %s: %w", addr, err)
+	}
+	if t.Disabled {
+		return l, nil
+	}
+	cert, err := tls.LoadX509KeyPair(t.CertFile, t.KeyFile)
+	if err != nil {
+		_ = l.Close() // Already failing.
+		return nil, fmt.Errorf("load tls certificate: %w", err)
+	}
+	return tls.NewListener(l, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}), nil
+}
+
+// newServer applies CODE-HTTP-1's timeouts.
+func newServer(h http.Handler, log *slog.Logger) *http.Server {
+	return &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    64 << 10,
+		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelDebug),
+	}
+}
+
+// recoverer turns a handler panic into a logged 500 (CODE-ERR-5), except
+// net/http's abort sentinel, which must propagate.
+func recoverer(log *slog.Logger, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() { //nolint:contextcheck // False positive: r.Context() is used.
+			v := recover()
+			if v == nil {
+				return
+			}
+			if v == http.ErrAbortHandler { //nolint:errorlint // recover returns the sentinel itself.
+				panic(v) //nolint:forbidigo // Re-raise net/http's abort sentinel.
+			}
+			log.ErrorContext(r.Context(), "handler panic", obs.KeyErr, fmt.Sprint(v), "path", r.URL.Path)
+			http.Error(w, "airlock-cp: internal error", http.StatusInternalServerError)
+		}()
+		next.ServeHTTP(w, r)
+	})
+}

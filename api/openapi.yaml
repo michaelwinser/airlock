@@ -1,0 +1,68 @@
+# Airlock control-plane API (ARCH-API-1: this file is the source of truth;
+# api.gen.go is generated from it by `make generate`). Within /v1, changes
+# are additive only (ARCH-API-3). Error kinds are listed in docs/api.md.
+openapi: 3.1.0
+info:
+  title: Airlock control plane
+  version: v1
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: https://localhost:8444
+    description: development stack (make up)
+security:
+  - bearer: []
+paths:
+  /v1/status:
+    get:
+      operationId: getStatus
+      summary: Control-plane status
+      description: The control plane's version and the state of its database.
+      tags: [system]
+      responses:
+        "200":
+          description: Status.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Status" }
+        default: { $ref: "#/components/responses/Problem" }
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      description: >-
+        An API token. In M2 the only token is the admin token from the
+        control plane's configuration (auth.admin_token).
+  responses:
+    Problem:
+      description: An error (RFC 9457).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+  schemas:
+    Problem:
+      type: object
+      description: An RFC 9457 problem. `type` is stable per error kind (docs/api.md).
+      required: [type, title, status]
+      properties:
+        type: { type: string, description: "URI identifying the error kind." }
+        title: { type: string, description: "Short summary of the error kind." }
+        status: { type: integer, description: "HTTP status code." }
+        detail: { type: string, description: "What went wrong in this case." }
+    Status:
+      type: object
+      required: [version, database]
+      properties:
+        version: { type: string, description: "airlock-cp build version." }
+        database: { $ref: "#/components/schemas/DatabaseStatus" }
+    DatabaseStatus:
+      type: object
+      required: [ok, schema_version]
+      properties:
+        ok: { type: boolean, description: "The database answered." }
+        schema_version:
+          type: integer
+          format: int64
+          description: The newest migration applied.

@@ -1,0 +1,6 @@
+# airlock-cp configuration for the development stack. Keys are documented
+# in docs/configuration.md; compose.yaml sets the secrets with AIRLOCK_*.
+listen: ":8444"
+tls:
+  cert_file: /etc/airlock/tls/tls.crt
+  key_file: /etc/airlock/tls/tls.key

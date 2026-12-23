@@ -15,4 +15,5 @@ const (
 	KeyDecisionID = "decision_id"
 	KeyRevision   = "revision"
 	KeyErr        = "err"
+	KeyMigration  = "migration"
 )

@@ -12,7 +12,7 @@ name: airlock
 
 services:
   postgres:
-    image: postgres:17-alpine
+    image: ${POSTGRES_IMAGE:-postgres:17-alpine}
     environment:
       POSTGRES_USER: airlock
       POSTGRES_PASSWORD: airlock # Development only.
@@ -24,6 +24,43 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+
+  # Creates the control plane's database on the shared server if missing:
+  # the server's init scripts run only on an empty volume, so a stack from
+  # before M2 would otherwise have none.
+  cp-db:
+    image: ${POSTGRES_IMAGE:-postgres:17-alpine}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGUSER: airlock
+      PGPASSWORD: airlock # Development only.
+      PGDATABASE: engine
+    entrypoint: ["sh", "-c"]
+    command:
+      - psql -tAc "SELECT 1 FROM pg_database WHERE datname = 'airlock'" | grep -q 1 || psql -c "CREATE DATABASE airlock"
+    restart: "no"
+
+  # The control plane (M2). API on https://localhost:8444 (AIRLOCK_CP_PORT)
+  # from the host, https://cp:8444 inside the stack.
+  cp:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/airlock-cp.Dockerfile
+    depends_on:
+      cp-db:
+        condition: service_completed_successfully
+    command: ["-config", "/etc/airlock/cp.yaml"]
+    environment:
+      AIRLOCK_DATABASE_URL: postgres://airlock:airlock@postgres:5432/airlock?sslmode=disable # Development only.
+      AIRLOCK_AUTH_ADMIN_TOKEN: ${AIRLOCK_ADMIN_TOKEN:-dev-admin-token-0123456789abcdef} # Development only.
+    volumes:
+      - ./cp.yaml:/etc/airlock/cp.yaml:ro
+      - ./.certs:/etc/airlock/tls:ro
+    ports:
+      - "127.0.0.1:${AIRLOCK_CP_PORT:-8444}:8444"
 
   engine:
     image: ${ENGINE_IMAGE:?run via make, which reads third_party/engine/VERSION}
