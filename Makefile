@@ -39,7 +39,7 @@ export PATH := $(GOROOT_BIN):$(PATH)
 
 .PHONY: all build test test-integration lint fmt fmt-check vet archtest \
         generate generate-check vuln licenses check tools clean help \
-        up certs ctl-linux down reset ps logs requests logs-dump e2e demo demo-lint
+        up certs ctl-linux down reset ps logs requests logs-dump e2e bench demo demo-lint
 
 all: check build
 
@@ -135,6 +135,9 @@ logs-dump: ## Print stack logs and exit (CI)
 
 e2e: ## End-to-end scenarios against a running stack (make up first)
 	E2E_UPSTREAM=$(UPSTREAM) $(GO) test -tags e2e -count=1 -v ./test/e2e/
+
+bench: ## Cache-hit latency the edge adds (M1 exit criterion; make up first)
+	E2E_UPSTREAM=$(UPSTREAM) $(GO) test -tags e2e -count=1 -v -run TestCacheHitAddedLatency ./test/e2e/
 
 M ?= 0
 demo: ## Milestone acceptance demo, e.g. make demo M=0 (see demo/README.md)

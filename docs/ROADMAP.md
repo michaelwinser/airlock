@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Draft v0.2 (PRD §12 decisions D1–D6 applied) |
+| Status | Draft v0.3 (PRD §12 decisions D1–D7 applied) |
 | Date | 2026-12-21 |
 | Companion docs | [PRD.md](PRD.md), [DESIGN.md](DESIGN.md) |
 
@@ -16,6 +16,7 @@ These decisions are recorded in PRD §12.
 - **OS packages and containers:** deferred (D4). M14 starts with a discovery step.
 - **Licence:** MIT (D5).
 - **Identity:** asserted (named, unverified) to start (D6). Verified identity comes in M10.
+- **Forgejo:** joins in M8 with first-party packages, not in M0 (D7).
 
 ## Operating rules (apply to every milestone)
 
@@ -87,8 +88,8 @@ Sizes are relative: S ≈ 1 week, M ≈ 2–3 weeks, L ≈ 4+ weeks. They assume
 **Exit criteria**
 - e2e: installs with an identity succeed for all five ecosystems.
 - e2e: in the edge log, every request (metadata and artifacts) carries the identity. This specifically checks that npm tarballs, pip files, Go zips, crates and gems keep their credentials after the engine's URL rewrite.
-- e2e: installs without an identity fail with an explanatory 401.
-- Benchmark: added p99 latency on a cache hit is under 5 ms.
+- e2e: installs without an identity fail with an explanatory 401. (npm is answered with a 403, the only status whose body it shows; pip shows no body at all. See docs/ecosystems.md.)
+- Benchmark: added p99 latency on a cache hit is under 5 ms (`make bench`, part of `make e2e`).
 
 **Value:** attributable access (FR-2.1, FR-2.2, FR-2.3, FR-2.5).
 

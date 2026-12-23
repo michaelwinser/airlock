@@ -70,6 +70,7 @@ say "  • a fetch that names no project is refused, and told how to fix it"
 say "  • npm, pip, go, cargo and bundler name it in their usual credentials, configured by airlockctl"
 say "  • every request is recorded with who made it, package downloads included"
 say "  • the proxy's own admin pages are not reachable through Airlock"
+say "  • and all of it adds well under 5 ms to a cached download"
 note "In M1 the name is taken on trust (asserted identity, PRD decision D6); verified tokens come in M10."
 
 step "Start the stack from nothing"
@@ -161,6 +162,16 @@ for p in /ui /api/packages /metrics /stats; do
   [[ "$code" == 404 ]] && hidden=$((hidden + 1))
 done
 check "all four are 404 through Airlock" test "$hidden" -eq 4
+
+step "Airlock adds almost no delay"
+say "Every request now passes through the edge: TLS, the identity check, the request log. The goal for M1 is under 5 ms added to the slowest 1% (p99) of cache hits. This fetches one cached package 1000 times straight from the proxy and 1000 times through Airlock, interleaved, and compares them:"
+cmd "make bench"
+bench=$(make --no-print-directory bench UPSTREAM="$DEMO_UPSTREAM" 2>&1) && bench_ok=yes || bench_ok=no
+# go test indents logged lines by 8 spaces; keep the table's own alignment.
+sed -n '/cache-hit latency/,/added by the edge/p' <<<"$bench" | sed 's/^        /     /'
+added=$(sed -n 's/.*AIRLOCK_P99_ADDED_MS=//p' <<<"$bench")
+check "the edge adds ${added:-?} at p99, under the 5 ms budget" test "$bench_ok" = yes -a -n "$added"
+note "Measured on this machine, over Docker's port forwarding; both paths cross it, so the difference is the edge. Differences under about half a millisecond are noise, and can come out negative."
 
 step "Rollout switch: admitting unnamed fetches"
 say "To roll Airlock out without breaking CI jobs that are not configured yet, an operator can admit unnamed fetches and record them as anonymous (identity.allow_anonymous). Restarting the edge with it on:"
