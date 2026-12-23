@@ -1,0 +1,233 @@
+package gateway
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/michaelwinser/airlock/internal/shared/clock"
+	"github.com/michaelwinser/airlock/internal/shared/id"
+	"github.com/michaelwinser/airlock/internal/shared/identity"
+	"github.com/michaelwinser/airlock/internal/shared/obs"
+)
+
+// Headers the gateway adds toward the engine and, for the request ID, the
+// client. Client-sent X-Airlock-* headers are removed first.
+const (
+	HeaderRequest   = "X-Airlock-Request"
+	HeaderPrincipal = "X-Airlock-Principal"
+	headerPrefix    = "X-Airlock-"
+)
+
+// Options configures a Gateway. All fields except AllowAnonymous are
+// required.
+type Options struct {
+	Engine    *url.URL          // the engine's internal base URL
+	Transport http.RoundTripper // toward the engine, with timeouts set
+	// AllowAnonymous admits requests without credentials, recorded as
+	// anonymous: a rollout switch (identity.allowAnonymous), off by default
+	// (ARCH-CFG-2). Invalid credentials are refused either way.
+	AllowAnonymous bool
+	HelpURL        string // linked from every refusal
+	Requests       RecordSink
+	Log            *slog.Logger
+	Clock          clock.Clock
+	IDs            id.Generator
+	Metrics        prometheus.Registerer
+}
+
+// Gateway is the edge's http.Handler for package clients.
+type Gateway struct {
+	proxy          *httputil.ReverseProxy
+	allowAnonymous bool
+	helpURL        string
+	requests       RecordSink
+	log            *slog.Logger
+	clk            clock.Clock
+	ids            id.Generator
+	metrics        *metrics
+}
+
+// New returns a Gateway forwarding to opts.Engine.
+func New(opts Options) (*Gateway, error) {
+	switch {
+	case opts.Engine == nil, opts.Transport == nil, opts.Requests == nil, opts.Log == nil,
+		opts.Clock == nil, opts.IDs == nil, opts.Metrics == nil, opts.HelpURL == "":
+		return nil, errors.New("gateway: every option except AllowAnonymous is required")
+	}
+	m, err := newMetrics(opts.Metrics)
+	if err != nil {
+		return nil, err
+	}
+	g := &Gateway{
+		allowAnonymous: opts.AllowAnonymous,
+		helpURL:        opts.HelpURL,
+		requests:       opts.Requests,
+		log:            opts.Log,
+		clk:            opts.Clock,
+		ids:            opts.IDs,
+		metrics:        m,
+	}
+	engine := opts.Engine
+	g.proxy = &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.SetURL(engine)
+			pr.Out.Host = engine.Host
+			if pr.In.URL.Path == cargoConfigPath {
+				// rewriteCargoConfig needs the plain body.
+				pr.Out.Header.Del("Accept-Encoding")
+			}
+		},
+		Transport:      opts.Transport,
+		ModifyResponse: rewriteCargoConfig,
+		ErrorHandler:   g.upstreamError,
+	}
+	return g, nil
+}
+
+// ctxKey carries per-request state to the proxy's error handler.
+type ctxKey struct{}
+
+type reqState struct {
+	id      string
+	eco     string
+	outcome Outcome
+}
+
+// ServeHTTP handles one package client request.
+func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	start := g.clk.Now()
+	st := &reqState{id: g.ids.New(), eco: route(r.URL.Path), outcome: OutcomeForwarded}
+	rec := &recorder{ResponseWriter: w}
+	rec.Header().Set(HeaderRequest, st.id)
+	var who identity.Identity
+	var anonymous bool
+	// Deferred, so a request the proxy aborts mid-body (it panics with
+	// http.ErrAbortHandler) is still recorded; the panic then continues.
+	defer func() { g.finish(r, rec, st, start, who, anonymous) }()
+	who, anonymous = g.serve(rec, r, st)
+}
+
+// finish records the request in metrics and the request log.
+func (g *Gateway) finish(r *http.Request, rec *recorder, st *reqState, start time.Time, who identity.Identity, anonymous bool) {
+	if rec.status == 0 { // Nothing written: the client went away.
+		rec.status = 499
+	}
+	elapsed := g.clk.Now().Sub(start)
+	g.metrics.requests.WithLabelValues(st.eco, string(st.outcome)).Inc()
+	g.metrics.duration.WithLabelValues(st.eco).Observe(elapsed.Seconds())
+	path := r.URL.Path
+	if len(path) > maxLoggedPath {
+		path = path[:maxLoggedPath]
+	}
+	err := g.requests.Write(Record{
+		Time: start.UTC(), RequestID: st.id,
+		Project: who.Project, Build: who.Build, Anonymous: anonymous,
+		Ecosystem: st.eco, Method: r.Method, Path: path,
+		Status: rec.status, Bytes: rec.bytes, DurationMS: float64(elapsed.Microseconds()) / 1000,
+		Outcome: st.outcome, SourceIP: sourceIP(r), UserAgent: r.UserAgent(),
+	})
+	if err != nil {
+		g.metrics.logErrs.Inc()
+		g.log.ErrorContext(r.Context(), "request log write failed", obs.KeyRequestID, st.id, obs.KeyErr, err)
+	}
+}
+
+// serve decides and acts; ServeHTTP records. It returns the identity it
+// admitted the request under.
+func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, st *reqState) (identity.Identity, bool) {
+	if st.eco == "" {
+		st.outcome = OutcomeNotFound
+		g.refuse(w, st.outcome, st.id, "", "")
+		return identity.Identity{}, false
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		st.outcome = OutcomeMethod
+		g.refuse(w, st.outcome, st.id, st.eco, r.Method)
+		return identity.Identity{}, false
+	}
+	who, anonymous, err := g.identify(r)
+	if err != nil {
+		st.outcome = OutcomeInvalidIdentity
+		if errors.Is(err, errNoIdentity) {
+			st.outcome = OutcomeNoIdentity
+		}
+		g.refuse(w, st.outcome, st.id, st.eco, err.Error())
+		return identity.Identity{}, false
+	}
+
+	out := r.Clone(context.WithValue(r.Context(), ctxKey{}, st))
+	out.Header.Del("Authorization")
+	out.Header.Del("Proxy-Authorization")
+	for k := range out.Header {
+		if strings.HasPrefix(k, headerPrefix) {
+			out.Header.Del(k)
+		}
+	}
+	out.Header.Set(HeaderRequest, st.id)
+	principal := identity.Anonymous
+	if !anonymous {
+		principal = who.String()
+	}
+	out.Header.Set(HeaderPrincipal, principal)
+	g.proxy.ServeHTTP(w, out)
+	return who, anonymous
+}
+
+var errNoIdentity = errors.New("no identity")
+
+// identify returns the request's identity, or anonymous=true when it has
+// none and anonymous requests are admitted.
+func (g *Gateway) identify(r *http.Request) (identity.Identity, bool, error) {
+	raw, present, err := credential(r.Header)
+	switch {
+	case err != nil:
+		return identity.Identity{}, false, err
+	case !present && g.allowAnonymous:
+		return identity.Identity{}, true, nil
+	case !present:
+		return identity.Identity{}, false, errNoIdentity
+	}
+	who, err := identity.Parse(raw)
+	if err != nil {
+		// Strip the sentinel's prefix: the refusal already says it is invalid.
+		msg := strings.TrimPrefix(err.Error(), identity.ErrInvalid.Error()+": ")
+		return identity.Identity{}, false, errors.New(msg)
+	}
+	return who, false, nil
+}
+
+// upstreamError handles failures reaching the engine or rewriting its
+// response. It fails closed (ARCH-FAIL-2).
+func (g *Gateway) upstreamError(w http.ResponseWriter, r *http.Request, err error) {
+	st, ok := r.Context().Value(ctxKey{}).(*reqState)
+	if !ok { // Not reachable: serve always sets it. Fail closed regardless.
+		st = &reqState{}
+	}
+	if r.Context().Err() != nil {
+		st.outcome = OutcomeClientClosed
+		return
+	}
+	st.outcome = OutcomeUpstreamError
+	g.log.WarnContext(r.Context(), "engine request failed",
+		obs.KeyRequestID, st.id, obs.KeyEcosystem, st.eco, obs.KeyErr, err)
+	g.refuse(w, st.outcome, st.id, st.eco, "")
+}
+
+// sourceIP is the address of the connection's peer. Forwarded headers are
+// not trusted: the edge is reached directly by CI runners in v1.
+func sourceIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
