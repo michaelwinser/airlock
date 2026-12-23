@@ -40,7 +40,11 @@ func buildPyPI(base string, pkgs []Package, now time.Time, out docs) error {
 			if err != nil {
 				return err
 			}
-			path := "/pypi-files/packages/" + filename
+			// files.pythonhosted.org's layout, which the engine's download
+			// route requires: /packages/{2 hex}/{2 hex}/{60 hex}/{file}. The
+			// real host uses a BLAKE2b digest; any stable hex digest works.
+			d := sha256Hex(whl)
+			path := "/pypi-files/packages/" + d[:2] + "/" + d[2:4] + "/" + d[4:] + "/" + filename
 			out.add(path, "application/octet-stream", whl)
 			files = append(files, pypiFile{
 				filename: filename, url: base + path, sha256: sha256Hex(whl), size: len(whl),

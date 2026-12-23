@@ -14,7 +14,7 @@
 //	          /npm/{name}/-/{name}-{v}.tgz     tarball
 //	PyPI      /pypi/simple/{name}/             simple index (HTML, or PEP 691 JSON)
 //	          /pypi/pypi/{name}/json           JSON API (publish times)
-//	          /pypi-files/packages/{file}      wheels
+//	          /pypi-files/packages/{h}/{h}/{hash}/{file}  wheels (files.pythonhosted.org layout)
 //	Go        /go/{module}/@v/list | {v}.info | {v}.mod | {v}.zip, /go/{module}/@latest
 //	Cargo     /cargo/index/config.json, /cargo/index/{prefix}/{name}
 //	          /cargo/dl/{name}/{name}-{v}.crate
