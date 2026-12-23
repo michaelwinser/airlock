@@ -18,6 +18,8 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/michaelwinser/airlock/internal/edge/classify"
+	"github.com/michaelwinser/airlock/internal/edge/classify/builtin"
 	"github.com/michaelwinser/airlock/internal/edge/gateway"
 	"github.com/michaelwinser/airlock/internal/shared/clock/clocktest"
 	"github.com/michaelwinser/airlock/internal/shared/id/idtest"
@@ -118,6 +120,8 @@ func newHarness(t *testing.T, mod func(*gateway.Options)) *harness {
 		Clock:     h.clk,
 		IDs:       &idtest.Sequence{Prefix: "req"},
 		Metrics:   h.reg,
+
+		Classifiers: builtin.Registry(),
 	}
 	if mod != nil {
 		mod(&opts)
@@ -161,16 +165,23 @@ func auth(v string) http.Header { return http.Header{"Authorization": {v}} }
 
 func TestForwardsEachCredentialForm(t *testing.T) {
 	t.Parallel()
+	meta := func(purl string) classify.Result { return classify.Result{Kind: classify.KindMetadata, Package: purl} }
 	tests := []struct {
 		name, path, principal, project, build, eco string
 		header                                     http.Header
+		what                                       classify.Result
 	}{
-		{"basic (pip, go, bundler)", "/pypi/simple/six/", "payments~b1", "payments", "b1", "pypi", basic("payments~b1")},
-		{"bearer (npm)", "/npm/left-pad", "payments~b1", "payments", "b1", "npm", auth("Bearer payments~b1")},
-		{"bearer, lowercase scheme", "/npm/left-pad", "payments", "payments", "", "npm", auth("bearer payments")},
-		{"bare token (cargo)", "/cargo/ab/cd/abcd", "payments~b1", "payments", "b1", "cargo", auth("payments~b1")},
-		{"percent-encoded slash (.netrc)", "/go/rsc.io/quote/@v/list", "team-a/api~7", "team-a/api", "7", "golang", basic("team-a%2Fapi~7")},
-		{"gem", "/gem/info/rake", "app", "app", "", "gem", basic("app")},
+		{"basic (pip, go, bundler)", "/pypi/simple/six/", "payments~b1", "payments", "b1", "pypi", basic("payments~b1"), meta("pkg:pypi/six")},
+		{"bearer (npm)", "/npm/left-pad", "payments~b1", "payments", "b1", "npm", auth("Bearer payments~b1"), meta("pkg:npm/left-pad")},
+		{"bearer, lowercase scheme", "/npm/left-pad", "payments", "payments", "", "npm", auth("bearer payments"), meta("pkg:npm/left-pad")},
+		{"bare token (cargo)", "/cargo/ab/cd/abcd", "payments~b1", "payments", "b1", "cargo", auth("payments~b1"), meta("pkg:cargo/abcd")},
+		{"percent-encoded slash (.netrc)", "/go/rsc.io/quote/@v/list", "team-a/api~7", "team-a/api", "7", "golang", basic("team-a%2Fapi~7"), meta("pkg:golang/rsc.io/quote")},
+		{"gem", "/gem/info/rake", "app", "app", "", "gem", basic("app"), meta("pkg:gem/rake")},
+		{
+			"artifact", "/npm/left-pad/-/left-pad-1.3.0.tgz", "app", "app", "", "npm", auth("Bearer app"),
+			classify.Result{Kind: classify.KindArtifact, Package: "pkg:npm/left-pad", Version: "1.3.0", Filename: "left-pad-1.3.0.tgz"},
+		},
+		{"index root", "/gem/versions", "app", "app", "", "gem", basic("app"), classify.Other},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -186,7 +197,9 @@ func TestForwardsEachCredentialForm(t *testing.T) {
 			checkForwarded(t, h.engine, tc.principal)
 			want := gateway.Record{
 				Time: t0, RequestID: "req-1", Project: tc.project, Build: tc.build, Ecosystem: tc.eco,
-				Method: http.MethodGet, Path: tc.path, Status: 200, Bytes: int64(len("engine body for " + tc.path)),
+				Method: http.MethodGet, Path: tc.path,
+				Kind: tc.what.Kind, PURL: tc.what.Package, Version: tc.what.Version, Filename: tc.what.Filename,
+				Status: 200, Bytes: int64(len("engine body for " + tc.path)),
 				Outcome: gateway.OutcomeForwarded, SourceIP: "192.0.2.7", UserAgent: "test-client/1.0",
 			}
 			if diff := cmp.Diff(want, h.log.only(t)); diff != "" {
@@ -396,6 +409,7 @@ func TestBadCargoConfigFailsClosed(t *testing.T) {
 			gw, err := gateway.New(gateway.Options{
 				Engine: u, Transport: e.srv.Client().Transport, HelpURL: helpURL, Requests: h.log,
 				Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Clock: h.clk, IDs: &idtest.Sequence{Prefix: "req"}, Metrics: prometheus.NewRegistry(),
+				Classifiers: builtin.Registry(),
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -424,6 +438,7 @@ func TestEngineDownFailsClosed(t *testing.T) {
 	gw, err := gateway.New(gateway.Options{
 		Engine: u, Transport: &http.Transport{}, HelpURL: helpURL, Requests: h.log,
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Clock: h.clk, IDs: &idtest.Sequence{Prefix: "req"}, Metrics: reg,
+		Classifiers: builtin.Registry(),
 	})
 	if err != nil {
 		t.Fatal(err)

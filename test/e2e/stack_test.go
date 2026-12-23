@@ -62,6 +62,9 @@ type record struct {
 	Ecosystem string `json:"ecosystem"`
 	Method    string `json:"method"`
 	Path      string `json:"path"`
+	Kind      string `json:"kind"`
+	PURL      string `json:"purl"`
+	Version   string `json:"version"`
 	Status    int    `json:"status"`
 	Outcome   string `json:"outcome"`
 }

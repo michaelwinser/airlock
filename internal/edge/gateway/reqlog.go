@@ -7,25 +7,35 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/michaelwinser/airlock/internal/edge/classify"
 )
 
 // Record is one line of the edge request log (ROADMAP M1): who asked for
 // what, and what happened. Field names follow CODE-LOG-3.
 type Record struct {
-	Time       time.Time `json:"time"`
-	RequestID  string    `json:"request_id"`
-	Project    string    `json:"project,omitempty"`
-	Build      string    `json:"build,omitempty"`
-	Anonymous  bool      `json:"anonymous,omitempty"`
-	Ecosystem  string    `json:"ecosystem,omitempty"`
-	Method     string    `json:"method"`
-	Path       string    `json:"path"`
-	Status     int       `json:"status"`
-	Bytes      int64     `json:"bytes"`
-	DurationMS float64   `json:"duration_ms"`
-	Outcome    Outcome   `json:"outcome"`
-	SourceIP   string    `json:"source_ip"`
-	UserAgent  string    `json:"user_agent,omitempty"`
+	Time      time.Time `json:"time"`
+	RequestID string    `json:"request_id"`
+	Project   string    `json:"project,omitempty"`
+	Build     string    `json:"build,omitempty"`
+	Anonymous bool      `json:"anonymous,omitempty"`
+	Ecosystem string    `json:"ecosystem,omitempty"`
+	Method    string    `json:"method"`
+	Path      string    `json:"path"`
+	// Kind, PURL, Version and Filename say what was fetched
+	// (internal/edge/classify). Kind is empty for paths outside every
+	// ecosystem prefix, and the others when the path names no package.
+	// PURL has no version; Version carries it.
+	Kind       classify.Kind `json:"kind,omitempty"`
+	PURL       string        `json:"purl,omitempty"`
+	Version    string        `json:"version,omitempty"`
+	Filename   string        `json:"filename,omitempty"`
+	Status     int           `json:"status"`
+	Bytes      int64         `json:"bytes"`
+	DurationMS float64       `json:"duration_ms"`
+	Outcome    Outcome       `json:"outcome"`
+	SourceIP   string        `json:"source_ip"`
+	UserAgent  string        `json:"user_agent,omitempty"`
 }
 
 // maxLoggedPath bounds the path stored per record.

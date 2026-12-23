@@ -39,6 +39,9 @@ links it writes into metadata send clients back through the edge
 | `anonymous` | `true` when admitted by `identity.allow_anonymous`. |
 | `ecosystem` | `npm`, `pypi`, `golang`, `cargo` or `gem`; absent for paths outside them. |
 | `method`, `path` | The request. |
+| `kind` | What the path fetched: `artifact` (a package file), `metadata` (about a package or version) or `other`; absent for paths outside the ecosystems. |
+| `purl`, `version` | The package URL without a version (`pkg:npm/%40types/node`, normalized for its ecosystem) and the version; absent when the path names no package or version. Always present for artifacts. |
+| `filename` | The artifact's file name, which tells a version's variants apart (a gem's platform, a wheel's tags). |
 | `status`, `bytes` | The response status and body size; status 499 when the client went away first. |
 | `duration_ms` | Time to the end of the response body. |
 | `outcome` | `forwarded`, `no_identity`, `invalid_identity`, `not_found`, `method_not_allowed`, `upstream_error` or `client_closed`. |

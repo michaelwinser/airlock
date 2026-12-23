@@ -24,14 +24,15 @@ func Ecosystems() []string {
 	return out
 }
 
-// route returns the ecosystem whose prefix path starts with, or "".
-func route(path string) string {
+// route returns the ecosystem whose prefix path starts with and the rest
+// of the path, or "" when no prefix matches.
+func route(path string) (ecosystem, rest string) {
 	for _, r := range routes {
-		if strings.HasPrefix(path, r.prefix) {
-			return r.ecosystem
+		if rest, ok := strings.CutPrefix(path, r.prefix); ok {
+			return r.ecosystem, rest
 		}
 	}
-	return ""
+	return "", ""
 }
 
 // cargoConfigPath is the sparse index configuration document (cargo.go).

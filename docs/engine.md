@@ -34,7 +34,7 @@ Each gap is tracked as an upstream contribution (DESIGN §11). While a gap is op
 
 | ID | Upstream change | Status | Workaround in Airlock |
 |---|---|---|---|
-| U1 | Trusted principal header, package URL, hit/miss and hash in access-log records | Not yet opened (planned M2) | — |
+| U1 | Trusted principal header, package URL, hit/miss and hash in access-log records | Not yet opened (planned M2) | `internal/edge/classify`: per-ecosystem classifiers derive the package URL, version and file name from the request path |
 | U2 | Accept inbound request ID from a trusted hop | Not yet opened (planned M2) | — |
 | U3 | Dynamic denylist source; optional allowlist mode | Not yet opened (planned M4) | — |
 | U4 | Structured event output | Not yet opened (planned M4) | — |

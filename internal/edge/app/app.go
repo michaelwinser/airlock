@@ -27,6 +27,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/michaelwinser/airlock/internal/edge/classify/builtin"
 	"github.com/michaelwinser/airlock/internal/edge/edgeconfig"
 	"github.com/michaelwinser/airlock/internal/edge/gateway"
 	"github.com/michaelwinser/airlock/internal/shared/clock"
@@ -66,7 +67,7 @@ func Run(ctx context.Context, opts Options) error {
 	transport := engineTransport(cfg.Engine)
 	gw, err := gateway.New(gateway.Options{
 		Engine: engineURL, Transport: transport, AllowAnonymous: cfg.Identity.AllowAnonymous,
-		HelpURL: cfg.HelpURL, Requests: gateway.NewJSONLog(reqLog), Log: opts.Log,
+		HelpURL: cfg.HelpURL, Classifiers: builtin.Registry(), Requests: gateway.NewJSONLog(reqLog), Log: opts.Log,
 		Clock: opts.Clock, IDs: id.NewULID(opts.Clock), Metrics: reg,
 	})
 	if err != nil {
