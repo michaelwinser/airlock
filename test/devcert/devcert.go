@@ -46,8 +46,14 @@ func Ensure(dir string, hosts []string, now time.Time) (bool, error) {
 	if valid(filepath.Join(dir, CertFile), now) {
 		return false, nil
 	}
-	if err := os.MkdirAll(dir, 0o750); err != nil {
+	// World-readable: the edge container's user is not the host user, and
+	// Docker on Linux enforces host permissions on bind mounts. These are
+	// development-only credentials.
+	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // G301: see above.
 		return false, fmt.Errorf("create %s: %w", dir, err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil { //nolint:gosec // G302: see above.
+		return false, fmt.Errorf("chmod %s: %w", dir, err)
 	}
 	ca, cert, key, err := Generate(hosts, now)
 	if err != nil {

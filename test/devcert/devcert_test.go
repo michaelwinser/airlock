@@ -27,6 +27,17 @@ func TestEnsureWritesAVerifiableChainOnce(t *testing.T) {
 		t.Fatalf("Ensure near expiry = %v, %v; want regenerated", made, err)
 	}
 
+	// A container user other than the host user must be able to read them.
+	for _, name := range []string{".", devcert.CAFile, devcert.CertFile, devcert.KeyFile} {
+		fi, err := os.Stat(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm()&0o004 == 0 {
+			t.Errorf("%s has mode %v: not readable by other users (the edge container)", name, fi.Mode().Perm())
+		}
+	}
+
 	pair, err := tls.LoadX509KeyPair(filepath.Join(dir, devcert.CertFile), filepath.Join(dir, devcert.KeyFile))
 	if err != nil {
 		t.Fatal(err)
