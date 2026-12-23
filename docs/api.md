@@ -20,9 +20,17 @@ page. `limit` is 1 to 500 (default 100). Cursors are opaque (ARCH-API-8).
 
 ## IDs
 
-IDs are ULIDs with a type prefix: `prj_` for projects (ARCH-DATA-6).
-Wherever an endpoint takes a project, it also takes the project's path,
-with `/` written as `%2F`.
+IDs are ULIDs with a type prefix (ARCH-DATA-6): `prj_` for projects,
+`edg_` for edges and `tok_` for tokens. Wherever an endpoint takes a
+project, it also takes the project's path, with `/` written as `%2F`; an
+edge is named by its name.
+
+## Projects and edges
+
+A project is listed once it is registered or once a build names it;
+`registered_at` says which. `POST /v1/edges/{edge}/tokens` returns the
+token's secret once; the control plane keeps only a hash. Every response
+carries `Cache-Control: no-store`.
 
 ## Errors
 

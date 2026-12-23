@@ -111,7 +111,7 @@ docs/                    PRD, DESIGN, ROADMAP, standards, adr/, engine.md, ecosy
 | ARCH-DATA-3 | Migrations MUST be safe online. Use expand/contract: add a nullable column → backfill in a job → enforce the constraint in a later migration. No long table locks on ledger tables. |
 | ARCH-DATA-4 | **Facts are append-only.** Usage events, decision events, advisories (as versions), evidence and audit log rows are never updated in place. Only the retention and archive sweep may remove them (DESIGN §9.1). |
 | ARCH-DATA-5 | **Derived data is rebuildable.** Every derived table (summaries, manifests, findings, rollups) has a documented rebuild path: a job or a `airlockctl ... rebuild` command. Tests prove the rebuild produces the same result as incremental maintenance. |
-| ARCH-DATA-6 | Times are stored as `timestamptz` in UTC. IDs are ULIDs: stored as `uuid` in the database, and shown in the API with a type prefix (`prj_`, `bld_`, `dec_`, `evt_`). |
+| ARCH-DATA-6 | Times are stored as `timestamptz` in UTC. IDs are ULIDs: stored as `uuid` in the database, and shown in the API with a type prefix (`prj_`, `bld_`, `edg_`, `tok_`, `dec_`, `evt_`). |
 | ARCH-DATA-7 | Package identity is a canonical package URL (`git-pkgs/purl`), normalized once at ingestion. Code MUST NOT compare raw names or versions without the ecosystem's normalization. |
 | ARCH-DATA-8 | Data-plane local state lives under one data directory (`--data-dir`). Every write is atomic: write to a temporary file, fsync, rename, fsync the directory. A crash MUST NOT leave a partially written snapshot or engine config. |
 | ARCH-DATA-9 | Retention is configuration. Code MUST NOT hard-code retention limits or delete facts outside the archive sweep. |

@@ -11,34 +11,8 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const insertProject = `-- name: InsertProject :one
-INSERT INTO identity.projects (id, org_id, path, created_at)
-VALUES ($1, (SELECT id FROM identity.orgs WHERE name = 'default'), $2, $3)
-ON CONFLICT (path) DO NOTHING
-RETURNING id, path, created_at
-`
-
-type InsertProjectParams struct {
-	ID        pgtype.UUID
-	Path      string
-	CreatedAt pgtype.Timestamptz
-}
-
-type InsertProjectRow struct {
-	ID        pgtype.UUID
-	Path      string
-	CreatedAt pgtype.Timestamptz
-}
-
-func (q *Queries) InsertProject(ctx context.Context, arg InsertProjectParams) (InsertProjectRow, error) {
-	row := q.db.QueryRow(ctx, insertProject, arg.ID, arg.Path, arg.CreatedAt)
-	var i InsertProjectRow
-	err := row.Scan(&i.ID, &i.Path, &i.CreatedAt)
-	return i, err
-}
-
 const listProjects = `-- name: ListProjects :many
-SELECT id, path, created_at FROM identity.projects
+SELECT id, path, created_at, registered_at FROM identity.projects
 WHERE path > $1::text
 ORDER BY path
 LIMIT $2
@@ -50,9 +24,10 @@ type ListProjectsParams struct {
 }
 
 type ListProjectsRow struct {
-	ID        pgtype.UUID
-	Path      string
-	CreatedAt pgtype.Timestamptz
+	ID           pgtype.UUID
+	Path         string
+	CreatedAt    pgtype.Timestamptz
+	RegisteredAt pgtype.Timestamptz
 }
 
 func (q *Queries) ListProjects(ctx context.Context, arg ListProjectsParams) ([]ListProjectsRow, error) {
@@ -64,7 +39,12 @@ func (q *Queries) ListProjects(ctx context.Context, arg ListProjectsParams) ([]L
 	var items []ListProjectsRow
 	for rows.Next() {
 		var i ListProjectsRow
-		if err := rows.Scan(&i.ID, &i.Path, &i.CreatedAt); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Path,
+			&i.CreatedAt,
+			&i.RegisteredAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -75,36 +55,110 @@ func (q *Queries) ListProjects(ctx context.Context, arg ListProjectsParams) ([]L
 	return items, nil
 }
 
-const projectByID = `-- name: ProjectByID :one
-SELECT id, path, created_at FROM identity.projects WHERE id = $1
+const observeProject = `-- name: ObserveProject :one
+WITH ins AS (
+    INSERT INTO identity.projects (id, org_id, path, created_at)
+    VALUES ($1, (SELECT id FROM identity.orgs WHERE name = 'default'), $2, $3)
+    ON CONFLICT (path) DO NOTHING
+    RETURNING id
+)
+SELECT id FROM ins
+UNION ALL
+SELECT p.id FROM identity.projects p WHERE p.path = $2
+LIMIT 1
 `
 
-type ProjectByIDRow struct {
+type ObserveProjectParams struct {
 	ID        pgtype.UUID
 	Path      string
 	CreatedAt pgtype.Timestamptz
+}
+
+// Returns the project at path, creating it unregistered if missing.
+func (q *Queries) ObserveProject(ctx context.Context, arg ObserveProjectParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, observeProject, arg.ID, arg.Path, arg.CreatedAt)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const projectByID = `-- name: ProjectByID :one
+SELECT id, path, created_at, registered_at FROM identity.projects WHERE id = $1
+`
+
+type ProjectByIDRow struct {
+	ID           pgtype.UUID
+	Path         string
+	CreatedAt    pgtype.Timestamptz
+	RegisteredAt pgtype.Timestamptz
 }
 
 func (q *Queries) ProjectByID(ctx context.Context, id pgtype.UUID) (ProjectByIDRow, error) {
 	row := q.db.QueryRow(ctx, projectByID, id)
 	var i ProjectByIDRow
-	err := row.Scan(&i.ID, &i.Path, &i.CreatedAt)
+	err := row.Scan(
+		&i.ID,
+		&i.Path,
+		&i.CreatedAt,
+		&i.RegisteredAt,
+	)
 	return i, err
 }
 
 const projectByPath = `-- name: ProjectByPath :one
-SELECT id, path, created_at FROM identity.projects WHERE path = $1
+SELECT id, path, created_at, registered_at FROM identity.projects WHERE path = $1
 `
 
 type ProjectByPathRow struct {
-	ID        pgtype.UUID
-	Path      string
-	CreatedAt pgtype.Timestamptz
+	ID           pgtype.UUID
+	Path         string
+	CreatedAt    pgtype.Timestamptz
+	RegisteredAt pgtype.Timestamptz
 }
 
 func (q *Queries) ProjectByPath(ctx context.Context, path string) (ProjectByPathRow, error) {
 	row := q.db.QueryRow(ctx, projectByPath, path)
 	var i ProjectByPathRow
-	err := row.Scan(&i.ID, &i.Path, &i.CreatedAt)
+	err := row.Scan(
+		&i.ID,
+		&i.Path,
+		&i.CreatedAt,
+		&i.RegisteredAt,
+	)
+	return i, err
+}
+
+const registerProject = `-- name: RegisterProject :one
+INSERT INTO identity.projects (id, org_id, path, created_at, registered_at)
+VALUES ($1, (SELECT id FROM identity.orgs WHERE name = 'default'), $2, $3, $3)
+ON CONFLICT (path) DO UPDATE SET registered_at = EXCLUDED.registered_at
+    WHERE identity.projects.registered_at IS NULL
+RETURNING id, path, created_at, registered_at
+`
+
+type RegisterProjectParams struct {
+	ID        pgtype.UUID
+	Path      string
+	CreatedAt pgtype.Timestamptz
+}
+
+type RegisterProjectRow struct {
+	ID           pgtype.UUID
+	Path         string
+	CreatedAt    pgtype.Timestamptz
+	RegisteredAt pgtype.Timestamptz
+}
+
+// Registers path, or registers an observed project in place. Returns no
+// row when path is already registered.
+func (q *Queries) RegisterProject(ctx context.Context, arg RegisterProjectParams) (RegisterProjectRow, error) {
+	row := q.db.QueryRow(ctx, registerProject, arg.ID, arg.Path, arg.CreatedAt)
+	var i RegisterProjectRow
+	err := row.Scan(
+		&i.ID,
+		&i.Path,
+		&i.CreatedAt,
+		&i.RegisteredAt,
+	)
 	return i, err
 }

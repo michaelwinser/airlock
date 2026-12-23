@@ -16,8 +16,8 @@ func newProject(env Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "project",
 		Short: "Register and list projects",
-		Long: "project manages the registry of projects that builds name (docs/ci.md). Registering is\n" +
-			"optional until the control plane requires registered projects.",
+		Long: "project manages the projects that builds name (docs/ci.md). A project appears once a\n" +
+			"build names it; registering it is optional until the control plane requires it.",
 	}
 	cmd.AddCommand(newProjectCreate(env), newProjectList(env), newProjectShow(env))
 	return cmd
@@ -104,7 +104,15 @@ func printProject(env Env, output string, body []byte, p gen.Project) error {
 	if output == "json" {
 		return writeOut(env.Stdout, string(body)) // The API's JSON, unmodified (CODE-CLI-2).
 	}
-	return writeOut(env.Stdout, fmt.Sprintf("Project  %s\nID       %s\nCreated  %s\n", p.Path, p.Id, p.CreatedAt.UTC().Format(time.RFC3339)))
+	return writeOut(env.Stdout, fmt.Sprintf("Project     %s\nID          %s\nCreated     %s\nRegistered  %s\n",
+		p.Path, p.Id, p.CreatedAt.UTC().Format(time.RFC3339), registered(p, "no: only named by builds")))
+}
+
+func registered(p gen.Project, no string) string {
+	if p.RegisteredAt == nil {
+		return no
+	}
+	return p.RegisteredAt.UTC().Format(time.RFC3339)
 }
 
 func newProjectList(env Env) *cobra.Command {
@@ -116,7 +124,7 @@ func newProjectList(env Env) *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "list",
-		Short: "List registered projects, one page at a time",
+		Short: "List projects, one page at a time",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := checkOutput(output); err != nil {
@@ -152,13 +160,13 @@ func newProjectList(env Env) *cobra.Command {
 
 func writeProjectTable(env Env, list gen.ProjectList) error {
 	if len(list.Items) == 0 && list.NextCursor == nil {
-		return writeOut(env.Stdout, "No projects registered.\n")
+		return writeOut(env.Stdout, "No projects.\n")
 	}
 	var b bytes.Buffer
 	tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "PROJECT\tID\tCREATED") // A bytes.Buffer never fails.
+	_, _ = fmt.Fprintln(tw, "PROJECT\tID\tCREATED\tREGISTERED") // A bytes.Buffer never fails.
 	for _, p := range list.Items {
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\n", p.Path, p.Id, p.CreatedAt.UTC().Format(time.RFC3339))
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", p.Path, p.Id, p.CreatedAt.UTC().Format(time.RFC3339), registered(p, "no"))
 	}
 	_ = tw.Flush()
 	if list.NextCursor != nil {

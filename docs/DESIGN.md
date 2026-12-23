@@ -193,7 +193,7 @@ The client **names** itself, and the edge records that name without verifying a 
   - `build`: any CI run identifier, for example `${CI_RUN_ID}`.
   - `~` is URL-safe and appears in neither part.
 - **Where the name goes:** the basic-auth **username**, or the bearer token value for clients that only send tokens (Cargo, and npm when configured with `_authToken`). The password, if any, is ignored in this stage. By convention it is `x`.
-- **Builds are implicit.** The first request naming a new `<project>~<build>` creates the build record. `POST /v1/builds` (FR-2.6) can attach metadata such as commit, branch and pipeline URL, before or after.
+- **Projects and builds are implicit.** The first event naming a new project creates it *observed* (no `registered_at`); `airlockctl project create` registers it, keeping its ID. The first event naming a new `<project>~<build>` creates the build record. `POST /v1/builds` (FR-2.6) can attach metadata such as commit, branch and pipeline URL, before or after.
 - **Recorded with every event:** asserted identity, source IP and user agent. The control plane flags an identity seen from an unexpected network, or a build seen from many IPs.
 - **Strictness options:**
   - `identity.requireRegisteredProject`: rejects names of unregistered projects, which catches typos. The snapshot carries the list of registered projects.
@@ -230,7 +230,7 @@ Observed client behaviour, including what each client sends on artifact download
 |---|---|---|
 | `project` | `team-a/payments-api` | 1 (asserted), 2 (token) |
 | `build` | `team-a/payments-api~build-0123` | 1 (asserted), 2 (build token) |
-| `edge` | `edge-us-1` | 1. Edges always authenticate to the control plane with an edge token, because the planes' channel is never unauthenticated. |
+| `edge` | `edge-us-1` | 1. Edges always authenticate to the control plane with an edge token, because the planes' channel is never unauthenticated. `airlockctl edge create` then `edge token` issue one (`alk_edge_` and 32 random bytes, base64url; stored as SHA-256). Issuing a new token leaves earlier ones valid, for rotation; revocation comes with token management. |
 | `person` | `alice@example.org` | Later (laptops) |
 
 ---

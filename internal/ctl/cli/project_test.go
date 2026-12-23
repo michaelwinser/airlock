@@ -20,7 +20,8 @@ func (f *fakeProjects) server(t *testing.T) *httptest.Server {
 		body, _ := io.ReadAll(r.Body)
 		f.seen = append(f.seen, r.Method+" "+r.URL.RequestURI()+" "+string(body))
 		w.Header().Set("Content-Type", "application/json")
-		const p = `{"id":"prj_01J00000000000000000000001","path":"team-a/api","created_at":"2026-12-23T12:00:00Z"}`
+		const p = `{"id":"prj_01J00000000000000000000001","path":"team-a/api","created_at":"2026-12-23T12:00:00Z","registered_at":"2026-12-23T12:00:00Z"}`
+		const observed = `{"id":"prj_2","path":"team-b/web","created_at":"2026-12-23T11:00:00Z"}`
 		switch {
 		case r.Method == http.MethodPost && strings.Contains(string(body), `"taken"`):
 			w.Header().Set("Content-Type", "application/problem+json")
@@ -30,7 +31,7 @@ func (f *fakeProjects) server(t *testing.T) *httptest.Server {
 			w.WriteHeader(http.StatusCreated)
 			_, _ = io.WriteString(w, p+"\n")
 		case r.URL.Path == "/v1/projects" && r.URL.Query().Get("cursor") == "":
-			_, _ = io.WriteString(w, `{"items":[`+p+`],"next_cursor":"Yg"}`+"\n")
+			_, _ = io.WriteString(w, `{"items":[`+p+`,`+observed+`],"next_cursor":"Yg"}`+"\n")
 		case r.URL.Path == "/v1/projects":
 			_, _ = io.WriteString(w, `{"items":[]}`+"\n")
 		default:
@@ -51,12 +52,12 @@ func TestProjectCommands(t *testing.T) {
 		code     int
 		out, req string
 	}{
-		{[]string{"project", "create", "team-a/api"}, 0, "Project  team-a/api\nID       prj_01J00000000000000000000001\nCreated  2026-12-23T12:00:00Z\n", `POST /v1/projects {"path":"team-a/api"}`},
+		{[]string{"project", "create", "team-a/api"}, 0, "Project     team-a/api\nID          prj_01J00000000000000000000001\nCreated     2026-12-23T12:00:00Z\nRegistered  2026-12-23T12:00:00Z\n", `POST /v1/projects {"path":"team-a/api"}`},
 		{[]string{"project", "create", "taken"}, 1, "", `POST /v1/projects {"path":"taken"}`},
-		{[]string{"project", "show", "team-a/api"}, 0, "Project  team-a/api", "GET /v1/projects/team-a%2Fapi "},
+		{[]string{"project", "show", "team-a/api"}, 0, "Project     team-a/api", "GET /v1/projects/team-a%2Fapi "},
 		{[]string{"project", "show", "prj_01J00000000000000000000001", "-o", "json"}, 0, `{"id":"prj_01J00000000000000000000001"`, "GET /v1/projects/prj_01J00000000000000000000001 "},
-		{[]string{"project", "list", "--limit", "1"}, 0, "PROJECT     ID                              CREATED\nteam-a/api  prj_01J00000000000000000000001  2026-12-23T12:00:00Z\nMore: airlockctl project list --cursor Yg\n", "GET /v1/projects?limit=1 "},
-		{[]string{"project", "list", "--cursor", "Yg"}, 0, "No projects registered.\n", "GET /v1/projects?cursor=Yg&limit=100 "},
+		{[]string{"project", "list", "--limit", "1"}, 0, "PROJECT     ID                              CREATED               REGISTERED\nteam-a/api  prj_01J00000000000000000000001  2026-12-23T12:00:00Z  2026-12-23T12:00:00Z\nteam-b/web  prj_2                           2026-12-23T11:00:00Z  no\nMore: airlockctl project list --cursor Yg\n", "GET /v1/projects?limit=1 "},
+		{[]string{"project", "list", "--cursor", "Yg"}, 0, "No projects.\n", "GET /v1/projects?cursor=Yg&limit=100 "},
 		{[]string{"project", "list", "-o", "json"}, 0, `{"items":[{"id":"prj_`, "GET /v1/projects?limit=100 "},
 	} {
 		f.seen = nil

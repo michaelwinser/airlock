@@ -18,6 +18,7 @@ import (
 // takes a body; TestStrictBodies checks the table against the spec.
 var strictBodies = map[string]reflect.Type{
 	"POST /v1/projects": reflect.TypeFor[gen.CreateProjectJSONRequestBody](),
+	"POST /v1/edges":    reflect.TypeFor[gen.CreateEdgeJSONRequestBody](),
 }
 
 // strictJSON decodes the body of a listed operation into its type with

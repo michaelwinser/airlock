@@ -1,3 +1,5 @@
+// Package store implements identity.Service on PostgreSQL, in the
+// identity schema (migrations 0002, 0003).
 package store
 
 import (
@@ -34,27 +36,46 @@ func New(pool *pgxpool.Pool, clk clock.Clock, ids id.Generator) *Store {
 	return &Store{pool: pool, clk: clk, ids: ids}
 }
 
+// now is the clock's time as PostgreSQL stores it (microseconds).
+func (s *Store) now() time.Time { return s.clk.Now().UTC().Truncate(time.Microsecond) }
+
+// newID returns a new ULID and its uuid form.
+func (s *Store) newID() (string, pgtype.UUID, error) {
+	u := s.ids.New()
+	uid, err := postgres.UUID(u)
+	if err != nil {
+		return "", pgtype.UUID{}, fmt.Errorf("new id: %w", err)
+	}
+	return u, uid, nil
+}
+
 // CreateProject implements identity.Service.
 func (s *Store) CreateProject(ctx context.Context, actor, path string) (identity.Project, error) {
 	if err := checkPath(path); err != nil {
 		return identity.Project{}, err
 	}
-	p := identity.Project{ID: s.ids.New(), Path: path, CreatedAt: s.clk.Now().UTC().Truncate(time.Microsecond)} // PostgreSQL keeps microseconds.
-	uid, err := postgres.UUID(p.ID)
+	newID, uid, err := s.newID()
 	if err != nil {
-		return identity.Project{}, err //nolint:wrapcheck // Already says what is wrong.
+		return identity.Project{}, err
 	}
+	now := s.now()
+	var p identity.Project
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		_, err := query.New(tx).InsertProject(ctx, query.InsertProjectParams{ID: uid, Path: path, CreatedAt: ts(p.CreatedAt)})
-		if errors.Is(err, pgx.ErrNoRows) { // ON CONFLICT DO NOTHING: the path is taken.
+		row, err := query.New(tx).RegisterProject(ctx, query.RegisterProjectParams{ID: uid, Path: path, CreatedAt: ts(now)})
+		if errors.Is(err, pgx.ErrNoRows) { // Already registered.
 			return fmt.Errorf("project %q is %w", path, identity.ErrExists)
 		}
 		if err != nil {
-			return fmt.Errorf("insert project: %w", err)
+			return fmt.Errorf("register project: %w", err)
+		}
+		p = project(row.ID, row.Path, row.CreatedAt, row.RegisteredAt)
+		action := "project.create"
+		if p.ID != newID {
+			action = "project.register" // It was observed in builds first.
 		}
 		return audit.Write(ctx, tx, audit.Entry{
-			ID: s.ids.New(), At: p.CreatedAt, Actor: actor,
-			Action: "project.create", Target: "project:" + path, After: p,
+			ID: s.ids.New(), At: now, Actor: actor,
+			Action: action, Target: "project:" + path, After: p,
 		})
 	})
 	if err != nil {
@@ -66,10 +87,10 @@ func (s *Store) CreateProject(ctx context.Context, actor, path string) (identity
 // checkPath applies the asserted-identity grammar to a project path.
 func checkPath(path string) error {
 	if strings.Contains(path, shared.Separator) {
-		return fmt.Errorf("%w: a project path cannot contain %q, which separates the build", identity.ErrInvalid, shared.Separator)
+		return fmt.Errorf("%w project path: it cannot contain %q, which separates the build", identity.ErrInvalid, shared.Separator)
 	}
 	if _, err := shared.Parse(path); err != nil {
-		return fmt.Errorf("%w: %s", identity.ErrInvalid, strings.TrimPrefix(err.Error(), shared.ErrInvalid.Error()+": "))
+		return fmt.Errorf("%w project path: %s", identity.ErrInvalid, strings.TrimPrefix(err.Error(), shared.ErrInvalid.Error()+": "))
 	}
 	return nil
 }
@@ -78,42 +99,64 @@ func checkPath(path string) error {
 func (s *Store) ProjectByID(ctx context.Context, projectID string) (identity.Project, error) {
 	uid, err := postgres.UUID(projectID)
 	if err != nil {
-		return identity.Project{}, identity.ErrNotFound
+		return identity.Project{}, errNoProject
 	}
 	row, err := query.New(s.pool).ProjectByID(ctx, uid)
-	return project(row.ID, row.Path, row.CreatedAt, err)
+	if err != nil {
+		return identity.Project{}, readErr(err, errNoProject, "read project")
+	}
+	return project(row.ID, row.Path, row.CreatedAt, row.RegisteredAt), nil
 }
 
 // ProjectByPath implements identity.Service.
 func (s *Store) ProjectByPath(ctx context.Context, path string) (identity.Project, error) {
 	row, err := query.New(s.pool).ProjectByPath(ctx, path)
-	return project(row.ID, row.Path, row.CreatedAt, err)
+	if err != nil {
+		return identity.Project{}, readErr(err, errNoProject, "read project")
+	}
+	return project(row.ID, row.Path, row.CreatedAt, row.RegisteredAt), nil
 }
 
 // Projects implements identity.Service.
 func (s *Store) Projects(ctx context.Context, after string, limit int) ([]identity.Project, error) {
-	if limit <= 0 || limit > identity.MaxPage {
-		limit = identity.MaxPage
-	}
-	rows, err := query.New(s.pool).ListProjects(ctx, query.ListProjectsParams{After: after, MaxRows: int32(limit)})
+	rows, err := query.New(s.pool).ListProjects(ctx, query.ListProjectsParams{After: after, MaxRows: pageSize(limit)})
 	if err != nil {
 		return nil, fmt.Errorf("list projects: %w", err)
 	}
 	out := make([]identity.Project, len(rows))
 	for i, r := range rows {
-		out[i] = identity.Project{ID: postgres.ULID(r.ID), Path: r.Path, CreatedAt: r.CreatedAt.Time.UTC()}
+		out[i] = project(r.ID, r.Path, r.CreatedAt, r.RegisteredAt)
 	}
 	return out, nil
 }
 
-func project(id pgtype.UUID, path string, created pgtype.Timestamptz, err error) (identity.Project, error) {
+var errNoProject = fmt.Errorf("project %w", identity.ErrNotFound)
+
+func project(uid pgtype.UUID, path string, created, registered pgtype.Timestamptz) identity.Project {
+	return identity.Project{ID: postgres.ULID(uid), Path: path, CreatedAt: created.Time.UTC(), RegisteredAt: tsPtr(registered)}
+}
+
+// readErr maps no rows to notFound and wraps anything else.
+func readErr(err, notFound error, what string) error {
 	if errors.Is(err, pgx.ErrNoRows) {
-		return identity.Project{}, identity.ErrNotFound
+		return notFound
 	}
-	if err != nil {
-		return identity.Project{}, fmt.Errorf("read project: %w", err)
+	return fmt.Errorf("%s: %w", what, err)
+}
+
+func pageSize(limit int) int32 {
+	if limit <= 0 || limit > identity.MaxPage {
+		return identity.MaxPage
 	}
-	return identity.Project{ID: postgres.ULID(id), Path: path, CreatedAt: created.Time.UTC()}, nil
+	return int32(limit)
 }
 
 func ts(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: true} }
+
+func tsPtr(t pgtype.Timestamptz) *time.Time {
+	if !t.Valid {
+		return nil
+	}
+	u := t.Time.UTC()
+	return &u
+}

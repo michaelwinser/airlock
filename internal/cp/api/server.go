@@ -75,8 +75,11 @@ func authenticate(admin secret.String, p problems, next http.Handler) http.Handl
 	})
 }
 
+// limitBody caps request bodies, and marks every response uncacheable:
+// some carry secrets, such as a newly issued token.
 func limitBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 		next.ServeHTTP(w, r)
 	})

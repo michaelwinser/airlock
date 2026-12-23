@@ -28,6 +28,46 @@ type DatabaseStatus struct {
 	SchemaVersion int64 `json:"schema_version"`
 }
 
+// Edge defines model for Edge.
+type Edge struct {
+	CreatedAt time.Time `json:"created_at"`
+
+	// Id edg_ followed by a ULID.
+	Id string `json:"id"`
+
+	// LastUsedAt When one of its tokens last authenticated, to the minute; absent if none has.
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+	Name       string     `json:"name"`
+}
+
+// EdgeCreate defines model for EdgeCreate.
+type EdgeCreate struct {
+	// Name The edge's name, such as edge-us-1: 1 to 63 lowercase letters, digits and hyphens, starting with a letter.
+	Name string `json:"name"`
+}
+
+// EdgeList defines model for EdgeList.
+type EdgeList struct {
+	Items []Edge `json:"items"`
+
+	// NextCursor Pass as cursor for the next page; absent on the last page.
+	NextCursor *string `json:"next_cursor,omitempty"`
+}
+
+// EdgeToken defines model for EdgeToken.
+type EdgeToken struct {
+	CreatedAt time.Time `json:"created_at"`
+
+	// Edge The edge's name.
+	Edge string `json:"edge"`
+
+	// Id tok_ followed by a ULID.
+	Id string `json:"id"`
+
+	// Token The secret, shown only here. Starts with alk_edge_.
+	Token string `json:"token"`
+}
+
 // Problem An RFC 9457 problem. `type` is stable per error kind (docs/api.md).
 type Problem struct {
 	// Detail What went wrong in this case.
@@ -45,11 +85,15 @@ type Problem struct {
 
 // Project defines model for Project.
 type Project struct {
+	// CreatedAt When the project was registered or first named by a build.
 	CreatedAt time.Time `json:"created_at"`
 
 	// Id prj_ followed by a ULID.
 	Id   string `json:"id"`
 	Path string `json:"path"`
+
+	// RegisteredAt When the project was registered; absent if it never was.
+	RegisteredAt *time.Time `json:"registered_at,omitempty"`
 }
 
 // ProjectCreate defines model for ProjectCreate.
@@ -80,6 +124,15 @@ type Cursor = string
 // Limit defines model for Limit.
 type Limit = int
 
+// ListEdgesParams defines parameters for ListEdges.
+type ListEdgesParams struct {
+	// Cursor The next_cursor of the previous page; omit for the first page.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Limit The most items to return.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
 // ListProjectsParams defines parameters for ListProjects.
 type ListProjectsParams struct {
 	// Cursor The next_cursor of the previous page; omit for the first page.
@@ -88,6 +141,9 @@ type ListProjectsParams struct {
 	// Limit The most items to return.
 	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
 }
+
+// CreateEdgeJSONRequestBody defines body for CreateEdge for application/json ContentType.
+type CreateEdgeJSONRequestBody = EdgeCreate
 
 // CreateProjectJSONRequestBody defines body for CreateProject for application/json ContentType.
 type CreateProjectJSONRequestBody = ProjectCreate
@@ -166,9 +222,41 @@ func WithRequestEditorFn(fn RequestEditorFn) ClientOption {
 // The interface specification for the client above.
 type ClientInterface interface {
 
-	// ListProjects List registered projects
+	// ListEdges List edges
 	//
-	// Projects in path order, one page at a time.
+	// Edges in name order, one page at a time.
+	//
+	// Corresponds with GET /v1/edges (the `ListEdges` operationId).
+	ListEdges(ctx context.Context, params *ListEdgesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateEdgeWithBody Add an edge
+	//
+	// Adds an edge principal: a data-plane node that ships usage events (DESIGN §5.4). Issue it a token next. Audited.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/edges (the `CreateEdge` operationId).
+	CreateEdgeWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateEdge Add an edge
+	//
+	// Adds an edge principal: a data-plane node that ships usage events (DESIGN §5.4). Issue it a token next. Audited.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/edges (the `CreateEdge` operationId).
+	CreateEdge(ctx context.Context, body CreateEdgeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// IssueEdgeToken Issue an edge token
+	//
+	// Issues a new token for the edge. The token is in this response only; the control plane keeps a hash. Earlier tokens stay valid, so an edge can move to the new one without downtime. Audited.
+	//
+	// Corresponds with POST /v1/edges/{edge}/tokens (the `IssueEdgeToken` operationId).
+	IssueEdgeToken(ctx context.Context, edge string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListProjects List projects
+	//
+	// Projects in path order, one page at a time: those registered and those only named by builds (registered_at absent).
 	//
 	// Corresponds with GET /v1/projects (the `ListProjects` operationId).
 	ListProjects(ctx context.Context, params *ListProjectsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -204,9 +292,81 @@ type ClientInterface interface {
 	GetStatus(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
-// ListProjects List registered projects
+// ListEdges List edges
 //
-// Projects in path order, one page at a time.
+// Edges in name order, one page at a time.
+//
+// Corresponds with GET /v1/edges (the `ListEdges` operationId).
+func (c *Client) ListEdges(ctx context.Context, params *ListEdgesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListEdgesRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateEdgeWithBody Add an edge
+//
+// Adds an edge principal: a data-plane node that ships usage events (DESIGN §5.4). Issue it a token next. Audited.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/edges (the `CreateEdge` operationId).
+func (c *Client) CreateEdgeWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateEdgeRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateEdge Add an edge
+//
+// Adds an edge principal: a data-plane node that ships usage events (DESIGN §5.4). Issue it a token next. Audited.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/edges (the `CreateEdge` operationId).
+func (c *Client) CreateEdge(ctx context.Context, body CreateEdgeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateEdgeRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// IssueEdgeToken Issue an edge token
+//
+// Issues a new token for the edge. The token is in this response only; the control plane keeps a hash. Earlier tokens stay valid, so an edge can move to the new one without downtime. Audited.
+//
+// Corresponds with POST /v1/edges/{edge}/tokens (the `IssueEdgeToken` operationId).
+func (c *Client) IssueEdgeToken(ctx context.Context, edge string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewIssueEdgeTokenRequest(c.Server, edge)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListProjects List projects
+//
+// Projects in path order, one page at a time: those registered and those only named by builds (registered_at absent).
 //
 // Corresponds with GET /v1/projects (the `ListProjects` operationId).
 func (c *Client) ListProjects(ctx context.Context, params *ListProjectsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -289,6 +449,146 @@ func (c *Client) GetStatus(ctx context.Context, reqEditors ...RequestEditorFn) (
 		return nil, err
 	}
 	return c.Client.Do(req)
+}
+
+// NewListEdgesRequest constructs an http.Request for the ListEdges method
+func NewListEdgesRequest(server string, params *ListEdgesParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/edges"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewCreateEdgeRequest calls the generic CreateEdge builder with application/json body
+func NewCreateEdgeRequest(server string, body CreateEdgeJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateEdgeRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewCreateEdgeRequestWithBody constructs an http.Request for the CreateEdge method, with any body, and a specified content type
+func NewCreateEdgeRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/edges"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewIssueEdgeTokenRequest constructs an http.Request for the IssueEdgeToken method
+func NewIssueEdgeTokenRequest(server string, edge string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "edge", edge, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/edges/" + pathParam0 + "/tokens"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
 }
 
 // NewListProjectsRequest constructs an http.Request for the ListProjects method
@@ -502,9 +802,45 @@ func WithBaseURL(baseURL string) ClientOption {
 // ClientWithResponsesInterface is the interface specification for the client with responses above.
 type ClientWithResponsesInterface interface {
 
-	// ListProjectsWithResponse List registered projects
+	// ListEdgesWithResponse List edges
 	//
-	// Projects in path order, one page at a time.
+	// Edges in name order, one page at a time.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/edges (the `ListEdges` operationId).
+	ListEdgesWithResponse(ctx context.Context, params *ListEdgesParams, reqEditors ...RequestEditorFn) (*ListEdgesResponse, error)
+
+	// CreateEdgeWithBodyWithResponse Add an edge
+	//
+	// Adds an edge principal: a data-plane node that ships usage events (DESIGN §5.4). Issue it a token next. Audited.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/edges (the `CreateEdge` operationId).
+	CreateEdgeWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateEdgeResponse, error)
+
+	// CreateEdgeWithResponse Add an edge
+	//
+	// Adds an edge principal: a data-plane node that ships usage events (DESIGN §5.4). Issue it a token next. Audited.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/edges (the `CreateEdge` operationId).
+	CreateEdgeWithResponse(ctx context.Context, body CreateEdgeJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateEdgeResponse, error)
+
+	// IssueEdgeTokenWithResponse Issue an edge token
+	//
+	// Issues a new token for the edge. The token is in this response only; the control plane keeps a hash. Earlier tokens stay valid, so an edge can move to the new one without downtime. Audited.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/edges/{edge}/tokens (the `IssueEdgeToken` operationId).
+	IssueEdgeTokenWithResponse(ctx context.Context, edge string, reqEditors ...RequestEditorFn) (*IssueEdgeTokenResponse, error)
+
+	// ListProjectsWithResponse List projects
+	//
+	// Projects in path order, one page at a time: those registered and those only named by builds (registered_at absent).
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -544,6 +880,150 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /v1/status (the `GetStatus` operationId).
 	GetStatusWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetStatusResponse, error)
+}
+
+type ListEdgesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *EdgeList
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListEdgesResponse) GetJSON200() *EdgeList {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListEdgesResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListEdgesResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListEdgesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListEdgesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListEdgesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateEdgeResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *Edge
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateEdgeResponse) GetJSON201() *Edge {
+	return r.JSON201
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r CreateEdgeResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateEdgeResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateEdgeResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateEdgeResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateEdgeResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type IssueEdgeTokenResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *EdgeToken
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r IssueEdgeTokenResponse) GetJSON201() *EdgeToken {
+	return r.JSON201
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r IssueEdgeTokenResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r IssueEdgeTokenResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r IssueEdgeTokenResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r IssueEdgeTokenResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r IssueEdgeTokenResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
 }
 
 type ListProjectsResponse struct {
@@ -738,9 +1218,69 @@ func (r GetStatusResponse) ContentType() string {
 	return ""
 }
 
-// ListProjectsWithResponse List registered projects
+// ListEdgesWithResponse List edges
 //
-// Projects in path order, one page at a time.
+// Edges in name order, one page at a time.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/edges (the `ListEdges` operationId).
+func (c *ClientWithResponses) ListEdgesWithResponse(ctx context.Context, params *ListEdgesParams, reqEditors ...RequestEditorFn) (*ListEdgesResponse, error) {
+	rsp, err := c.ListEdges(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListEdgesResponse(rsp)
+}
+
+// CreateEdgeWithBodyWithResponse Add an edge
+//
+// Adds an edge principal: a data-plane node that ships usage events (DESIGN §5.4). Issue it a token next. Audited.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/edges (the `CreateEdge` operationId).
+func (c *ClientWithResponses) CreateEdgeWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateEdgeResponse, error) {
+	rsp, err := c.CreateEdgeWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateEdgeResponse(rsp)
+}
+
+// CreateEdgeWithResponse Add an edge
+//
+// Adds an edge principal: a data-plane node that ships usage events (DESIGN §5.4). Issue it a token next. Audited.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/edges (the `CreateEdge` operationId).
+func (c *ClientWithResponses) CreateEdgeWithResponse(ctx context.Context, body CreateEdgeJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateEdgeResponse, error) {
+	rsp, err := c.CreateEdge(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateEdgeResponse(rsp)
+}
+
+// IssueEdgeTokenWithResponse Issue an edge token
+//
+// Issues a new token for the edge. The token is in this response only; the control plane keeps a hash. Earlier tokens stay valid, so an edge can move to the new one without downtime. Audited.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/edges/{edge}/tokens (the `IssueEdgeToken` operationId).
+func (c *ClientWithResponses) IssueEdgeTokenWithResponse(ctx context.Context, edge string, reqEditors ...RequestEditorFn) (*IssueEdgeTokenResponse, error) {
+	rsp, err := c.IssueEdgeToken(ctx, edge, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseIssueEdgeTokenResponse(rsp)
+}
+
+// ListProjectsWithResponse List projects
+//
+// Projects in path order, one page at a time: those registered and those only named by builds (registered_at absent).
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -809,6 +1349,105 @@ func (c *ClientWithResponses) GetStatusWithResponse(ctx context.Context, reqEdit
 		return nil, err
 	}
 	return ParseGetStatusResponse(rsp)
+}
+
+// ParseListEdgesResponse parses an HTTP response from a ListEdgesWithResponse call
+func ParseListEdgesResponse(rsp *http.Response) (*ListEdgesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListEdgesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest EdgeList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateEdgeResponse parses an HTTP response from a CreateEdgeWithResponse call
+func ParseCreateEdgeResponse(rsp *http.Response) (*CreateEdgeResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateEdgeResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest Edge
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseIssueEdgeTokenResponse parses an HTTP response from a IssueEdgeTokenWithResponse call
+func ParseIssueEdgeTokenResponse(rsp *http.Response) (*IssueEdgeTokenResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &IssueEdgeTokenResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest EdgeToken
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
 }
 
 // ParseListProjectsResponse parses an HTTP response from a ListProjectsWithResponse call
@@ -945,7 +1584,16 @@ func ParseGetStatusResponse(rsp *http.Response) (*GetStatusResponse, error) {
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
-	// ListProjects List registered projects
+	// ListEdges List edges
+	// (GET /v1/edges)
+	ListEdges(w http.ResponseWriter, r *http.Request, params ListEdgesParams)
+	// CreateEdge Add an edge
+	// (POST /v1/edges)
+	CreateEdge(w http.ResponseWriter, r *http.Request)
+	// IssueEdgeToken Issue an edge token
+	// (POST /v1/edges/{edge}/tokens)
+	IssueEdgeToken(w http.ResponseWriter, r *http.Request, edge string)
+	// ListProjects List projects
 	// (GET /v1/projects)
 	ListProjects(w http.ResponseWriter, r *http.Request, params ListProjectsParams)
 	// CreateProject Register a project
@@ -967,6 +1615,92 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// ListEdges operation middleware
+func (siw *ServerInterfaceWrapper) ListEdges(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListEdgesParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListEdges(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateEdge operation middleware
+func (siw *ServerInterfaceWrapper) CreateEdge(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateEdge(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// IssueEdgeToken operation middleware
+func (siw *ServerInterfaceWrapper) IssueEdgeToken(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "edge" -------------
+	var edge string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "edge", r.PathValue("edge"), &edge, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "edge", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.IssueEdgeToken(w, r, edge)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // ListProjects operation middleware
 func (siw *ServerInterfaceWrapper) ListProjects(w http.ResponseWriter, r *http.Request) {
@@ -1192,11 +1926,131 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects", wrapper.ListProjects)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/projects", wrapper.CreateProject)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects/{project}", wrapper.GetProject)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/edges", wrapper.ListEdges)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/edges", wrapper.CreateEdge)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/edges/{edge}/tokens", wrapper.IssueEdgeToken)
 
 	return m
 }
 
 type ProblemApplicationProblemPlusJSONResponse Problem
+
+type ListEdgesRequestObject struct {
+	Params ListEdgesParams
+}
+
+type ListEdgesResponseObject interface {
+	VisitListEdgesResponse(w http.ResponseWriter) error
+}
+
+type ListEdges200JSONResponse EdgeList
+
+func (response ListEdges200JSONResponse) VisitListEdgesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListEdgesdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListEdgesdefaultApplicationProblemPlusJSONResponse) VisitListEdgesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateEdgeRequestObject struct {
+	Body *CreateEdgeJSONRequestBody
+}
+
+type CreateEdgeResponseObject interface {
+	VisitCreateEdgeResponse(w http.ResponseWriter) error
+}
+
+type CreateEdge201JSONResponse Edge
+
+func (response CreateEdge201JSONResponse) VisitCreateEdgeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateEdgedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response CreateEdgedefaultApplicationProblemPlusJSONResponse) VisitCreateEdgeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type IssueEdgeTokenRequestObject struct {
+	Edge string `json:"edge"`
+}
+
+type IssueEdgeTokenResponseObject interface {
+	VisitIssueEdgeTokenResponse(w http.ResponseWriter) error
+}
+
+type IssueEdgeToken201JSONResponse EdgeToken
+
+func (response IssueEdgeToken201JSONResponse) VisitIssueEdgeTokenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type IssueEdgeTokendefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response IssueEdgeTokendefaultApplicationProblemPlusJSONResponse) VisitIssueEdgeTokenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
 
 type ListProjectsRequestObject struct {
 	Params ListProjectsParams
@@ -1355,7 +2209,16 @@ func (response GetStatusdefaultApplicationProblemPlusJSONResponse) VisitGetStatu
 
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
-	// ListProjects List registered projects
+	// ListEdges List edges
+	// (GET /v1/edges)
+	ListEdges(ctx context.Context, request ListEdgesRequestObject) (ListEdgesResponseObject, error)
+	// CreateEdge Add an edge
+	// (POST /v1/edges)
+	CreateEdge(ctx context.Context, request CreateEdgeRequestObject) (CreateEdgeResponseObject, error)
+	// IssueEdgeToken Issue an edge token
+	// (POST /v1/edges/{edge}/tokens)
+	IssueEdgeToken(ctx context.Context, request IssueEdgeTokenRequestObject) (IssueEdgeTokenResponseObject, error)
+	// ListProjects List projects
 	// (GET /v1/projects)
 	ListProjects(ctx context.Context, request ListProjectsRequestObject) (ListProjectsResponseObject, error)
 	// CreateProject Register a project
@@ -1409,6 +2272,89 @@ type strictHandler struct {
 	ssi         StrictServerInterface
 	middlewares []StrictMiddlewareFunc
 	options     StrictHTTPServerOptions
+}
+
+// ListEdges operation middleware
+func (sh *strictHandler) ListEdges(w http.ResponseWriter, r *http.Request, params ListEdgesParams) {
+	var request ListEdgesRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListEdges(ctx, request.(ListEdgesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListEdges")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListEdgesResponseObject); ok {
+		if err := validResponse.VisitListEdgesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateEdge operation middleware
+func (sh *strictHandler) CreateEdge(w http.ResponseWriter, r *http.Request) {
+	var request CreateEdgeRequestObject
+
+	var body CreateEdgeJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateEdge(ctx, request.(CreateEdgeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateEdge")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateEdgeResponseObject); ok {
+		if err := validResponse.VisitCreateEdgeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// IssueEdgeToken operation middleware
+func (sh *strictHandler) IssueEdgeToken(w http.ResponseWriter, r *http.Request, edge string) {
+	var request IssueEdgeTokenRequestObject
+
+	request.Edge = edge
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.IssueEdgeToken(ctx, request.(IssueEdgeTokenRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "IssueEdgeToken")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(IssueEdgeTokenResponseObject); ok {
+		if err := validResponse.VisitIssueEdgeTokenResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
 }
 
 // ListProjects operation middleware

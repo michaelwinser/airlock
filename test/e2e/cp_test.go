@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -67,5 +68,23 @@ func TestProjectRegistry(t *testing.T) {
 	again, err := c.CreateProjectWithResponse(t.Context(), gen.CreateProjectJSONRequestBody{Path: path})
 	if err != nil || again.StatusCode() != http.StatusConflict {
 		t.Errorf("second create: %v status %d, want 409", err, again.StatusCode())
+	}
+}
+
+// TestEdgeTokens: an edge added through the API gets a token, which is
+// shown once and listed by its use only.
+func TestEdgeTokens(t *testing.T) {
+	c := cpClient(t)
+	name := fmt.Sprintf("e2e-%d", time.Now().UnixNano())
+	created, err := c.CreateEdgeWithResponse(t.Context(), gen.CreateEdgeJSONRequestBody{Name: name})
+	if err != nil || created.JSON201 == nil {
+		t.Fatalf("create edge: %v %s", err, created.Body)
+	}
+	tok, err := c.IssueEdgeTokenWithResponse(t.Context(), name)
+	if err != nil || tok.JSON201 == nil || !strings.HasPrefix(tok.JSON201.Token, "alk_edge_") {
+		t.Fatalf("issue token: %v %s", err, tok.Body)
+	}
+	if got := tok.HTTPResponse.Header.Get("Cache-Control"); got != "no-store" {
+		t.Errorf("token response Cache-Control %q, want no-store", got)
 	}
 }

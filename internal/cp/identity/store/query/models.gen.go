@@ -8,15 +8,40 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type IdentityBuild struct {
+	ID         pgtype.UUID
+	ProjectID  pgtype.UUID
+	ExternalID string
+	CreatedAt  pgtype.Timestamptz
+}
+
 type IdentityOrg struct {
 	ID        pgtype.UUID
 	Name      string
 	CreatedAt pgtype.Timestamptz
 }
 
+type IdentityPrincipal struct {
+	ID         pgtype.UUID
+	Kind       string
+	Name       string
+	CreatedAt  pgtype.Timestamptz
+	DisabledAt pgtype.Timestamptz
+}
+
 type IdentityProject struct {
-	ID        pgtype.UUID
-	OrgID     pgtype.UUID
-	Path      string
-	CreatedAt pgtype.Timestamptz
+	ID           pgtype.UUID
+	OrgID        pgtype.UUID
+	Path         string
+	CreatedAt    pgtype.Timestamptz
+	RegisteredAt pgtype.Timestamptz
+}
+
+type IdentityToken struct {
+	ID          pgtype.UUID
+	PrincipalID pgtype.UUID
+	Hash        []byte
+	CreatedAt   pgtype.Timestamptz
+	RevokedAt   pgtype.Timestamptz
+	LastUsedAt  pgtype.Timestamptz
 }

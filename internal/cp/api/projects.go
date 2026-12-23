@@ -44,36 +44,51 @@ func (s *server) GetProject(ctx context.Context, req gen.GetProjectRequestObject
 
 // ListProjects implements gen.StrictServerInterface.
 func (s *server) ListProjects(ctx context.Context, req gen.ListProjectsRequestObject) (gen.ListProjectsResponseObject, error) {
-	after, err := decodeCursor(req.Params.Cursor)
+	items, next, err := page(ctx, req.Params.Cursor, req.Params.Limit, s.identity.Projects,
+		func(p identity.Project) string { return p.Path }, project)
 	if err != nil {
 		return nil, err
 	}
+	return gen.ListProjects200JSONResponse{Items: items, NextCursor: next}, nil
+}
+
+// page runs a keyset list (ARCH-API-8): it asks for one row more than the
+// limit to learn whether there is a next page, whose cursor is the last
+// shown row's key.
+func page[T, Out any](ctx context.Context, cursor *string, limitParam *int,
+	list func(ctx context.Context, after string, limit int) ([]T, error),
+	key func(T) string, conv func(T) Out,
+) ([]Out, *string, error) {
+	after, err := decodeCursor(cursor)
+	if err != nil {
+		return nil, nil, err
+	}
 	limit := defaultLimit
-	if req.Params.Limit != nil {
-		limit = *req.Params.Limit
+	if limitParam != nil {
+		limit = *limitParam
 	}
 	if limit < 1 || limit > identity.MaxPage {
-		return nil, &badRequest{errors.New("limit must be between 1 and 500")}
+		return nil, nil, &badRequest{errors.New("limit must be between 1 and 500")}
 	}
-	// One extra row says whether there is a next page.
-	ps, err := s.identity.Projects(ctx, after, limit+1)
+	rows, err := list(ctx, after, limit+1)
 	if err != nil {
-		return nil, err //nolint:wrapcheck // Mapped to a problem by classify.
+		return nil, nil, err
 	}
-	out := gen.ListProjects200JSONResponse{Items: make([]gen.Project, 0, min(len(ps), limit))}
-	for i, p := range ps {
+	out := make([]Out, 0, min(len(rows), limit))
+	var next *string
+	for i, r := range rows {
 		if i == limit {
-			next := encodeCursor(ps[i-1].Path)
-			out.NextCursor = &next
+			c := encodeCursor(key(rows[i-1]))
+			next = &c
 			break
 		}
-		out.Items = append(out.Items, project(p))
+		out = append(out, conv(r))
 	}
-	return out, nil
+	return out, next, nil
 }
 
 func project(p identity.Project) gen.Project {
-	return gen.Project{Id: projectPrefix + p.ID, Path: p.Path, CreatedAt: p.CreatedAt}
+	return gen.Project{Id: projectPrefix + p.ID, Path: p.Path, CreatedAt: p.CreatedAt, RegisteredAt: p.RegisteredAt}
 }
 
 // Cursors are opaque to clients: the last key of the previous page.

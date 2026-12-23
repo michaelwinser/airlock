@@ -50,8 +50,10 @@ paths:
         default: { $ref: "#/components/responses/Problem" }
     get:
       operationId: listProjects
-      summary: List registered projects
-      description: Projects in path order, one page at a time.
+      summary: List projects
+      description: >-
+        Projects in path order, one page at a time: those registered and
+        those only named by builds (registered_at absent).
       tags: [identity]
       parameters:
         - $ref: "#/components/parameters/Cursor"
@@ -80,6 +82,63 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Project" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/edges:
+    post:
+      operationId: createEdge
+      summary: Add an edge
+      description: >-
+        Adds an edge principal: a data-plane node that ships usage events
+        (DESIGN §5.4). Issue it a token next. Audited.
+      tags: [identity]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EdgeCreate" }
+      responses:
+        "201":
+          description: The edge.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Edge" }
+        default: { $ref: "#/components/responses/Problem" }
+    get:
+      operationId: listEdges
+      summary: List edges
+      description: Edges in name order, one page at a time.
+      tags: [identity]
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: A page of edges.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EdgeList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/edges/{edge}/tokens:
+    post:
+      operationId: issueEdgeToken
+      summary: Issue an edge token
+      description: >-
+        Issues a new token for the edge. The token is in this response only;
+        the control plane keeps a hash. Earlier tokens stay valid, so an
+        edge can move to the new one without downtime. Audited.
+      tags: [identity]
+      parameters:
+        - name: edge
+          in: path
+          required: true
+          description: The edge's name.
+          schema: { type: string }
+      responses:
+        "201":
+          description: The token.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EdgeToken" }
         default: { $ref: "#/components/responses/Problem" }
 components:
   parameters:
@@ -132,7 +191,14 @@ components:
       properties:
         id: { type: string, description: "prj_ followed by a ULID." }
         path: { type: string }
-        created_at: { type: string, format: date-time }
+        created_at:
+          type: string
+          format: date-time
+          description: When the project was registered or first named by a build.
+        registered_at:
+          type: string
+          format: date-time
+          description: When the project was registered; absent if it never was.
     ProjectList:
       type: object
       required: [items]
@@ -143,6 +209,49 @@ components:
         next_cursor:
           type: string
           description: Pass as cursor for the next page; absent on the last page.
+    EdgeCreate:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          description: >-
+            The edge's name, such as edge-us-1: 1 to 63 lowercase letters,
+            digits and hyphens, starting with a letter.
+    Edge:
+      type: object
+      required: [id, name, created_at]
+      properties:
+        id: { type: string, description: "edg_ followed by a ULID." }
+        name: { type: string }
+        created_at: { type: string, format: date-time }
+        last_used_at:
+          type: string
+          format: date-time
+          description: >-
+            When one of its tokens last authenticated, to the minute; absent
+            if none has.
+    EdgeList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Edge" }
+        next_cursor:
+          type: string
+          description: Pass as cursor for the next page; absent on the last page.
+    EdgeToken:
+      type: object
+      required: [id, edge, token, created_at]
+      properties:
+        id: { type: string, description: "tok_ followed by a ULID." }
+        edge: { type: string, description: "The edge's name." }
+        token:
+          type: string
+          description: The secret, shown only here. Starts with alk_edge_.
+        created_at: { type: string, format: date-time }
     Status:
       type: object
       required: [version, database]
