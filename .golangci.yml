@@ -3,6 +3,7 @@ version: "2"
 
 run:
   timeout: 5m
+  build-tags: [e2e, integration]
 
 linters:
   default: none
@@ -85,7 +86,7 @@ linters:
       # Tests may use real time and print; wiring in cmd/ may read the clock.
       - path: _test\.go
         linters: [forbidigo, wrapcheck, gosec]
-      - path: ^cmd/
+      - path: (^|/)cmd/
         linters: [forbidigo]
         text: "time.Now"
       - path: ^internal/shared/clock/

@@ -13,7 +13,7 @@ All new code is Go. Airlock is MIT-licensed. The engine is GPL-3.0 and is used o
 
 ## Current state
 
-**M0 (foundations) is in progress.** See [docs/ROADMAP.md](docs/ROADMAP.md). `make check`, `make build` and `make help` work now. `make up`, `make down` and `make e2e` arrive with the compose stack later in M0.
+**M0 (foundations) is in progress.** See [docs/ROADMAP.md](docs/ROADMAP.md). Everything in "Commands" works. The stack runs the stock engine only; `airlock-edge` and `airlock-cp` are stubs until M1 and M2.
 
 ## Read before you change anything
 
@@ -29,8 +29,8 @@ Standards rules have IDs (`ARCH-PLANE-1`, `CODE-ERR-2`). Cite them in commit mes
 ## Commands
 
 ```
-make up                # start the dev stack (engine, edge, cp, postgres, forgejo, fixture registry)
-make down
+make up                # start the dev stack (engine, postgres, fixture registry; UPSTREAM=public for real registries)
+make down              # stop it, keeping volumes; `make reset` also deletes them
 make check             # everything CI runs: fmt, lint, archtest, vet, unit tests (-race), generate-diff, govulncheck, licences
 make test              # unit tests only
 make test-integration  # tests tagged `integration` (needs Docker)

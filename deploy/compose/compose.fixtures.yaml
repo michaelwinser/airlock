@@ -1,0 +1,27 @@
+# Overlay: point the engine at test/fixtureregistry instead of the public
+# registries (ARCH-TEST-2). Applied by `make up` unless UPSTREAM=public.
+services:
+  fixtureregistry:
+    build:
+      context: ../..
+      dockerfile: test/fixtureregistry/Dockerfile
+    command: ["-listen", ":8081", "-base-url", "http://fixtureregistry:8081"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/gem/versions"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  engine:
+    depends_on:
+      fixtureregistry:
+        condition: service_healthy
+    environment:
+      PROXY_UPSTREAM_ALLOW_PRIVATE_HOSTS: fixtureregistry
+      PROXY_UPSTREAM_NPM: http://fixtureregistry:8081/npm
+      PROXY_UPSTREAM_PYPI: http://fixtureregistry:8081/pypi
+      PROXY_UPSTREAM_PYPI_DOWNLOAD: http://fixtureregistry:8081/pypi-files
+      PROXY_UPSTREAM_GO: http://fixtureregistry:8081/go
+      PROXY_UPSTREAM_CARGO: http://fixtureregistry:8081/cargo/index
+      PROXY_UPSTREAM_CARGO_DOWNLOAD: http://fixtureregistry:8081/cargo/dl
+      PROXY_UPSTREAM_GEM: http://fixtureregistry:8081/gem

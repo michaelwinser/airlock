@@ -46,7 +46,7 @@ Sizes are relative: S ≈ 1 week, M ≈ 2–3 weeks, L ≈ 4+ weeks. They assume
   - Go module, `cmd/` stubs, Makefile, golangci-lint
   - CI workflow: lint, unit and e2e
   - MIT `LICENSE`
-- `deploy/compose/`: the engine (pinned image digest), Postgres and Forgejo.
+- `deploy/compose/`: the engine (pinned image digest) and Postgres. A fixture overlay points the engine at `test/fixtureregistry`; `UPSTREAM=public` uses the real registries. Forgejo joins the stack in M8, its first consumer.
 - `third_party/engine/VERSION` pin, and `docs/engine.md` describing the engine features used.
 - e2e harness: containerized clients (npm, pip, go, cargo, bundler) install a fixed set of packages through the engine.
 - `test/fixtureregistry`: a Go server with static fixture packages for the five day-one protocols, with controllable publish times. PR CI never depends on public registries (ARCH-TEST-2). A nightly job runs the e2e suite against the real registries.
@@ -55,7 +55,7 @@ Sizes are relative: S ≈ 1 week, M ≈ 2–3 weeks, L ≈ 4+ weeks. They assume
 
 **Exit criteria**
 - `make up && make e2e` passes locally and in CI for all five ecosystems.
-- On a second run, the engine's `/stats` shows the packages were served from cache.
+- On a second install from an empty client cache, the engine's artifact cache-hit counters (`/metrics`) rise and its miss counters do not.
 
 **Value:** CI can already point at a caching proxy.
 
@@ -247,6 +247,7 @@ Sizes are relative: S ≈ 1 week, M ≈ 2–3 weeks, L ≈ 4+ weeks. They assume
 - First-party namespace config for the five ecosystems, using the per-ecosystem mechanism chosen from DESIGN §6.6:
   - engine routes or named repositories where they exist (npm, Cargo)
   - edge-level routes where they don't (PyPI, Go, RubyGems), unless U5 has landed
+- Forgejo in `deploy/compose/`, seeded with a test organization and token.
 - Forgejo webhook receiver and provenance capture (`git-pkgs/forge`).
 - A first-party policy set: no cooldown, provenance required, scan required.
 - A first-party flag in the catalog, SBOMs and reports.

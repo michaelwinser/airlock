@@ -1,0 +1,85 @@
+# Airlock development stack. Use `make up` / `make down`, which set
+# ENGINE_IMAGE from third_party/engine/VERSION and choose the upstream mode:
+#   make up                     engine fetches from test/fixtureregistry (default, used in CI)
+#   make up UPSTREAM=public     engine fetches from the public registries
+#
+# M0 runs the engine alone; airlock-edge and airlock-cp join in M1 and M2.
+name: airlock
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: airlock
+      POSTGRES_PASSWORD: airlock # Development only.
+      POSTGRES_DB: engine
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airlock", "-d", "engine"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  engine:
+    image: ${ENGINE_IMAGE:?run via make, which reads third_party/engine/VERSION}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PROXY_BASE_URL: http://engine:8080
+      PROXY_DATABASE_DRIVER: postgres
+      PROXY_DATABASE_URL: postgres://airlock:airlock@postgres:5432/engine?sslmode=disable
+      PROXY_STORAGE_URL: file:///data/cache
+    volumes:
+      - enginedata:/data
+    ports:
+      - "127.0.0.1:${AIRLOCK_ENGINE_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 3s
+      timeout: 11s
+      start_period: 5s
+      retries: 20
+
+  # Package-manager clients for the e2e suite. Each run starts with an empty
+  # client cache. Started only by `docker compose run` (profile: clients).
+  client-npm:
+    image: node:22-alpine
+    profiles: [clients]
+    environment: &client-env
+      AIRLOCK_URL: http://engine:8080
+      PKG: ${PKG:-}
+      VERSION: ${VERSION:-}
+      GONOSUMDB: ${GONOSUMDB:-}
+    volumes: &client-scripts
+      - ../../test/e2e/clients:/clients:ro
+    entrypoint: ["sh", "/clients/npm.sh"]
+  client-pypi:
+    image: python:3.13-alpine
+    profiles: [clients]
+    environment: *client-env
+    volumes: *client-scripts
+    entrypoint: ["sh", "/clients/pypi.sh"]
+  client-golang:
+    image: golang:1.27-alpine
+    profiles: [clients]
+    environment: *client-env
+    volumes: *client-scripts
+    entrypoint: ["sh", "/clients/golang.sh"]
+  client-cargo:
+    image: rust:1-alpine
+    profiles: [clients]
+    environment: *client-env
+    volumes: *client-scripts
+    entrypoint: ["sh", "/clients/cargo.sh"]
+  client-gem:
+    image: ruby:3.4-alpine
+    profiles: [clients]
+    environment: *client-env
+    volumes: *client-scripts
+    entrypoint: ["sh", "/clients/gem.sh"]
+
+volumes:
+  pgdata:
+  enginedata:

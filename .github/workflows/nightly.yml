@@ -1,0 +1,28 @@
+name: nightly
+
+# The e2e suite against the real public registries: catches protocol drift
+# that the fixture registry cannot.
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e-public:
+    name: make e2e UPSTREAM=public
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: make up UPSTREAM=public
+      - run: make e2e UPSTREAM=public
+      - name: Stack logs
+        if: failure()
+        run: make logs-dump UPSTREAM=public
+      - if: always()
+        run: make reset UPSTREAM=public
