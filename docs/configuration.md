@@ -78,8 +78,8 @@ serves. It exits if either fails.
 `AIRLOCK_PROJECT`, `AIRLOCK_BUILD` and `AIRLOCK_CA_FILE` when the matching
 flag is absent; [ci.md](ci.md) lists every flag and default.
 
-Commands that query the control plane (`airlockctl status`, and more as M2
-continues) take:
+Commands that query the control plane (`airlockctl status`,
+`airlockctl project create|list|show`, and more as M2 continues) take:
 
 | Flag | Variable | Meaning |
 |---|---|---|

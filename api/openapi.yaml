@@ -27,7 +27,72 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Status" }
         default: { $ref: "#/components/responses/Problem" }
+  /v1/projects:
+    post:
+      operationId: createProject
+      summary: Register a project
+      description: >-
+        Registers a project under the path its builds name (DESIGN §5.1).
+        Registration is optional until identity.requireRegisteredProject is
+        on. Audited.
+      tags: [identity]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProjectCreate" }
+      responses:
+        "201":
+          description: The project.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+        default: { $ref: "#/components/responses/Problem" }
+    get:
+      operationId: listProjects
+      summary: List registered projects
+      description: Projects in path order, one page at a time.
+      tags: [identity]
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: A page of projects.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/projects/{project}:
+    get:
+      operationId: getProject
+      summary: Show a project
+      tags: [identity]
+      parameters:
+        - name: project
+          in: path
+          required: true
+          description: The project's ID (prj_…) or its path, with "/" written as %2F.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The project.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+        default: { $ref: "#/components/responses/Problem" }
 components:
+  parameters:
+    Cursor:
+      name: cursor
+      in: query
+      description: The next_cursor of the previous page; omit for the first page.
+      schema: { type: string }
+    Limit:
+      name: limit
+      in: query
+      description: The most items to return.
+      schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
   securitySchemes:
     bearer:
       type: http
@@ -51,6 +116,33 @@ components:
         title: { type: string, description: "Short summary of the error kind." }
         status: { type: integer, description: "HTTP status code." }
         detail: { type: string, description: "What went wrong in this case." }
+    ProjectCreate:
+      type: object
+      additionalProperties: false
+      required: [path]
+      properties:
+        path:
+          type: string
+          description: >-
+            The project's path, such as team-a/payments-api: lowercase
+            letters, digits, ".", "_" and "-" in "/"-separated segments.
+    Project:
+      type: object
+      required: [id, path, created_at]
+      properties:
+        id: { type: string, description: "prj_ followed by a ULID." }
+        path: { type: string }
+        created_at: { type: string, format: date-time }
+    ProjectList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Project" }
+        next_cursor:
+          type: string
+          description: Pass as cursor for the next page; absent on the last page.
     Status:
       type: object
       required: [version, database]

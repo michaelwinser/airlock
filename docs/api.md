@@ -12,6 +12,18 @@ Every `/v1` request needs `Authorization: Bearer <token>`. In M2 the only
 token is the admin token (`auth.admin_token`, docs/configuration.md); roles
 and per-user tokens come later (DESIGN §10).
 
+## Lists
+
+List endpoints return `{"items": [...], "next_cursor": "..."}`. Pass
+`next_cursor` back as `cursor` for the next page; it is absent on the last
+page. `limit` is 1 to 500 (default 100). Cursors are opaque (ARCH-API-8).
+
+## IDs
+
+IDs are ULIDs with a type prefix: `prj_` for projects (ARCH-DATA-6).
+Wherever an endpoint takes a project, it also takes the project's path,
+with `/` written as `%2F`.
+
 ## Errors
 
 Every error is an RFC 9457 problem (`application/problem+json`) with a
@@ -30,9 +42,16 @@ valid. The response carries `WWW-Authenticate: Bearer`.
 
 404. No such endpoint, or no such object.
 
+### conflict
+
+409. The object already exists, such as a project path that is already
+registered.
+
 ### bad-request
 
-400. The request does not match the API: a malformed parameter or body. The
+400. The request does not match the API: a malformed parameter or body,
+an unknown field in a JSON body (bodies are decoded strictly, ARCH-API-5),
+or a value the control plane rejects, such as an invalid project path. The
 detail names the problem.
 
 ### unavailable

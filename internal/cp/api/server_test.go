@@ -14,6 +14,7 @@ import (
 
 	gen "github.com/michaelwinser/airlock/api"
 	"github.com/michaelwinser/airlock/internal/cp/api"
+	"github.com/michaelwinser/airlock/internal/cp/identity/identitytest"
 	"github.com/michaelwinser/airlock/internal/shared/secret"
 )
 
@@ -28,7 +29,14 @@ func (f fakeDB) SchemaVersion(context.Context) (int64, error) { return f.version
 
 func handler(db api.Database) http.Handler {
 	return api.Handler(api.Options{
-		Version: "v-test", AdminToken: secret.New(token), Database: db,
+		Version: "v-test", AdminToken: secret.New(token), Database: db, Identity: &identitytest.Fake{},
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+}
+
+func handlerWith(ids *identitytest.Fake) http.Handler {
+	return api.Handler(api.Options{
+		Version: "v-test", AdminToken: secret.New(token), Database: fakeDB{version: 2}, Identity: ids,
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 }

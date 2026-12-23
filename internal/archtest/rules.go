@@ -80,12 +80,23 @@ func checkPrefixRules(rel, importer, imp string) []Violation {
 	return out
 }
 
+// compositionRoots construct the control plane's implementations and inject
+// them (ARCH-MOD-2): main, and the app package it delegates to so that
+// main stays wiring-only (ARCH-LAYOUT-4).
+var compositionRoots = []string{"cmd/airlock-cp", "internal/cp/app"}
+
 // checkModuleRoot enforces ARCH-MOD-1: code outside control-plane module X
-// may import only X's root package (internal/cp/X), never its sub-packages.
+// may import only X's root package (internal/cp/X), never its sub-packages,
+// except in the composition roots.
 func checkModuleRoot(rel, importer, imp string) (Violation, bool) {
 	impRel, ok := relative(imp)
 	if !ok || !under(impRel, "internal/cp") {
 		return Violation{}, false
+	}
+	for _, root := range compositionRoots {
+		if under(rel, root) {
+			return Violation{}, false
+		}
 	}
 	parts := strings.Split(impRel, "/")
 	if len(parts) <= 3 { // internal/cp/<module>

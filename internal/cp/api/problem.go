@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	gen "github.com/michaelwinser/airlock/api"
+	"github.com/michaelwinser/airlock/internal/cp/identity"
 	"github.com/michaelwinser/airlock/internal/shared/obs"
 )
 
@@ -27,6 +28,7 @@ var (
 	kindUnauthorized = kind{"unauthorized", "Missing or invalid API token", http.StatusUnauthorized}
 	kindNotFound     = kind{"not-found", "Not found", http.StatusNotFound}
 	kindBadRequest   = kind{"bad-request", "Invalid request", http.StatusBadRequest}
+	kindConflict     = kind{"conflict", "Already exists", http.StatusConflict}
 	kindUnavailable  = kind{"unavailable", "Control plane temporarily unavailable", http.StatusServiceUnavailable}
 	kindInternal     = kind{"internal", "Internal error", http.StatusInternalServerError}
 )
@@ -43,6 +45,12 @@ func classify(err error) (kind, string) {
 		return kindUnauthorized, err.Error()
 	case errors.As(err, &bad):
 		return kindBadRequest, bad.Error()
+	case errors.Is(err, identity.ErrInvalid):
+		return kindBadRequest, err.Error()
+	case errors.Is(err, identity.ErrNotFound):
+		return kindNotFound, err.Error()
+	case errors.Is(err, identity.ErrExists):
+		return kindConflict, err.Error()
 	case errors.Is(err, context.DeadlineExceeded):
 		return kindUnavailable, "the request took too long; try again"
 	}

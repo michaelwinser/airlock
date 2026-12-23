@@ -18,8 +18,8 @@ func newStatus(env Env) *cobra.Command {
 		Long:  "status shows the control plane's version and the state of its database.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if output != "text" && output != "json" {
-				return usagef("--output %q: use text or json", output)
+			if err := checkOutput(output); err != nil {
+				return err
 			}
 			c, err := sf.client(env)
 			if err != nil {
@@ -48,6 +48,6 @@ func newStatus(env Env) *cobra.Command {
 		},
 	}
 	sf.register(cmd)
-	cmd.Flags().StringVarP(&output, "output", "o", "text", "output format: text or json")
+	outputFlag(cmd, &output)
 	return cmd
 }

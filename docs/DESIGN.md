@@ -679,8 +679,13 @@ airlock/
 ```
 
 Besides its modules, `internal/cp/` holds infrastructure that is not a
-module and owns no schema: `app` (startup and serving), `cpconfig` and
-`postgres` (connection and migrations). `internal/edge/` has the same
+module: `app` (startup and serving; with `cmd/airlock-cp`, the composition
+root that wires modules together, ARCH-MOD-2), `cpconfig`, `postgres`
+(connection and migrations) and `audit`, which owns the `audit` schema and
+which every module calls inside its own transactions (ARCH-SEC-6). Each
+module's SQL lives in a `query` package beside its store: the `.sql` files
+and the code sqlc generates from them, against that module's migrations
+only. `internal/edge/` has the same
 shape (`app`, `edgeconfig`).
 
 ---

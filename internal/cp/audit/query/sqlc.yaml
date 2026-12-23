@@ -1,0 +1,14 @@
+# sqlc for the audit log (CODE-DB-1). `make generate` runs it.
+version: "2"
+sql:
+  - engine: postgresql
+    schema: [../../../../migrations/0001_api_audit.sql] # Only this module's migrations (ARCH-MOD-3).
+    queries: .
+    gen:
+      go:
+        package: query
+        out: .
+        sql_package: pgx/v5
+        output_db_file_name: db.gen.go
+        output_models_file_name: models.gen.go
+        output_files_suffix: .gen

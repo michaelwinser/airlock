@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	gen "github.com/michaelwinser/airlock/api"
+	"github.com/michaelwinser/airlock/internal/cp/identity"
 	"github.com/michaelwinser/airlock/internal/shared/obs"
 	"github.com/michaelwinser/airlock/internal/shared/secret"
 )
@@ -24,14 +25,16 @@ type Options struct {
 	Version    string // airlock-cp's build version
 	AdminToken secret.String
 	Database   Database
+	Identity   identity.Service
 	Log        *slog.Logger
 }
 
 // server implements gen.StrictServerInterface.
 type server struct {
-	version string
-	db      Database
-	log     *slog.Logger
+	version  string
+	db       Database
+	identity identity.Service
+	log      *slog.Logger
 }
 
 var _ gen.StrictServerInterface = (*server)(nil)
@@ -39,7 +42,7 @@ var _ gen.StrictServerInterface = (*server)(nil)
 // Handler returns the /v1 API, authenticated.
 func Handler(opts Options) http.Handler {
 	p := problems{log: opts.Log}
-	s := &server{version: opts.Version, db: opts.Database, log: opts.Log}
+	s := &server{version: opts.Version, db: opts.Database, identity: opts.Identity, log: opts.Log}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/", func(w http.ResponseWriter, r *http.Request) {
 		p.send(w, kindNotFound, "no such endpoint: "+r.Method+" "+r.URL.Path)
@@ -51,7 +54,8 @@ func Handler(opts Options) http.Handler {
 		ResponseErrorHandlerFunc: p.write,
 	})
 	h := gen.HandlerWithOptions(strict, gen.StdHTTPServerOptions{
-		BaseRouter: mux,
+		BaseRouter:  mux,
+		Middlewares: []gen.MiddlewareFunc{strictJSON},
 		ErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
 			p.write(w, r, &badRequest{err})
 		},
@@ -67,7 +71,7 @@ func authenticate(admin secret.String, p problems, next http.Handler) http.Handl
 			p.write(w, r, errUnauthorized)
 			return
 		}
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, r.WithContext(withActor(r.Context(), adminActor)))
 	})
 }
 

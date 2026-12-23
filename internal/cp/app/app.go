@@ -27,9 +27,11 @@ import (
 
 	"github.com/michaelwinser/airlock/internal/cp/api"
 	"github.com/michaelwinser/airlock/internal/cp/cpconfig"
+	identitystore "github.com/michaelwinser/airlock/internal/cp/identity/store"
 	"github.com/michaelwinser/airlock/internal/cp/postgres"
 	"github.com/michaelwinser/airlock/internal/shared/buildinfo"
 	"github.com/michaelwinser/airlock/internal/shared/clock"
+	"github.com/michaelwinser/airlock/internal/shared/id"
 	"github.com/michaelwinser/airlock/internal/shared/obs"
 	"github.com/michaelwinser/airlock/migrations"
 )
@@ -65,7 +67,7 @@ func Run(ctx context.Context, opts Options) error {
 	mux := http.NewServeMux()
 	mux.Handle("/v1/", api.Handler(api.Options{
 		Version: buildinfo.Get().Version, AdminToken: cfg.Auth.AdminToken,
-		Database: database{pool}, Log: opts.Log,
+		Database: database{pool}, Identity: identitystore.New(pool, opts.Clock, id.NewULID(opts.Clock)), Log: opts.Log,
 	}))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "ok\n") // Liveness only; nothing to do on a failed write.

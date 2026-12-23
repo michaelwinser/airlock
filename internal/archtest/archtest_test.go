@@ -56,10 +56,16 @@ func TestCheckRules(t *testing.T) {
 			[]string{"ARCH-MOD-1"},
 		},
 		{
-			"cp binary may wire sub-packages only through roots",
-			Package{m + "cmd/airlock-cp", []string{m + "internal/cp/ledger/store"}},
+			"a module's sub-package cannot reach into another module",
+			Package{m + "internal/cp/ledger/store", []string{m + "internal/cp/identity/store"}},
 			[]string{"ARCH-MOD-1"},
 		},
+		// The composition roots construct implementations to inject them
+		// (ARCH-MOD-2); a Go root package cannot construct its own
+		// sub-package's implementation without an import cycle.
+		{"cp binary wires implementations", Package{m + "cmd/airlock-cp", []string{m + "internal/cp/ledger/store"}}, nil},
+		{"cp app wires implementations", Package{m + "internal/cp/app", []string{m + "internal/cp/identity/store"}}, nil},
+		{"composition roots match by segment", Package{m + "internal/cp/appx", []string{m + "internal/cp/identity/store"}}, []string{"ARCH-MOD-1"}},
 		{"own sub-package is fine", Package{m + "internal/cp/ledger", []string{m + "internal/cp/ledger/store"}}, nil},
 		{"other module's root is fine", Package{m + "internal/cp/reports", []string{m + "internal/cp/ledger"}}, nil},
 		{"shared from anywhere is fine", Package{m + "internal/edge/gateway", []string{m + "internal/shared/obs"}}, nil},

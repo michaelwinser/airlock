@@ -81,7 +81,7 @@ Rules have IDs (`CODE-ERR-1`). **MUST** rules are enforced by tooling where poss
 
 | ID | Rule |
 |---|---|
-| CODE-DB-1 | Use PostgreSQL through `pgx/v5` (`pgxpool`). Queries are written in SQL and compiled to Go with `sqlc`, one `queries/` directory per module. No ORM. Use hand-written dynamic SQL only for filter builders, and parameterize it always. Never build SQL by string concatenation. |
+| CODE-DB-1 | Use PostgreSQL through `pgx/v5` (`pgxpool`). Queries are written in SQL and compiled to Go with `sqlc`, in one `query` package per module (for example `internal/cp/identity/store/query`: the `.sql` files, `sqlc.yaml`, and the generated `*.gen.go`). Each `sqlc.yaml` lists only its module's migrations as the schema, so a query cannot name another module's tables (ARCH-MOD-3). No ORM. Use hand-written dynamic SQL only for filter builders, and parameterize it always. Never build SQL by string concatenation. |
 | CODE-DB-2 | Migrations use `pressly/goose` with embedded SQL files, named `migrations/NNNN_<module>_<description>.sql` with both up and down sections. The down section is for local development only. Production is forward-only (ARCH-DATA-2). |
 | CODE-DB-3 | Never use `SELECT *`. Name the columns. Every query takes a context. Transactions are short. No network calls happen while a transaction is open. |
 | CODE-DB-4 | Bulk ingest, such as ledger events, uses `COPY` or batched `INSERT ... ON CONFLICT DO NOTHING` keyed on the event ID. |

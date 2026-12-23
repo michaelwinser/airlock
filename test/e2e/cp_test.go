@@ -4,8 +4,10 @@ package e2e
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"testing"
+	"time"
 
 	gen "github.com/michaelwinser/airlock/api"
 )
@@ -44,5 +46,26 @@ func TestControlPlaneIsUp(t *testing.T) {
 	_ = r.Body.Close()
 	if r.StatusCode != http.StatusUnauthorized {
 		t.Errorf("status without a token: %d, want 401", r.StatusCode)
+	}
+}
+
+// TestProjectRegistry: a project registered through the API can be read
+// back by path and by ID, and a second registration is a conflict.
+func TestProjectRegistry(t *testing.T) {
+	c := cpClient(t)
+	path := fmt.Sprintf("e2e/registry-%d", time.Now().UnixNano())
+	created, err := c.CreateProjectWithResponse(t.Context(), gen.CreateProjectJSONRequestBody{Path: path})
+	if err != nil || created.JSON201 == nil {
+		t.Fatalf("create: %v %s", err, created.Body)
+	}
+	for _, ref := range []string{path, created.JSON201.Id} {
+		got, err := c.GetProjectWithResponse(t.Context(), ref)
+		if err != nil || got.JSON200 == nil || got.JSON200.Path != path {
+			t.Errorf("get %s: %v %s", ref, err, got.Body)
+		}
+	}
+	again, err := c.CreateProjectWithResponse(t.Context(), gen.CreateProjectJSONRequestBody{Path: path})
+	if err != nil || again.StatusCode() != http.StatusConflict {
+		t.Errorf("second create: %v status %d, want 409", err, again.StatusCode())
 	}
 }

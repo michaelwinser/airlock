@@ -81,7 +81,7 @@ docs/                    PRD, DESIGN, ROADMAP, standards, adr/, engine.md, ecosy
 | ID | Rule |
 |---|---|
 | ARCH-MOD-1 | Each module exposes a **root package** (`internal/cp/<module>`) containing its `Service` interface, domain types and errors. The implementation lives in sub-packages (`store`, `worker` and so on). Other modules MUST import only the root package. |
-| ARCH-MOD-2 | Modules depend on each other through interfaces, injected in `cmd/airlock-cp`. Cycles are forbidden. If module A needs B and B needs A, extract an event or a third module. |
+| ARCH-MOD-2 | Modules depend on each other through interfaces, injected in `cmd/airlock-cp` or `internal/cp/app`, which `main` delegates to (the composition roots, the only code that may import a module's sub-packages). Cycles are forbidden. If module A needs B and B needs A, extract an event or a third module. |
 | ARCH-MOD-3 | Each module owns one Postgres schema (`identity.*`, `ledger.*` and so on). A module MUST NOT read or write another module's tables. |
 | ARCH-MOD-4 | Cross-module reads for reporting go through **published views**: Postgres views named `<schema>.pv_*`, owned and versioned by the owning module. They are documented as stable in the module's `doc.go`. Only `reports` and the owning module may query them in SQL. |
 | ARCH-MOD-5 | Cross-module reactions (for example, an advisory changes and a decision is re-evaluated) go through the **jobs queue** or an explicit `Service` call. There are no database triggers that cross schemas, and no in-memory event bus for durable work. |
