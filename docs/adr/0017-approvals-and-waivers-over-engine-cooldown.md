@@ -29,4 +29,7 @@ M6 brings asynchronous requirements: a version can be `pending` until something 
 
 - ROADMAP M6 drops the `time` and `scan` evaluators. Its exit criterion "a time requirement moves a version from pending to allowed" becomes "an approval lifts one version's cooldown, and `why` shows when cooldown ends". M7 gains `scan`.
 - The control plane makes outbound requests to the five registries, hourly by default, for packages used in the last 30 days (`upstream.*` settings, docs/configuration.md).
-- The snapshot gains additive fields: pending versions travel in `decisions.denied` with `state: pending`, so an edge from before M6 refuses them as denied; `cooldown.exempt` and `cooldown.packages` are ignored by such an edge, which therefore lifts no cooldown (it fails closed).
+- The snapshot gains additive fields, which an edge from before M6 handles by refusing (failing closed):
+  - pending versions travel in `decisions.denied` with `state: pending`, so such an edge refuses them as denied;
+  - approval rules travel as `effect: deny` rules with an `approval` field, so it refuses what they match;
+  - it ignores `exemptions`, `cooldown.exempt` and `cooldown.packages`, so it lifts no approval and no cooldown.

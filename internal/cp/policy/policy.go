@@ -43,7 +43,7 @@ type Decision struct {
 	ID        string // DecisionPrefix and a ULID
 	VersionID int64
 	PURL      string // versioned package URL
-	State     string // rules.Allowed or rules.Denied
+	State     string // rules.Allowed, rules.Pending or rules.Denied
 	Shadow    string // the state with monitor rules enforced too
 	Matches   []rules.Match
 	CreatedAt time.Time

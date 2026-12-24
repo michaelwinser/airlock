@@ -101,7 +101,7 @@ func matchesText(ms []gen.RuleMatch) string {
 	}
 	var b bytes.Buffer
 	tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "RULE\tMODE\tEVIDENCE")
+	_, _ = fmt.Fprintln(tw, "RULE\tMODE\tEFFECT\tEVIDENCE")
 	for _, m := range ms {
 		ev := strings.Join(m.Evidence, ", ")
 		if m.Error != nil {
@@ -110,7 +110,14 @@ func matchesText(ms []gen.RuleMatch) string {
 		if ev == "" {
 			ev = "-"
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\n", m.Rule, m.Mode, ev)
+		effect := string(m.Effect)
+		if m.Effect == gen.RuleMatchEffectRequire {
+			effect = "approval"
+		}
+		if m.Satisfied != nil {
+			effect += " (" + string(*m.Satisfied) + ")"
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", m.Rule, m.Mode, effect, ev)
 	}
 	_ = tw.Flush()
 	return b.String()

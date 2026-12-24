@@ -332,7 +332,7 @@ paths:
         Every version the project fetched on the days (UTC) from since to
         until, as CycloneDX 1.6 or SPDX 2.3 JSON, each with Airlock's
         annotations: airlock:observed, airlock:declared, airlock:decision
-        (allowed, denied or none), airlock:decision-id, airlock:monitor,
+        (allowed, pending, denied or none), airlock:decision-id, airlock:monitor,
         airlock:first-party and airlock:fetched-at (DESIGN §6.7). SPDX
         carries them as package annotations, "name=value".
       tags: [sbom]
@@ -734,6 +734,13 @@ components:
           type: array
           items: { type: string, enum: [admission, continuous] }
         age: { type: string, description: "For require: the minimum age, as a Go duration such as 72h0m0s." }
+        approval:
+          $ref: "#/components/schemas/RuleApproval"
+          description: "For require: set when the rule requires approval; a version it matches is pending until approved."
+    RuleApproval:
+      type: object
+      properties:
+        group: { type: string, description: "Who should approve. Shown, not enforced: until M9 any admin-token holder can approve." }
     Why:
       type: object
       required: [purl, history, cooldown]
@@ -785,8 +792,8 @@ components:
       type: object
       required: [state, shadow_state, matches]
       properties:
-        state: { type: string, enum: [allowed, denied] }
-        shadow_state: { type: string, enum: [allowed, denied] }
+        state: { type: string, enum: [allowed, pending, denied] }
+        shadow_state: { type: string, enum: [allowed, pending, denied] }
         matches:
           type: array
           items: { $ref: "#/components/schemas/RuleMatch" }
@@ -818,8 +825,8 @@ components:
       properties:
         id: { type: string, description: "d_ and a ULID." }
         purl: { type: string, description: "The versioned package URL." }
-        state: { type: string, enum: [allowed, denied], description: "What enforce rules say: what edges enforce." }
-        shadow_state: { type: string, enum: [allowed, denied], description: "The state if monitor rules were enforced too." }
+        state: { type: string, enum: [allowed, pending, denied], description: "What enforce rules say: what edges enforce." }
+        shadow_state: { type: string, enum: [allowed, pending, denied], description: "The state if monitor rules were enforced too." }
         matches:
           type: array
           description: The rules that matched, in enforce or monitor mode.
@@ -830,10 +837,10 @@ components:
       type: object
       required: [to_state, to_shadow_state, matches, cause, at]
       properties:
-        from_state: { type: string, enum: [allowed, denied], description: "Absent when the decision was created." }
-        to_state: { type: string, enum: [allowed, denied] }
-        from_shadow_state: { type: string, enum: [allowed, denied] }
-        to_shadow_state: { type: string, enum: [allowed, denied] }
+        from_state: { type: string, enum: [allowed, pending, denied], description: "Absent when the decision was created." }
+        to_state: { type: string, enum: [allowed, pending, denied] }
+        from_shadow_state: { type: string, enum: [allowed, pending, denied] }
+        to_shadow_state: { type: string, enum: [allowed, pending, denied] }
         matches:
           type: array
           items: { $ref: "#/components/schemas/RuleMatch" }
@@ -851,6 +858,7 @@ components:
           description: "The advisories that made the rule match (those that match it on their own, or all the version's advisories if none does alone)."
           items: { type: string }
         error: { type: string, description: "Set if the rule could not be evaluated; it then counts as matched." }
+        satisfied: { type: string, enum: [approved, waived], description: "Set when the match does not count: an approval of the version satisfies an approval rule, or a waiver covers the rule." }
     ProjectCreate:
       type: object
       additionalProperties: false

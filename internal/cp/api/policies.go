@@ -96,6 +96,12 @@ func policyOut(p policy.Policy) gen.Policy {
 			a := time.Duration(r.Age).String()
 			g.Age = &a
 		}
+		if r.Approval != nil {
+			g.Approval = &gen.RuleApproval{}
+			if r.Approval.Group != "" {
+				g.Approval.Group = &r.Approval.Group
+			}
+		}
 		out.Rules = append(out.Rules, g)
 	}
 	return out
@@ -195,6 +201,10 @@ func matchesOut(ms []rules.Match) []gen.RuleMatch {
 		}
 		if m.Error != "" {
 			g.Error = &m.Error
+		}
+		if m.Satisfied != "" {
+			sat := gen.RuleMatchSatisfied(m.Satisfied)
+			g.Satisfied = &sat
 		}
 		out = append(out, g)
 	}

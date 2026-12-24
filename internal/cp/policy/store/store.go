@@ -154,7 +154,8 @@ func (s *Store) compile(ctx context.Context) (snapshot.Snapshot, []byte, int64, 
 	return content, sum[:], seq, nil
 }
 
-// compilePolicy adds v2's parts: the policy in force, denied decisions and
+// compilePolicy adds v2's parts: the policy in force, denied and pending
+// decisions, and
 // the advisory index's digest.
 func (s *Store) compilePolicy(ctx context.Context, q *query.Queries, content *snapshot.Snapshot) error {
 	ps, err := s.Policies(ctx)
@@ -164,17 +165,17 @@ func (s *Store) compilePolicy(ctx context.Context, q *query.Queries, content *sn
 	if content.Policy, content.Cooldown, err = policy.Compiled(ps); err != nil {
 		return fmt.Errorf("compile snapshot: %w", err)
 	}
-	rows, err := q.DeniedDecisions(ctx)
+	rows, err := q.RefusedDecisions(ctx)
 	if err != nil {
-		return fmt.Errorf("compile snapshot: denied decisions: %w", err)
+		return fmt.Errorf("compile snapshot: refused decisions: %w", err)
 	}
 	content.Decisions = &snapshot.Decisions{Denied: make([]snapshot.Denied, 0, len(rows))}
 	for _, r := range rows {
-		d := policy.Decision{ID: policy.DecisionPrefix + postgres.ULID(r.ID), PURL: r.Purl}
+		d := policy.Decision{ID: policy.DecisionPrefix + postgres.ULID(r.ID), PURL: r.Purl, State: r.State}
 		if err := json.Unmarshal(r.Matches, &d.Matches); err != nil {
 			return fmt.Errorf("compile snapshot: decision on %s: %w", r.Purl, err)
 		}
-		content.Decisions.Denied = append(content.Decisions.Denied, snapshot.Denied{PURL: d.PURL, ID: d.ID, Reason: policy.DenialReason(d)})
+		content.Decisions.Denied = append(content.Decisions.Denied, snapshot.Denied{PURL: d.PURL, ID: d.ID, State: d.State, Reason: policy.DenialReason(d)})
 	}
 	policy.SortDenied(content.Decisions.Denied) // Byte order, whatever the database's collation.
 	part, err := q.LatestPart(ctx, partAdvisories)

@@ -2,7 +2,8 @@
 // miss (DESIGN §7.4 "Enforcement at the edge"): a version with a denied
 // decision is refused; otherwise the policy's admission-stage rules run
 // against the snapshot's facts, with the advisory index's advisories for
-// the version. An enforce deny refuses. Otherwise, if the control plane
+// the version. An enforce deny refuses, as does an enforce approval rule,
+// whose refusal says approval has been requested. Otherwise, if the control plane
 // has not answered a snapshot poll within StaleAfter, a closed fail mode
 // refuses and an open one admits with a warning (ARCH-FAIL-2). With no
 // policy in the snapshot, everything is admitted.
@@ -85,6 +86,7 @@ const (
 	whyNoPolicy  = "no_policy"
 	whyDecision  = "decision"
 	whyRule      = "rule"
+	whyPending   = "pending"
 	whyStale     = "stale"
 	whyStaleOpen = "stale_open"
 	whyAllowed   = "allowed"
@@ -103,7 +105,7 @@ func New(opts Options) (http.Handler, error) {
 	}
 	h := &handler{opts: opts, verdict: prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "airlock_edge_admissions_total",
-		Help: "Admission verdicts for cache misses, by result (allowed, denied) and why: no_policy, decision, rule, stale, stale_open, allowed or invalid.",
+		Help: "Admission verdicts for cache misses, by result (allowed, denied) and why: no_policy, decision, rule, pending, stale, stale_open, allowed or invalid.",
 	}, []string{"result", "why"})}
 	if err := opts.Metrics.Register(h.verdict); err != nil {
 		return nil, fmt.Errorf("register admission metrics: %w", err)
@@ -168,8 +170,11 @@ func (h *handler) Decide(req Request) (Verdict, string) {
 	}
 	p, ver := rules.FactsOf(pkg, version)
 	facts := rules.Facts{Package: p, Version: ver, Advisories: st.Index.Advisories(pkg, version), Now: h.opts.Clock.Now()}
-	if out := rules.Decide(st.Rules, rules.StageAdmission, facts); out.State == rules.Denied {
-		return Verdict{Reason: out.Reason() + "; details: airlockctl why " + pkg + "@" + version}, whyRule
+	switch out := rules.Decide(st.Rules, rules.StageAdmission, facts); out.State {
+	case rules.Denied:
+		return Verdict{Reason: out.Explain(pkg + "@" + version)}, whyRule
+	case rules.Pending:
+		return Verdict{Reason: out.Explain(pkg + "@" + version)}, whyPending
 	}
 	if !h.opts.State.Fresh(h.opts.StaleAfter) {
 		if st.Snapshot.Policy.FailMode != "open" {

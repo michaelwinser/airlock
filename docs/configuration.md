@@ -96,7 +96,7 @@ On `admin_listen`, labels from closed sets only (ARCH-OBS-2):
 - `airlock_edge_engine_config_applies_total{result}`: `applied`, `unchanged`, `refused` (by the engine), `error` (engine unreachable)
 - `airlock_edge_engine_config_ok`: 1 when the engine runs the file rendered from the current snapshot. Alert when 0.
 - `airlock_edge_engine_denylist_entries`: as the engine reported after the last reload
-- `airlock_edge_admissions_total{result, why}`: verdicts on cache misses; `why` is `no_policy`, `decision`, `rule`, `stale` (refused: control plane unreachable, fail closed), `stale_open`, `allowed` or `invalid`
+- `airlock_edge_admissions_total{result, why}`: verdicts on cache misses; `why` is `no_policy`, `decision`, `rule`, `pending` (an approval rule matched), `stale` (refused: control plane unreachable, fail closed), `stale_open`, `allowed` or `invalid`
 - `airlock_edge_build_uploads_total{kind, result}`: build metadata (`kind="metadata"`) and declared files (`declared`) CI jobs sent to the edge, `accepted` or `refused` (docs/ci.md)
 - the Go runtime and process collectors.
 

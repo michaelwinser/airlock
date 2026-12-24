@@ -84,6 +84,7 @@ func (e AnomalyKind) Valid() bool {
 const (
 	DecisionShadowStateAllowed DecisionShadowState = "allowed"
 	DecisionShadowStateDenied  DecisionShadowState = "denied"
+	DecisionShadowStatePending DecisionShadowState = "pending"
 )
 
 // Valid indicates whether the value is a known member of the DecisionShadowState enum.
@@ -92,6 +93,8 @@ func (e DecisionShadowState) Valid() bool {
 	case DecisionShadowStateAllowed:
 		return true
 	case DecisionShadowStateDenied:
+		return true
+	case DecisionShadowStatePending:
 		return true
 	default:
 		return false
@@ -102,6 +105,7 @@ func (e DecisionShadowState) Valid() bool {
 const (
 	DecisionStateAllowed DecisionState = "allowed"
 	DecisionStateDenied  DecisionState = "denied"
+	DecisionStatePending DecisionState = "pending"
 )
 
 // Valid indicates whether the value is a known member of the DecisionState enum.
@@ -110,6 +114,8 @@ func (e DecisionState) Valid() bool {
 	case DecisionStateAllowed:
 		return true
 	case DecisionStateDenied:
+		return true
+	case DecisionStatePending:
 		return true
 	default:
 		return false
@@ -120,6 +126,7 @@ func (e DecisionState) Valid() bool {
 const (
 	DecisionEventFromShadowStateAllowed DecisionEventFromShadowState = "allowed"
 	DecisionEventFromShadowStateDenied  DecisionEventFromShadowState = "denied"
+	DecisionEventFromShadowStatePending DecisionEventFromShadowState = "pending"
 )
 
 // Valid indicates whether the value is a known member of the DecisionEventFromShadowState enum.
@@ -128,6 +135,8 @@ func (e DecisionEventFromShadowState) Valid() bool {
 	case DecisionEventFromShadowStateAllowed:
 		return true
 	case DecisionEventFromShadowStateDenied:
+		return true
+	case DecisionEventFromShadowStatePending:
 		return true
 	default:
 		return false
@@ -138,6 +147,7 @@ func (e DecisionEventFromShadowState) Valid() bool {
 const (
 	DecisionEventFromStateAllowed DecisionEventFromState = "allowed"
 	DecisionEventFromStateDenied  DecisionEventFromState = "denied"
+	DecisionEventFromStatePending DecisionEventFromState = "pending"
 )
 
 // Valid indicates whether the value is a known member of the DecisionEventFromState enum.
@@ -146,6 +156,8 @@ func (e DecisionEventFromState) Valid() bool {
 	case DecisionEventFromStateAllowed:
 		return true
 	case DecisionEventFromStateDenied:
+		return true
+	case DecisionEventFromStatePending:
 		return true
 	default:
 		return false
@@ -156,6 +168,7 @@ func (e DecisionEventFromState) Valid() bool {
 const (
 	DecisionEventToShadowStateAllowed DecisionEventToShadowState = "allowed"
 	DecisionEventToShadowStateDenied  DecisionEventToShadowState = "denied"
+	DecisionEventToShadowStatePending DecisionEventToShadowState = "pending"
 )
 
 // Valid indicates whether the value is a known member of the DecisionEventToShadowState enum.
@@ -164,6 +177,8 @@ func (e DecisionEventToShadowState) Valid() bool {
 	case DecisionEventToShadowStateAllowed:
 		return true
 	case DecisionEventToShadowStateDenied:
+		return true
+	case DecisionEventToShadowStatePending:
 		return true
 	default:
 		return false
@@ -174,6 +189,7 @@ func (e DecisionEventToShadowState) Valid() bool {
 const (
 	DecisionEventToStateAllowed DecisionEventToState = "allowed"
 	DecisionEventToStateDenied  DecisionEventToState = "denied"
+	DecisionEventToStatePending DecisionEventToState = "pending"
 )
 
 // Valid indicates whether the value is a known member of the DecisionEventToState enum.
@@ -182,6 +198,8 @@ func (e DecisionEventToState) Valid() bool {
 	case DecisionEventToStateAllowed:
 		return true
 	case DecisionEventToStateDenied:
+		return true
+	case DecisionEventToStatePending:
 		return true
 	default:
 		return false
@@ -228,6 +246,7 @@ func (e FindingState) Valid() bool {
 const (
 	OutcomeShadowStateAllowed OutcomeShadowState = "allowed"
 	OutcomeShadowStateDenied  OutcomeShadowState = "denied"
+	OutcomeShadowStatePending OutcomeShadowState = "pending"
 )
 
 // Valid indicates whether the value is a known member of the OutcomeShadowState enum.
@@ -236,6 +255,8 @@ func (e OutcomeShadowState) Valid() bool {
 	case OutcomeShadowStateAllowed:
 		return true
 	case OutcomeShadowStateDenied:
+		return true
+	case OutcomeShadowStatePending:
 		return true
 	default:
 		return false
@@ -246,6 +267,7 @@ func (e OutcomeShadowState) Valid() bool {
 const (
 	OutcomeStateAllowed OutcomeState = "allowed"
 	OutcomeStateDenied  OutcomeState = "denied"
+	OutcomeStatePending OutcomeState = "pending"
 )
 
 // Valid indicates whether the value is a known member of the OutcomeState enum.
@@ -254,6 +276,8 @@ func (e OutcomeState) Valid() bool {
 	case OutcomeStateAllowed:
 		return true
 	case OutcomeStateDenied:
+		return true
+	case OutcomeStatePending:
 		return true
 	default:
 		return false
@@ -362,6 +386,24 @@ func (e RuleMatchMode) Valid() bool {
 	case RuleMatchModeEnforce:
 		return true
 	case RuleMatchModeMonitor:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RuleMatchSatisfied.
+const (
+	Approved RuleMatchSatisfied = "approved"
+	Waived   RuleMatchSatisfied = "waived"
+)
+
+// Valid indicates whether the value is a known member of the RuleMatchSatisfied enum.
+func (e RuleMatchSatisfied) Valid() bool {
+	switch e {
+	case Approved:
+		return true
+	case Waived:
 		return true
 	default:
 		return false
@@ -1036,8 +1078,11 @@ type Retention struct {
 // Rule A compiled rule, as edges receive it.
 type Rule struct {
 	// Age For require: the minimum age, as a Go duration such as 72h0m0s.
-	Age    *string    `json:"age,omitempty"`
-	Effect RuleEffect `json:"effect"`
+	Age *string `json:"age,omitempty"`
+
+	// Approval For require: set when the rule requires approval; a version it matches is pending until approved.
+	Approval *RuleApproval `json:"approval,omitempty"`
+	Effect   RuleEffect    `json:"effect"`
 
 	// Id The policy's name, /, and the rule's name.
 	Id     string       `json:"id"`
@@ -1057,6 +1102,12 @@ type RuleMode string
 // RuleStages defines model for Rule.Stages.
 type RuleStages string
 
+// RuleApproval defines model for RuleApproval.
+type RuleApproval struct {
+	// Group Who should approve. Shown, not enforced: until M9 any admin-token holder can approve.
+	Group *string `json:"group,omitempty"`
+}
+
 // RuleMatch defines model for RuleMatch.
 type RuleMatch struct {
 	Effect RuleMatchEffect `json:"effect"`
@@ -1070,6 +1121,9 @@ type RuleMatch struct {
 
 	// Rule The rule's ID: policy/rule.
 	Rule string `json:"rule"`
+
+	// Satisfied Set when the match does not count: an approval of the version satisfies an approval rule, or a waiver covers the rule.
+	Satisfied *RuleMatchSatisfied `json:"satisfied,omitempty"`
 }
 
 // RuleMatchEffect defines model for RuleMatch.Effect.
@@ -1077,6 +1131,9 @@ type RuleMatchEffect string
 
 // RuleMatchMode defines model for RuleMatch.Mode.
 type RuleMatchMode string
+
+// RuleMatchSatisfied Set when the match does not count: an approval of the version satisfies an approval rule, or a waiver covers the rule.
+type RuleMatchSatisfied string
 
 // Settings defines model for Settings.
 type Settings struct {
@@ -1718,7 +1775,7 @@ type ClientInterface interface {
 
 	// GetProjectSbom A project's SBOM
 	//
-	// Every version the project fetched on the days (UTC) from since to until, as CycloneDX 1.6 or SPDX 2.3 JSON, each with Airlock's annotations: airlock:observed, airlock:declared, airlock:decision (allowed, denied or none), airlock:decision-id, airlock:monitor, airlock:first-party and airlock:fetched-at (DESIGN §6.7). SPDX carries them as package annotations, "name=value".
+	// Every version the project fetched on the days (UTC) from since to until, as CycloneDX 1.6 or SPDX 2.3 JSON, each with Airlock's annotations: airlock:observed, airlock:declared, airlock:decision (allowed, pending, denied or none), airlock:decision-id, airlock:monitor, airlock:first-party and airlock:fetched-at (DESIGN §6.7). SPDX carries them as package annotations, "name=value".
 	//
 	// Corresponds with GET /v1/projects/{project}/sbom (the `GetProjectSbom` operationId).
 	GetProjectSbom(ctx context.Context, project ProjectRef, params *GetProjectSbomParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -2270,7 +2327,7 @@ func (c *Client) ListProjectBuilds(ctx context.Context, project ProjectRef, para
 
 // GetProjectSbom A project's SBOM
 //
-// Every version the project fetched on the days (UTC) from since to until, as CycloneDX 1.6 or SPDX 2.3 JSON, each with Airlock's annotations: airlock:observed, airlock:declared, airlock:decision (allowed, denied or none), airlock:decision-id, airlock:monitor, airlock:first-party and airlock:fetched-at (DESIGN §6.7). SPDX carries them as package annotations, "name=value".
+// Every version the project fetched on the days (UTC) from since to until, as CycloneDX 1.6 or SPDX 2.3 JSON, each with Airlock's annotations: airlock:observed, airlock:declared, airlock:decision (allowed, pending, denied or none), airlock:decision-id, airlock:monitor, airlock:first-party and airlock:fetched-at (DESIGN §6.7). SPDX carries them as package annotations, "name=value".
 //
 // Corresponds with GET /v1/projects/{project}/sbom (the `GetProjectSbom` operationId).
 func (c *Client) GetProjectSbom(ctx context.Context, project ProjectRef, params *GetProjectSbomParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -4123,7 +4180,7 @@ type ClientWithResponsesInterface interface {
 
 	// GetProjectSbomWithResponse A project's SBOM
 	//
-	// Every version the project fetched on the days (UTC) from since to until, as CycloneDX 1.6 or SPDX 2.3 JSON, each with Airlock's annotations: airlock:observed, airlock:declared, airlock:decision (allowed, denied or none), airlock:decision-id, airlock:monitor, airlock:first-party and airlock:fetched-at (DESIGN §6.7). SPDX carries them as package annotations, "name=value".
+	// Every version the project fetched on the days (UTC) from since to until, as CycloneDX 1.6 or SPDX 2.3 JSON, each with Airlock's annotations: airlock:observed, airlock:declared, airlock:decision (allowed, pending, denied or none), airlock:decision-id, airlock:monitor, airlock:first-party and airlock:fetched-at (DESIGN §6.7). SPDX carries them as package annotations, "name=value".
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -6018,7 +6075,7 @@ func (c *ClientWithResponses) ListProjectBuildsWithResponse(ctx context.Context,
 
 // GetProjectSbomWithResponse A project's SBOM
 //
-// Every version the project fetched on the days (UTC) from since to until, as CycloneDX 1.6 or SPDX 2.3 JSON, each with Airlock's annotations: airlock:observed, airlock:declared, airlock:decision (allowed, denied or none), airlock:decision-id, airlock:monitor, airlock:first-party and airlock:fetched-at (DESIGN §6.7). SPDX carries them as package annotations, "name=value".
+// Every version the project fetched on the days (UTC) from since to until, as CycloneDX 1.6 or SPDX 2.3 JSON, each with Airlock's annotations: airlock:observed, airlock:declared, airlock:decision (allowed, pending, denied or none), airlock:decision-id, airlock:monitor, airlock:first-party and airlock:fetched-at (DESIGN §6.7). SPDX carries them as package annotations, "name=value".
 //
 // Returns a wrapper object for the known response body format(s).
 //

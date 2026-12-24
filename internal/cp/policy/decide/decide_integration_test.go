@@ -26,6 +26,7 @@ import (
 	"github.com/michaelwinser/airlock/internal/shared/clock/clocktest"
 	"github.com/michaelwinser/airlock/internal/shared/id"
 	"github.com/michaelwinser/airlock/internal/shared/rules"
+	"github.com/michaelwinser/airlock/internal/shared/snapshot"
 )
 
 var t0 = time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
@@ -65,6 +66,7 @@ type env struct {
 	policies *policystore.Store
 	decider  *decide.Decider
 	ids      map[string]int64
+	key      ed25519.PrivateKey
 }
 
 func setup(t *testing.T, facts func(map[string]int64) advisories) *env {
@@ -91,7 +93,7 @@ func setup(t *testing.T, facts func(map[string]int64) advisories) *env {
 		Store: ps, Catalog: cat, Advisories: facts(ids), Queue: jobs.NewQueue(clk, gen), Clock: clk,
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
-	return &env{t: t, policies: ps, decider: d, ids: ids}
+	return &env{t: t, policies: ps, decider: d, ids: ids, key: key}
 }
 
 func (e *env) run(kind string, p decide.Payload) {
@@ -242,5 +244,74 @@ func TestDryRun(t *testing.T) {
 	}
 	if r, err := e.decider.DryRun(ctx, empty, nil); err != nil || r.Total != 2 || r.Changes[0].After.State != rules.Allowed {
 		t.Errorf("replacing it with no rules: %+v, %v", r, err)
+	}
+}
+
+const approvals = `apiVersion: airlock/v1
+kind: Policy
+spec:
+  rules:
+    - name: deny-malware
+      when: 'advisories.exists(a, a.id.startsWith("MAL-"))'
+      effect: deny
+      mode: enforce
+    - name: approve-npm
+      when: 'pkg.ecosystem == "npm"'
+      effect: require
+      require: {approval: {group: security}}
+      mode: enforce
+    - name: watch-pypi
+      when: 'pkg.ecosystem == "pypi"'
+      effect: require
+      require: {approval: {}}
+`
+
+// TestPending: an approval rule makes what it matches pending, a deny
+// beats it, and snapshots give edges pending versions with the denied
+// ones, the rule as a deny so that older edges refuse too.
+func TestPending(t *testing.T) {
+	e := setup(t, func(ids map[string]int64) advisories {
+		return advisories{ids["pkg:npm/evil@1.0.0"]: {{ID: "MAL-2026-1", Severity: "critical", Aliases: []string{}}}}
+	})
+	ctx := t.Context()
+	doc, err := policy.ParseDocument("org", approvals)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.policies.Apply(ctx, "admin", doc); err != nil {
+		t.Fatal(err)
+	}
+	e.run(decide.KindAll, decide.Payload{Cause: decide.CausePolicy})
+
+	ok, _ := e.decision("pkg:npm/%40acme/ok@2.0.0")
+	if ok.State != rules.Pending || ok.Shadow != rules.Pending || len(ok.Matches) != 1 || ok.Matches[0].Effect != rules.EffectRequire {
+		t.Errorf("npm: %+v; want pending on approve-npm", ok)
+	}
+	if d, _ := e.decision("pkg:npm/evil@1.0.0"); d.State != rules.Denied || len(d.Matches) != 2 {
+		t.Errorf("malware: %+v; want denied, both rules matched", d)
+	}
+	if d, _ := e.decision("pkg:pypi/crit@3.0"); d.State != rules.Allowed || d.Shadow != rules.Pending {
+		t.Errorf("pypi (monitor): %+v; want allowed, shadow pending", d)
+	}
+
+	signed, err := e.policies.Snapshot(ctx, snapshot.SchemaV2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := snapshot.Open(signed.Envelope, e.key.Public().(ed25519.PublicKey)) //nolint:forcetypeassert // Always a PublicKey.
+	if err != nil {
+		t.Fatal(err)
+	}
+	denied := snap.Decisions.Denied
+	if len(denied) != 2 || denied[0].PURL != "pkg:npm/%40acme/ok@2.0.0" || denied[0].State != rules.Pending || denied[1].State != rules.Denied {
+		t.Fatalf("snapshot decisions: %+v", denied)
+	}
+	if r := denied[0].Reason; r != "pending approval: rule org/approve-npm; decision "+ok.ID+"; approval has been requested: an approver runs airlockctl approve pkg:npm/%40acme/ok@2.0.0, then try again" {
+		t.Errorf("pending reason %q", r)
+	}
+	for _, r := range snap.Policy.Rules {
+		if r.ID == "org/approve-npm" && (r.Effect != rules.EffectDeny || r.Approval == nil || r.Approval.Group != "security") {
+			t.Errorf("approval rule in the snapshot: %+v; want effect deny with the approval", r)
+		}
 	}
 }

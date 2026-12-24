@@ -71,10 +71,14 @@ type Decisions struct {
 	Denied []Denied `json:"denied"` // sorted by PURL
 }
 
-// Denied is a version the policy module denied.
+// Denied is a version the policy module refuses: denied, or pending
+// approval. An edge from before M6 ignores State and refuses both, with
+// the reason (ARCH-FAIL-2); an edge reads a missing State, as snapshots
+// from before M6 have, as denied.
 type Denied struct {
-	PURL   string `json:"purl"` // versioned package URL
-	ID     string `json:"id"`   // decision ID
+	PURL   string `json:"purl"`            // versioned package URL
+	ID     string `json:"id"`              // decision ID
+	State  string `json:"state,omitempty"` // denied or pending (from M6)
 	Reason string `json:"reason"`
 }
 

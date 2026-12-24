@@ -25,8 +25,8 @@ SELECT * FROM policy.decision_events WHERE decision_id = $1 ORDER BY seq;
 -- name: LastDecisionSeq :one
 SELECT COALESCE(max(seq), 0)::bigint FROM policy.decision_events;
 
--- name: DeniedDecisions :many
-SELECT id, purl, matches FROM policy.decisions WHERE state = 'denied' ORDER BY purl;
+-- name: RefusedDecisions :many
+SELECT id, purl, state, matches FROM policy.decisions WHERE state IN ('pending', 'denied') ORDER BY purl;
 
 -- name: FirstSnapshotWith :one
 -- The first revision whose compile saw decision event @seq.
