@@ -1,0 +1,153 @@
+// Package vuln is the control plane's vulnerability module (DESIGN §4.3,
+// §6.8): OSV advisories, kept current by a periodic sync, matched against
+// the catalog to produce findings. This root package holds the types the
+// rest of the control plane sees (ARCH-MOD-1); vuln/osv reads OSV's
+// public data, vuln/store keeps advisories in PostgreSQL and vuln/ingest
+// runs the sync.
+package vuln
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"sort"
+	"time"
+
+	"github.com/git-pkgs/purl"
+	"github.com/git-pkgs/vulns"
+)
+
+// Ecosystem is one of OSV's ecosystems and the package URL type Airlock
+// records its packages under.
+type Ecosystem struct {
+	OSV      string // OSV's name, such as "crates.io"
+	PURLType string // such as "cargo"
+}
+
+// Ecosystems are the day-one ecosystems (PRD §12).
+var Ecosystems = []Ecosystem{
+	{OSV: "Go", PURLType: "golang"},
+	{OSV: "crates.io", PURLType: "cargo"},
+	{OSV: "PyPI", PURLType: "pypi"},
+	{OSV: "RubyGems", PURLType: "gem"},
+	{OSV: "npm", PURLType: "npm"},
+}
+
+// EcosystemByOSV returns the ecosystem OSV calls name.
+func EcosystemByOSV(name string) (Ecosystem, bool) {
+	i := slices.IndexFunc(Ecosystems, func(e Ecosystem) bool { return e.OSV == name })
+	if i < 0 {
+		return Ecosystem{}, false
+	}
+	return Ecosystems[i], true
+}
+
+// Severity levels, from CVSS where the advisory has a vector, otherwise
+// from the database's own rating.
+const (
+	SeverityCritical = "critical"
+	SeverityHigh     = "high"
+	SeverityMedium   = "medium"
+	SeverityLow      = "low"
+	SeverityUnknown  = "unknown"
+)
+
+// Advisory is one OSV advisory, as stored.
+type Advisory struct {
+	ID        string
+	Modified  time.Time
+	Published time.Time // zero if not given
+	Withdrawn time.Time // zero unless withdrawn
+	Summary   string
+	Severity  string   // one of the Severity constants
+	CVSS      *float64 // highest CVSS base score, if any
+	Aliases   []string
+	// Packages are the versionless package URLs it names in the day-one
+	// ecosystems, sorted, in the catalog's spelling.
+	Packages []string
+	Doc      json.RawMessage // the OSV record
+	OSV      vulns.Vulnerability
+}
+
+// ErrInvalid reports an OSV record Airlock cannot use.
+var ErrInvalid = errors.New("invalid OSV record")
+
+// maxRecord bounds one OSV record. The largest in OSV are far smaller.
+const maxRecord = 4 << 20
+
+// ParseOSV parses one OSV JSON record.
+func ParseOSV(raw []byte) (Advisory, error) {
+	if len(raw) > maxRecord {
+		return Advisory{}, fmt.Errorf("%w: %d bytes", ErrInvalid, len(raw))
+	}
+	var v vulns.Vulnerability
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return Advisory{}, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	if v.ID == "" || v.Modified.IsZero() {
+		return Advisory{}, fmt.Errorf("%w: no id or modified time", ErrInvalid)
+	}
+	a := Advisory{
+		ID: v.ID, Modified: v.Modified.UTC(), Published: v.Published.UTC(), Summary: v.Summary,
+		Severity: severity(&v), Aliases: v.Aliases, Packages: packages(v.Affected), Doc: raw, OSV: v,
+	}
+	if v.Withdrawn != nil {
+		a.Withdrawn = v.Withdrawn.UTC()
+	}
+	if s := v.CVSSScore(); s >= 0 {
+		a.CVSS = &s
+	}
+	return a, nil
+}
+
+func severity(v *vulns.Vulnerability) string {
+	switch l := v.SeverityLevel(); l {
+	case SeverityCritical, SeverityHigh, SeverityMedium, SeverityLow:
+		return l
+	default:
+		return SeverityUnknown
+	}
+}
+
+func packages(affected []vulns.Affected) []string {
+	seen := map[string]bool{}
+	for _, a := range affected {
+		if p, ok := PackageURL(a.Package.Ecosystem, a.Package.Name); ok {
+			seen[p] = true
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for p := range seen {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// PackageURL returns the versionless package URL Airlock records a
+// package under, for an OSV ecosystem and package name; ok is false for
+// ecosystems outside the day-one set. It must spell names exactly as the
+// edge's classifiers do (internal/edge/classify): PyPI names are PEP 503
+// normalized, the rest are as the ecosystem writes them.
+func PackageURL(osvEcosystem, name string) (string, bool) {
+	e, ok := EcosystemByOSV(osvEcosystem)
+	if !ok || name == "" {
+		return "", false
+	}
+	p := purl.MakePURL(e.PURLType, name, "")
+	if p == nil || p.Name == "" {
+		return "", false
+	}
+	return p.ComparisonForm().String(), true
+}
+
+// Feed is how far one ecosystem's OSV export has been read.
+type Feed struct {
+	Ecosystem      string    // OSV's name
+	Watermark      time.Time // newest modified time ingested; zero before bootstrap
+	BootstrappedAt time.Time
+	SyncedAt       time.Time // last success; zero if never
+	AttemptedAt    time.Time
+	LastError      string // of the last attempt; empty if it succeeded
+}
