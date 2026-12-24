@@ -162,8 +162,16 @@ these endpoints answer `bad-request`.
   reported.
 - `POST /v1/findings:ingest?source=&format=`: a report from another tool,
   as the raw body (`application/octet-stream`, at most 16 MiB). `format` is
-  `osv`: osv-scanner's JSON output, or OSV records whose `affected` entries
-  list versions (ranges alone are not read). The findings of `source` for
+  `osv` (osv-scanner's JSON output, or OSV records whose `affected` entries
+  list versions; ranges alone are not read), `cyclonedx` (a CycloneDX VDR
+  or VEX in JSON: components with package URLs are the versions it names;
+  a vulnerability's `affects` names them by `bom-ref` or package URL; one
+  whose `analysis.state` is `not_affected`, `false_positive`, `resolved` or
+  `resolved_with_pedigree` is not a finding), or `sarif` (SARIF 2.1.0: each
+  result is the rule's vulnerability in the version a package URL in its
+  `properties.purl` or a logical location names; severity from the rule's
+  `security-severity`, else the level; results without a package URL are
+  skipped). The findings of `source` for
   the versions the report names become exactly the report's; versions not
   in the catalog are added. A report's findings never change another
   source's, and are one finding with others of the same vulnerability by

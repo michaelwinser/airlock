@@ -175,6 +175,14 @@ type Ingester interface {
 	Ingest(ctx context.Context, actor, source, format string, raw []byte) (Ingested, error)
 }
 
+// VEX statuses (DESIGN §7.6), as OpenVEX names them.
+const (
+	VEXNotAffected        = "not_affected"
+	VEXAffected           = "affected"
+	VEXFixed              = "fixed"
+	VEXUnderInvestigation = "under_investigation"
+)
+
 // MaxReport bounds one report.
 const MaxReport = 16 << 20
 

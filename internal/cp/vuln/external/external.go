@@ -20,11 +20,13 @@ import (
 
 // Formats.
 const (
-	FormatOSV = "osv"
+	FormatOSV       = "osv"
+	FormatCycloneDX = "cyclonedx"
+	FormatSARIF     = "sarif"
 )
 
 // Formats lists the formats Parse reads.
-var Formats = []string{FormatOSV}
+var Formats = []string{FormatOSV, FormatCycloneDX, FormatSARIF}
 
 // Limits on one report.
 const (
@@ -49,12 +51,23 @@ type Finding struct {
 	Advisory vuln.Advisory
 }
 
+// Statement is what a report says of one vulnerability and one version
+// (VEX): a CycloneDX analysis, say.
+type Statement struct {
+	Version
+	Advisory      string // the vulnerability's ID in the report
+	Status        string // a vuln.VEX status
+	Justification string
+	Detail        string
+}
+
 // Report is what one report states: the findings of every version it
-// names. A version it names without findings has none, as far as the
-// report's source knows.
+// names, and its VEX statements. A version it names without findings has
+// none, as far as the report's source knows.
 type Report struct {
-	Versions []Version
-	Findings []Finding
+	Versions   []Version
+	Findings   []Finding
+	Statements []Statement
 }
 
 // Parse reads a report in format; at dates advisories the report gives
@@ -68,6 +81,10 @@ func Parse(format string, raw []byte, at time.Time) (Report, error) {
 	switch format {
 	case FormatOSV:
 		r, err = parseOSV(raw, at)
+	case FormatCycloneDX:
+		r, err = parseCycloneDX(raw, at)
+	case FormatSARIF:
+		r, err = parseSARIF(raw, at)
 	default:
 		return Report{}, fmt.Errorf("%w: format %q is not one of %s", ErrInvalid, format, strings.Join(Formats, ", "))
 	}

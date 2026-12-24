@@ -41,7 +41,7 @@ func TestFindingsIngest(t *testing.T) {
 	send := func(vulns string) gen.FindingsIngestResult {
 		t.Helper()
 		body := `{"results":[{"packages":[{"package":{"name":"` + name + `","version":"1.0.0","ecosystem":"npm"},"vulnerabilities":[` + vulns + `]}]}]}`
-		r, err := c.IngestFindingsWithBodyWithResponse(t.Context(), &gen.IngestFindingsParams{Source: source, Format: gen.Osv}, "application/octet-stream", bytes.NewReader([]byte(body)))
+		r, err := c.IngestFindingsWithBodyWithResponse(t.Context(), &gen.IngestFindingsParams{Source: source, Format: gen.IngestFindingsParamsFormatOsv}, "application/octet-stream", bytes.NewReader([]byte(body)))
 		if err != nil || r.JSON200 == nil {
 			t.Fatalf("ingest: %v %s", err, r.Body)
 		}
