@@ -119,7 +119,76 @@ type Service interface {
 	// the approver's name, and has it decided again. It answers
 	// ErrNotFound if the version has no request: ask for it first.
 	DecideApproval(ctx context.Context, actor string, d ApprovalDecision) (ApprovalRequest, error)
+
+	// AddWaiver puts a waiver in force, audited as actor, and has the
+	// versions it covers decided again.
+	AddWaiver(ctx context.Context, actor string, w NewWaiver) (Waiver, error)
+	// Waivers lists waivers, newest first: those in force, or all.
+	Waivers(ctx context.Context, all bool) ([]Waiver, error)
+	// Waiver returns a waiver by ID (WaiverPrefix).
+	Waiver(ctx context.Context, id string) (Waiver, error)
+	// RevokeWaiver takes a waiver out of force, audited as actor with the
+	// name by, and has its versions decided again.
+	RevokeWaiver(ctx context.Context, actor, id, by string) (Waiver, error)
 }
+
+// WaiverPrefix starts every waiver ID shown outside the control plane.
+const WaiverPrefix = "w_"
+
+// Waiver states.
+const (
+	WaiverActive  = "active"
+	WaiverExpired = "expired"
+	WaiverRevoked = "revoked"
+)
+
+// Waiver limits (DESIGN §7.5).
+const (
+	MaxWaiver     = 365 * 24 * time.Hour // the longest a waiver can last
+	WaiverWarning = 7 * 24 * time.Hour   // how long before expiry waiver.expiring is sent
+)
+
+// Waiver is a justified, expiring exception to named rules for a
+// version, or for every version of a package (DESIGN §7.5).
+type Waiver struct {
+	ID        string // WaiverPrefix and a ULID
+	PURL      string // versioned, or versionless for every version
+	Rules     []string
+	Reason    string
+	CreatedBy string // the name given; asserted until M9
+	CreatedAt time.Time
+	ExpiresAt time.Time
+	RevokedBy string
+	RevokedAt time.Time
+	State     string // WaiverActive, WaiverExpired or WaiverRevoked, as of the call
+}
+
+// NewWaiver is a waiver to add.
+type NewWaiver struct {
+	PURL      string // in the catalog's spelling, versioned or not
+	Rules     []string
+	Reason    string
+	By        string
+	ExpiresAt time.Time
+}
+
+// Waiver events, as webhooks name them.
+const (
+	EventWaiverAdded    = "waiver.added"
+	EventWaiverRevoked  = "waiver.revoked"
+	EventWaiverExpiring = "waiver.expiring"
+	EventWaiverExpired  = "waiver.expired"
+)
+
+// WaiverChange is a waiver added, revoked, about to expire or expired.
+type WaiverChange struct {
+	Waiver Waiver
+	Event  string // a waiver event type
+}
+
+// ErrInvalidWaiver is a waiver without what it needs, naming a rule that
+// is not in force, or expiring in the past or too far ahead.
+var ErrInvalidWaiver = errors.New("invalid waiver")
 
 // ApprovalPrefix starts every approval request ID shown outside the
 // control plane.

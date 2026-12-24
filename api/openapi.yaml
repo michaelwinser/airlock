@@ -159,6 +159,80 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ApprovalRequest" }
         default: { $ref: "#/components/responses/Problem" }
+  /v1/waivers:
+    get:
+      operationId: listWaivers
+      summary: Waivers in force, or all of them
+      tags: [policy]
+      parameters:
+        - name: all
+          in: query
+          description: List expired and revoked waivers too.
+          schema: { type: boolean, default: false }
+      responses:
+        "200":
+          description: Waivers, newest first (at most 1000).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WaiverList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: addWaiver
+      summary: Waive rules for a version or a package, until a time
+      description: >-
+        Puts a waiver in force (DESIGN §7.5): the rules it names, which
+        must be in force, do not count against the version, or against
+        every version of a versionless package URL, until expires_at (at
+        most 365 days ahead) or until revoked. Waiving an age rule lifts
+        cooldown for what the waiver covers. The versions it covers are
+        decided again. Audited as waiver.add.
+      tags: [policy]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WaiverCreate" }
+      responses:
+        "201":
+          description: The waiver.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Waiver" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/waivers/{id}:
+    get:
+      operationId: getWaiver
+      summary: A waiver
+      tags: [policy]
+      parameters:
+        - { name: id, in: path, required: true, description: "w_ and a ULID.", schema: { type: string } }
+      responses:
+        "200":
+          description: The waiver.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Waiver" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/waivers/{id}/revoke:
+    post:
+      operationId: revokeWaiver
+      summary: Take a waiver out of force
+      description: The versions it covered are decided again. Audited as waiver.revoke.
+      tags: [policy]
+      parameters:
+        - { name: id, in: path, required: true, description: "w_ and a ULID.", schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WaiverRevoke" }
+      responses:
+        "200":
+          description: The waiver, revoked.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Waiver" }
+        default: { $ref: "#/components/responses/Problem" }
   /v1/policies:dryRun:
     post:
       operationId: dryRunPolicy
@@ -894,6 +968,49 @@ components:
         decision: { type: string, enum: [approve, deny] }
         by: { type: string, description: "The approver's name, for the audit log." }
         reason: { type: string, description: Required to deny. }
+    WaiverList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Waiver" }
+    Waiver:
+      type: object
+      required: [id, purl, rules, reason, created_by, created_at, expires_at, state]
+      properties:
+        id: { type: string, description: "w_ and a ULID." }
+        purl: { type: string, description: "A versioned package URL, or a versionless one for every version." }
+        rules:
+          type: array
+          description: The rules it waives, policy/rule.
+          items: { type: string }
+        reason: { type: string }
+        created_by: { type: string, description: "The name given; asserted until M9." }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        state: { type: string, enum: [active, expired, revoked] }
+        revoked_by: { type: string }
+        revoked_at: { type: string, format: date-time }
+    WaiverCreate:
+      type: object
+      additionalProperties: false
+      required: [purl, rules, reason, by, expires_at]
+      properties:
+        purl: { type: string, description: "A versioned package URL, or a versionless one for every version of the package." }
+        rules:
+          type: array
+          minItems: 1
+          items: { type: string }
+        reason: { type: string }
+        by: { type: string, description: Your name, for the audit log. }
+        expires_at: { type: string, format: date-time, description: At most 365 days ahead. }
+    WaiverRevoke:
+      type: object
+      additionalProperties: false
+      required: [by]
+      properties:
+        by: { type: string, description: Your name, for the audit log. }
     PolicyDryRunRequest:
       type: object
       required: [name, source]
@@ -1076,15 +1193,17 @@ components:
         What Airlock POSTs to webhooks.url (docs/webhooks.md). Not served by
         any endpoint. finding is set for finding.* events, as it stood when
         the event happened; a reopened finding is sent as finding.created.
-        approval is set for approval.* events (from M6). Receivers must
+        approval is set for approval.* events and waiver for waiver.*
+        events (from M6). Receivers must
         tolerate types they do not know.
       required: [id, type, occurred_at]
       properties:
         id: { type: string, description: "evt_ followed by a ULID; the same on every retry." }
-        type: { type: string, enum: [finding.created, finding.resolved, approval.requested, approval.decided] }
+        type: { type: string, enum: [finding.created, finding.resolved, approval.requested, approval.decided, waiver.added, waiver.revoked, waiver.expiring, waiver.expired] }
         occurred_at: { type: string, format: date-time }
         finding: { $ref: "#/components/schemas/Finding" }
         approval: { $ref: "#/components/schemas/ApprovalRequest" }
+        waiver: { $ref: "#/components/schemas/Waiver" }
     AdvisorySummary:
       type: object
       required: [id, summary, severity, aliases]

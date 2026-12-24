@@ -31,7 +31,11 @@ import (
 const (
 	KindVersions = "policy.decide"     // payload: Payload
 	KindAll      = "policy.decide_all" // key "all"; payload: Payload without versions
+	KindWaivers  = "policy.waivers"    // every minute: warns of waivers about to expire, and ends expired ones
 )
+
+// WaiverSweep is how often waivers are checked for expiry.
+const WaiverSweep = time.Minute
 
 // Causes, as decision events record them.
 const (
@@ -68,8 +72,12 @@ type Advisories interface {
 type Store interface {
 	Policies(ctx context.Context) ([]policy.Policy, error)
 	Record(ctx context.Context, verdicts []policy.Verdict, cause string) (int, error)
-	// Exemptions returns what approvers and waivers say about versions.
-	Exemptions(ctx context.Context, versionIDs []int64) (map[int64]rules.Exemption, error)
+	// Exemptions returns what approvers and waivers say about versions,
+	// given by ID with their versioned package URLs.
+	Exemptions(ctx context.Context, versions map[int64]string) (map[int64]rules.Exemption, error)
+	// SweepWaivers warns of waivers about to expire and ends expired
+	// ones, returning how many it changed.
+	SweepWaivers(ctx context.Context) (int, error)
 }
 
 // Options are a Decider's dependencies.
@@ -93,6 +101,7 @@ func (d *Decider) Kinds() []jobs.Kind {
 	return []jobs.Kind{
 		{Name: KindVersions, Timeout: 5 * time.Minute, MaxAttempts: 5, Backoff: 30 * time.Second, Handle: d.versionsJob},
 		{Name: KindAll, Timeout: 30 * time.Minute, MaxAttempts: 5, Backoff: time.Minute, Handle: d.allJob},
+		{Name: KindWaivers, Timeout: time.Minute, MaxAttempts: 3, Backoff: 10 * time.Second, Every: WaiverSweep, Handle: d.waiversJob},
 	}
 }
 
@@ -155,6 +164,20 @@ func (d *Decider) allJob(ctx context.Context, j jobs.Job) error {
 	}
 }
 
+// SweepWaiversAt has waivers swept at a time, in the caller's
+// transaction: when one's expiry warning is due, or it expires.
+func (d *Decider) SweepWaiversAt(ctx context.Context, tx pgx.Tx, at time.Time) error {
+	return d.opts.Queue.Enqueue(ctx, tx, jobs.Spec{Kind: KindWaivers, Key: "at " + at.UTC().Format(time.RFC3339Nano), At: at}) //nolint:wrapcheck // Says what failed.
+}
+
+func (d *Decider) waiversJob(ctx context.Context, _ jobs.Job) error {
+	n, err := d.opts.Store.SweepWaivers(ctx)
+	if n > 0 {
+		d.opts.Log.InfoContext(ctx, "policy: waivers expiring or expired", "count", n)
+	}
+	return err //nolint:wrapcheck // Says what failed.
+}
+
 // rules compiles the rules of every policy in force. They compiled when
 // applied, so an error here is a bug or a database problem.
 func (d *Decider) rules(ctx context.Context) ([]*rules.Compiled, error) {
@@ -181,11 +204,11 @@ func (d *Decider) decide(ctx context.Context, rs []*rules.Compiled, vs []catalog
 	if err != nil {
 		return err
 	}
-	ids := make([]int64, len(vs))
+	purls := make(map[int64]string, len(vs))
 	for i, v := range vs {
-		ids[i] = v.ID
+		purls[v.ID] = facts[i].Version.PURL
 	}
-	exempt, err := d.opts.Store.Exemptions(ctx, ids)
+	exempt, err := d.opts.Store.Exemptions(ctx, purls)
 	if err != nil {
 		return err //nolint:wrapcheck // Says what failed.
 	}

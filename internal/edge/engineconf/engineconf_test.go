@@ -77,11 +77,15 @@ func TestRender(t *testing.T) {
 	if !sc.Enabled || sc.FailOpen || len(sc.Scanners) != 1 || sc.Scanners[0].Mode != "block" || sc.Scanners[0].Headers["Authorization"] != "Bearer tok" {
 		t.Errorf("scanning %+v", sc)
 	}
-	// Approved versions leave cooldown; waivers alone do not.
+	// Approved versions leave cooldown, as do what waivers of age rules
+	// cover; other waivers do not.
 	ex := snap()
+	ex.Policy = &snapshot.Policy{Rules: []rules.Rule{{ID: "p/cooldown", Effect: rules.EffectRequire, Age: rules.Duration(time.Hour)}, {ID: "p/x", Effect: rules.EffectDeny}}}
 	ex.Exemptions = []snapshot.Exemption{
+		{PURL: "pkg:npm/%40acme/vendored", Waived: []string{"p/cooldown"}},
 		{PURL: "pkg:npm/fresh@2.0.0", Approved: true, Reason: "approved by alice:\nurgent fix"},
 		{PURL: "pkg:npm/other@1.0.0", Waived: []string{"p/x"}},
+		{PURL: "pkg:npm/waived@3.0.0", Waived: []string{"p/cooldown"}, Reason: "waiver w_1"},
 	}
 	r, err = Render(nil, ex, scanner)
 	if err != nil {
@@ -89,14 +93,19 @@ func TestRender(t *testing.T) {
 	}
 	var cool struct {
 		Cooldown struct {
-			Exempt []entry `yaml:"exempt"`
+			Exempt   []entry           `yaml:"exempt"`
+			Packages map[string]string `yaml:"packages"`
 		} `yaml:"cooldown"`
 	}
 	if err := yaml.Unmarshal(r.YAML, &cool); err != nil {
 		t.Fatal(err)
 	}
-	if e := cool.Cooldown.Exempt; len(e) != 1 || e[0] != (entry{PURL: "pkg:npm/fresh@2.0.0", Reason: "approved by alice: urgent fix"}) {
+	if e := cool.Cooldown.Exempt; len(e) != 2 || e[0] != (entry{PURL: "pkg:npm/fresh@2.0.0", Reason: "approved by alice: urgent fix"}) ||
+		e[1] != (entry{PURL: "pkg:npm/waived@3.0.0", Reason: "waiver w_1"}) {
 		t.Errorf("cooldown.exempt %+v", e)
+	}
+	if p := cool.Cooldown.Packages; len(p) != 1 || p["pkg:npm/%40acme/vendored"] != "0" {
+		t.Errorf("cooldown.packages %+v", p)
 	}
 	// No snapshot: an empty denylist and cooldown, and the scanner.
 	if r, err := Render(nil, nil, scanner); err != nil || r.Denied != 0 || !bytes.Contains(r.YAML, []byte("packages: []")) {

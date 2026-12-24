@@ -104,3 +104,21 @@ func approvalEvents(n connectors.Notifier, clk clock.Clock, ids id.Generator) fu
 		return n.Notify(ctx, tx, events)
 	}
 }
+
+// waiverEvents tells n about waivers added, revoked, about to expire and
+// expired, in the transaction that recorded it.
+func waiverEvents(n connectors.Notifier, clk clock.Clock, ids id.Generator) func(ctx context.Context, tx pgx.Tx, changes []policy.WaiverChange) error {
+	return func(ctx context.Context, tx pgx.Tx, changes []policy.WaiverChange) error {
+		at := clk.Now()
+		events := make([]connectors.Event, 0, len(changes))
+		for _, c := range changes {
+			evid := eventPrefix + ids.New()
+			body, err := api.WaiverWebhookEvent(evid, c.Event, at, c.Waiver)
+			if err != nil {
+				return err //nolint:wrapcheck // Says what failed.
+			}
+			events = append(events, connectors.Event{ID: evid, Type: c.Event, Body: body})
+		}
+		return n.Notify(ctx, tx, events)
+	}
+}

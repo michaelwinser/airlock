@@ -72,3 +72,17 @@ type PolicySnapshotPart struct {
 	Gz        []byte
 	CreatedAt pgtype.Timestamptz
 }
+
+type PolicyWaiver struct {
+	ID             pgtype.UUID
+	Purl           string
+	Rules          []string
+	Reason         string
+	CreatedBy      string
+	CreatedAt      pgtype.Timestamptz
+	ExpiresAt      pgtype.Timestamptz
+	RevokedBy      pgtype.Text
+	RevokedAt      pgtype.Timestamptz
+	ExpiringSentAt pgtype.Timestamptz
+	ExpiredAt      pgtype.Timestamptz
+}

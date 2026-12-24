@@ -120,8 +120,10 @@ func Run(ctx context.Context, opts Options) error {
 	})
 	policies.OnChange(func(ctx context.Context, tx pgx.Tx) error { return decider.All(ctx, tx, decide.CausePolicy) })
 	policies.OnRedecide(decider.Versions)
+	policies.OnWaiverDue(decider.SweepWaiversAt)
 	if notifier != nil {
 		policies.OnApprovalChange(approvalEvents(notifier, opts.Clock, ids))
+		policies.OnWaiverChange(waiverEvents(notifier, opts.Clock, ids))
 	}
 	vulns.decideOnMatch(decider)
 	if err := vulns.indexAdvisories(ctx, pool, policies, opts.Log); err != nil {

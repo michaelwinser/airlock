@@ -195,20 +195,6 @@ func (s *Store) DecideApproval(ctx context.Context, actor string, d policy.Appro
 	return out, nil
 }
 
-// Exemptions returns what approvers decided about versions, by version
-// ID; versions without a decided request are absent.
-func (s *Store) Exemptions(ctx context.Context, versionIDs []int64) (map[int64]rules.Exemption, error) {
-	rows, err := query.New(s.pool).ApprovalsOf(ctx, versionIDs)
-	if err != nil {
-		return nil, fmt.Errorf("read approvals: %w", err)
-	}
-	out := make(map[int64]rules.Exemption, len(rows))
-	for _, r := range rows {
-		out[r.VersionID] = rules.Exemption{Approved: r.State == policy.ApprovalApproved, Rejected: r.State == policy.ApprovalDenied}
-	}
-	return out, nil
-}
-
 // openApprovals opens a request for each verdict that is pending by an
 // enforce approval rule and has none, in Record's transaction, and
 // returns those opened.

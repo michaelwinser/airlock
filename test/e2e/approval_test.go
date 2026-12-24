@@ -12,15 +12,15 @@ import (
 	gen "github.com/michaelwinser/airlock/api"
 )
 
-// publishPackage has the fixture registry publish a version now, adding
+// publishNPM has the fixture registry publish an npm version now, adding
 // the package if it is new.
-func publishPackage(t *testing.T, ecosystem, name, version string) {
+func publishNPM(t *testing.T, name, version string) {
 	t.Helper()
-	body := fmt.Sprintf(`{"ecosystem":%q,"name":%q,"version":%q}`, ecosystem, name, version)
+	body := fmt.Sprintf(`{"ecosystem":"npm","name":%q,"version":%q}`, name, version)
 	out, stderr, err := docker(t, time.Minute, compose("exec", "-T", "fixtureregistry", "wget", "-q", "-O", "-",
 		"--header", "Content-Type: application/json", "--post-data", body, "http://127.0.0.1:8081/_fixture/publish")...)
 	if err != nil {
-		t.Fatalf("publish %s %s %s: %v: %s %s", ecosystem, name, version, err, out, stderr)
+		t.Fatalf("publish %s %s: %v: %s %s", name, version, err, out, stderr)
 	}
 }
 
@@ -51,7 +51,7 @@ func TestApproval(t *testing.T) {
 	name := fmt.Sprintf("airlock-fixture-apr-%d", ns)
 	purl := "pkg:npm/" + name + "@1.0.0"
 	path := "/npm/" + name + "/-/" + name + "-1.0.0.tgz"
-	publishPackage(t, "npm", name, "1.0.0")
+	publishNPM(t, name, "1.0.0")
 	const revision = "airlock_edge_snapshot_revision"
 	before := edgeMetric(t, revision)
 	applyPolicy(t, fmt.Sprintf("e2e-approval-%d", ns), `  rules:
@@ -118,8 +118,8 @@ func TestApprovalLiftsCooldown(t *testing.T) {
 	}
 	ns := time.Now().UnixNano()
 	name := fmt.Sprintf("airlock-fixture-cool-%d", ns)
-	publishPackage(t, "npm", name, "1.0.0")
-	publishPackage(t, "npm", name, "1.1.0")
+	publishNPM(t, name, "1.0.0")
+	publishNPM(t, name, "1.1.0")
 	start := time.Now()
 	applyPolicy(t, fmt.Sprintf("e2e-cooldown-lift-%d", ns), `  rules:
     - name: cooldown

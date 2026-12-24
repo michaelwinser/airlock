@@ -17,13 +17,15 @@ import (
 // fields first (ARCH-API-5, CODE-HTTP-3). Add every new operation that
 // takes a body; TestStrictBodies checks the table against the spec.
 var strictBodies = map[string]reflect.Type{
-	"POST /v1/projects":         reflect.TypeFor[gen.CreateProjectJSONRequestBody](),
-	"POST /v1/edges":            reflect.TypeFor[gen.CreateEdgeJSONRequestBody](),
-	"PATCH /v1/settings":        reflect.TypeFor[gen.UpdateSettingsJSONRequestBody](),
-	"PUT /v1/policies/{name}":   reflect.TypeFor[gen.ApplyPolicyJSONRequestBody](),
-	"POST /v1/policies:dryRun":  reflect.TypeFor[gen.DryRunPolicyJSONRequestBody](),
-	"POST /v1/approvals":        reflect.TypeFor[gen.RequestApprovalJSONRequestBody](),
-	"POST /v1/approvals:decide": reflect.TypeFor[gen.DecideApprovalJSONRequestBody](),
+	"POST /v1/projects":            reflect.TypeFor[gen.CreateProjectJSONRequestBody](),
+	"POST /v1/edges":               reflect.TypeFor[gen.CreateEdgeJSONRequestBody](),
+	"PATCH /v1/settings":           reflect.TypeFor[gen.UpdateSettingsJSONRequestBody](),
+	"PUT /v1/policies/{name}":      reflect.TypeFor[gen.ApplyPolicyJSONRequestBody](),
+	"POST /v1/policies:dryRun":     reflect.TypeFor[gen.DryRunPolicyJSONRequestBody](),
+	"POST /v1/approvals":           reflect.TypeFor[gen.RequestApprovalJSONRequestBody](),
+	"POST /v1/approvals:decide":    reflect.TypeFor[gen.DecideApprovalJSONRequestBody](),
+	"POST /v1/waivers":             reflect.TypeFor[gen.AddWaiverJSONRequestBody](),
+	"POST /v1/waivers/{id}/revoke": reflect.TypeFor[gen.RevokeWaiverJSONRequestBody](),
 }
 
 // lenientBodies are operations whose bodies may carry fields this

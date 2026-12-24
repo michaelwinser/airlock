@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -35,6 +37,8 @@ type Store struct {
 
 	redecide        func(ctx context.Context, tx pgx.Tx, versionIDs []int64, cause string) error
 	approvalChanged func(ctx context.Context, tx pgx.Tx, changes []policy.ApprovalChange) error
+	waiverChanged   func(ctx context.Context, tx pgx.Tx, changes []policy.WaiverChange) error
+	waiverDue       func(ctx context.Context, tx pgx.Tx, at time.Time) error
 }
 
 // OnChange sets what runs in the transaction of every policy apply or
@@ -181,14 +185,9 @@ func (s *Store) compilePolicy(ctx context.Context, q *query.Queries, content *sn
 		content.Decisions.Denied = append(content.Decisions.Denied, snapshot.Denied{PURL: d.PURL, ID: d.ID, State: d.State, Reason: policy.DenialReason(d)})
 	}
 	policy.SortDenied(content.Decisions.Denied) // Byte order, whatever the database's collation.
-	ok, err := approved(ctx, q)
-	if err != nil {
+	if content.Exemptions, err = s.exemptions(ctx, q); err != nil {
 		return fmt.Errorf("compile snapshot: %w", err)
 	}
-	for _, a := range ok {
-		content.Exemptions = append(content.Exemptions, snapshot.Exemption{PURL: a.PURL, Approved: true, Reason: a.Reason})
-	}
-	snapshot.SortExemptions(content.Exemptions)
 	part, err := q.LatestPart(ctx, partAdvisories)
 	switch {
 	case err == nil:
@@ -197,6 +196,50 @@ func (s *Store) compilePolicy(ctx context.Context, q *query.Queries, content *sn
 		return fmt.Errorf("compile snapshot: advisory index: %w", err)
 	}
 	return nil
+}
+
+// exemptions is the approved versions and the waivers in force, one
+// entry per package URL, sorted.
+func (s *Store) exemptions(ctx context.Context, q *query.Queries) ([]snapshot.Exemption, error) {
+	ok, err := approved(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	byPURL := map[string]*snapshot.Exemption{}
+	entry := func(purl string) *snapshot.Exemption {
+		if e, found := byPURL[purl]; found {
+			return e
+		}
+		e := &snapshot.Exemption{PURL: purl}
+		byPURL[purl] = e
+		return e
+	}
+	for _, a := range ok {
+		e := entry(a.PURL)
+		e.Approved, e.Reason = true, a.Reason
+	}
+	ws, err := q.ActiveWaivers(ctx, ts(s.clk.Now().UTC()))
+	if err != nil {
+		return nil, fmt.Errorf("read waivers: %w", err)
+	}
+	for _, w := range ws {
+		e := entry(w.Purl)
+		e.Waived = append(e.Waived, w.Rules...)
+		if e.Reason == "" {
+			e.Reason = "waiver " + policy.WaiverPrefix + postgres.ULID(w.ID)
+		}
+	}
+	out := make([]snapshot.Exemption, 0, len(byPURL))
+	for _, e := range byPURL {
+		slices.Sort(e.Waived)
+		e.Waived = slices.Compact(e.Waived)
+		out = append(out, *e)
+	}
+	snapshot.SortExemptions(out)
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
 }
 
 // signedByUs reports whether a stored envelope carries the current key's

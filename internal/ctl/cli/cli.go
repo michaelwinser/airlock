@@ -94,6 +94,6 @@ func newRoot(env Env) *cobra.Command {
 	root.SetErr(env.Stderr)
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageError{err} })
 	root.AddCommand(newSetup(env), newCI(env), newStatus(env), newProject(env), newEdge(env), newPackage(env), newUsage(env), newBuild(env), newAnomaly(env), newSettings(env), newVulns(env), newAdvisory(env), newPolicy(env), newDecision(env), newWhy(env), newSBOM(env),
-		newPending(env), newDecide(env, true), newDecide(env, false), newRequest(env))
+		newPending(env), newDecide(env, true), newDecide(env, false), newRequest(env), newWaiver(env))
 	return root
 }

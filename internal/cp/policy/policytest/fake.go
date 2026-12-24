@@ -22,6 +22,7 @@ type Fake struct {
 	Parts     map[string][]byte // gzip-compressed, by digest
 	Whys      map[string]policy.Why
 	Requests  []policy.ApprovalRequest
+	Waived    []policy.Waiver
 
 	LastSchema string
 
@@ -206,4 +207,55 @@ func (f *Fake) DecideApproval(_ context.Context, _ string, d policy.ApprovalDeci
 		}
 	}
 	return policy.ApprovalRequest{}, policy.ErrNotFound
+}
+
+// AddWaiver implements policy.Service: it adds an active waiver to
+// Waived.
+func (f *Fake) AddWaiver(_ context.Context, _ string, nw policy.NewWaiver) (policy.Waiver, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	w := policy.Waiver{
+		ID: fmt.Sprintf("%s%026d", policy.WaiverPrefix, len(f.Waived)+1), PURL: nw.PURL, Rules: nw.Rules, Reason: nw.Reason,
+		CreatedBy: nw.By, CreatedAt: f.Now, ExpiresAt: nw.ExpiresAt, State: policy.WaiverActive,
+	}
+	f.Waived = append(f.Waived, w)
+	return w, nil
+}
+
+// Waivers implements policy.Service, from Waived, newest first.
+func (f *Fake) Waivers(_ context.Context, all bool) ([]policy.Waiver, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []policy.Waiver
+	for i := len(f.Waived) - 1; i >= 0; i-- {
+		if all || f.Waived[i].State == policy.WaiverActive {
+			out = append(out, f.Waived[i])
+		}
+	}
+	return out, nil
+}
+
+// Waiver implements policy.Service, from Waived.
+func (f *Fake) Waiver(_ context.Context, id string) (policy.Waiver, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, w := range f.Waived {
+		if w.ID == id {
+			return w, nil
+		}
+	}
+	return policy.Waiver{}, policy.ErrNotFound
+}
+
+// RevokeWaiver implements policy.Service, on Waived.
+func (f *Fake) RevokeWaiver(_ context.Context, _, id, by string) (policy.Waiver, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, w := range f.Waived {
+		if w.ID == id {
+			f.Waived[i].State, f.Waived[i].RevokedBy, f.Waived[i].RevokedAt = policy.WaiverRevoked, by, f.Now
+			return f.Waived[i], nil
+		}
+	}
+	return policy.Waiver{}, policy.ErrNotFound
 }

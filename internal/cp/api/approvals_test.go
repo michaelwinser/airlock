@@ -66,3 +66,36 @@ func TestApprovals(t *testing.T) {
 		}
 	}
 }
+
+func TestWaivers(t *testing.T) {
+	t.Parallel()
+	pol := &policytest.Fake{Now: t0}
+	h := api.Handler(api.Options{
+		Version: "v-test", AdminToken: secret.New(token), Database: fakeDB{version: 20}, Identity: &identitytest.Fake{},
+		Policy: pol, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	body := `{"purl":"pkg:pypi/Crit_Pkg","rules":["org/deny-critical"],"reason":"vendored","by":"alice","expires_at":"2027-01-01T00:00:00Z"}`
+	w := decode[gen.Waiver](t, send(t, h, http.MethodPost, "/v1/waivers", body), 201)
+	if w.Purl != "pkg:pypi/crit-pkg" || w.State != "active" || w.CreatedBy != "alice" {
+		t.Errorf("add: %+v", w)
+	}
+	if v := decode[gen.Waiver](t, send(t, h, http.MethodPost, "/v1/waivers", strings.Replace(body, "pkg:pypi/Crit_Pkg", "pkg:npm/a@1.0.0", 1)), 201); v.Purl != "pkg:npm/a@1.0.0" {
+		t.Errorf("version waiver: %+v", v)
+	}
+	if w := send(t, h, http.MethodPost, "/v1/waivers", strings.Replace(body, "pkg:pypi/Crit_Pkg", "pkg:maven/a/b", 1)); w.Code != http.StatusBadRequest {
+		t.Errorf("maven: %d", w.Code)
+	}
+	if got := decode[gen.WaiverList](t, send(t, h, http.MethodGet, "/v1/waivers", ""), 200); len(got.Items) != 2 || got.Items[1].Id != w.Id {
+		t.Errorf("list: %+v", got)
+	}
+	got := decode[gen.Waiver](t, send(t, h, http.MethodPost, "/v1/waivers/"+w.Id+"/revoke", `{"by":"bob"}`), 200)
+	if got.State != "revoked" || got.RevokedBy == nil || *got.RevokedBy != "bob" {
+		t.Errorf("revoke: %+v", got)
+	}
+	if got := decode[gen.Waiver](t, send(t, h, http.MethodGet, "/v1/waivers/"+w.Id, ""), 200); got.State != "revoked" {
+		t.Errorf("get: %+v", got)
+	}
+	if w := send(t, h, http.MethodGet, "/v1/waivers/w_nope", ""); w.Code != http.StatusNotFound {
+		t.Errorf("unknown: %d", w.Code)
+	}
+}
