@@ -67,8 +67,8 @@ func (p *Poller) Poll(ctx context.Context) (int, error) {
 	)
 	for _, pkg := range pkgs {
 		rs, err := p.opts.Source.Releases(ctx, pkg)
-		if errors.Is(err, ErrUnsupported) {
-			rs, err = nil, nil // Marked read, so that it is not asked about every run.
+		if errors.Is(err, ErrUnsupported) || errors.Is(err, ErrNotFound) {
+			rs, err = nil, nil // Marked read with no releases, so that it is not asked about every run.
 		}
 		if err != nil {
 			if ctx.Err() != nil {

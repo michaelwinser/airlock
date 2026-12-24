@@ -64,8 +64,8 @@ func TestRegistries(t *testing.T) {
 	if _, err := src.Releases(t.Context(), "pkg:maven/a/b"); !errors.Is(err, upstream.ErrUnsupported) {
 		t.Errorf("maven: %v", err)
 	}
-	if _, err := src.Releases(t.Context(), "pkg:npm/airlock-fixture-nonesuch"); err == nil {
-		t.Error("an unknown package has releases")
+	if _, err := src.Releases(t.Context(), "pkg:npm/airlock-fixture-nonesuch"); !errors.Is(err, upstream.ErrNotFound) {
+		t.Errorf("an unknown package: %v; want ErrNotFound", err)
 	}
 }
 
@@ -76,6 +76,9 @@ type fakeSource map[string][]catalog.Release
 func (f fakeSource) Releases(_ context.Context, pkg string) ([]catalog.Release, error) {
 	if rs, ok := f[pkg]; ok {
 		return rs, nil
+	}
+	if pkg == "pkg:npm/private" {
+		return nil, upstream.ErrNotFound
 	}
 	return nil, errors.New("registry down")
 }

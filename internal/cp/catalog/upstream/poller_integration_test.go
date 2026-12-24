@@ -36,6 +36,7 @@ func TestPoll(t *testing.T) {
 		{Ecosystem: "npm", Package: "pkg:npm/lodash", Version: "4.17.21", At: t0.Add(-time.Hour)},
 		{Ecosystem: "npm", Package: "pkg:npm/down", Version: "1.0.0", At: t0.Add(-time.Hour)},
 		{Ecosystem: "npm", Package: "pkg:npm/old", Version: "1.0.0", At: t0.Add(-40 * day)},
+		{Ecosystem: "npm", Package: "pkg:npm/private", Version: "1.0.0", At: t0.Add(-time.Hour)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -53,8 +54,8 @@ func TestPoll(t *testing.T) {
 	p := upstream.NewPoller(upstream.Options{
 		Catalog: s, Source: src, Clock: clk, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Every: time.Hour, Window: 30 * day,
 	})
-	if n, err := p.Poll(ctx); err != nil || n != 1 {
-		t.Fatalf("poll: %d %v; want lodash read (and down failing)", n, err)
+	if n, err := p.Poll(ctx); err != nil || n != 2 {
+		t.Fatalf("poll: %d %v; want lodash and private read (and down failing)", n, err)
 	}
 	vs, err := s.VersionsOf(ctx, "pkg:npm/lodash", "")
 	if err != nil {
@@ -83,8 +84,8 @@ func TestPoll(t *testing.T) {
 	// Due: read again, with nothing new.
 	clk.Advance(time.Hour)
 	src["pkg:npm/down"] = []catalog.Release{{Version: "1.0.0", PublishedAt: t0.Add(-day)}}
-	if n, err := p.Poll(ctx); err != nil || n != 2 {
-		t.Errorf("third poll: %d %v; want both read", n, err)
+	if n, err := p.Poll(ctx); err != nil || n != 3 {
+		t.Errorf("third poll: %d %v; want lodash, private and down read", n, err)
 	}
 	if len(added) != 1 || len(published) != 2 {
 		t.Errorf("added %v, published %v; want only down's time recorded", added, published)

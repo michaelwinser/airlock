@@ -36,6 +36,10 @@ func Types() []string { return slices.Sorted(maps.Keys(defaults)) }
 // read.
 var ErrUnsupported = errors.New("upstream: unsupported package type")
 
+// ErrNotFound is returned when the registry has no such package, as for
+// a private package served from elsewhere.
+var ErrNotFound = errors.New("upstream: the registry has no such package")
+
 // registriesSource reads each registry's API.
 type registriesSource struct {
 	regs map[string]registries.Registry
@@ -74,6 +78,9 @@ func (s registriesSource) Releases(ctx context.Context, pkg string) ([]catalog.R
 		return nil, fmt.Errorf("%w: %s", ErrUnsupported, p.Type)
 	}
 	vs, err := r.FetchVersions(ctx, p.FullName())
+	if errors.Is(err, registries.ErrNotFound) {
+		return nil, fmt.Errorf("%w: %s", ErrNotFound, pkg)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("upstream: releases of %s: %w", pkg, err)
 	}

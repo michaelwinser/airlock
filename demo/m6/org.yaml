@@ -1,0 +1,23 @@
+apiVersion: airlock/v1
+kind: Policy
+metadata:
+  name: org
+spec:
+  rules:
+    # npm versions are hidden until they are a week old.
+    - name: cooldown
+      when: 'pkg.ecosystem == "npm"'
+      effect: require
+      require: { age: 7d }
+      mode: enforce
+    # A new major version of hello needs the security team's approval.
+    - name: approve-majors
+      when: 'pkg.name == "airlock-fixture-hello" && version.version.startsWith("2.")'
+      effect: require
+      require: { approval: { group: security } }
+      mode: enforce
+    # The organization has flagged one package.
+    - name: deny-flagged
+      when: 'pkg.name == "airlock-fixture-unseen"'
+      effect: deny
+      mode: enforce

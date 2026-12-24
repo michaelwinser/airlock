@@ -59,7 +59,7 @@ func TestValidateReportsEverything(t *testing.T) {
 		"AIRLOCK_LISTEN": "nope", "AIRLOCK_AUTH_ADMIN_TOKEN": "short", "AIRLOCK_DATABASE_MAX_CONNS": "-1",
 		"AIRLOCK_TLS_CERT_FILE": "c", "AIRLOCK_LEDGER_HOT": "-1h",
 		"AIRLOCK_JOBS_WORKERS": "0", "AIRLOCK_VULN_OSV_URL": "osv.dev", "AIRLOCK_VULN_SYNC_INTERVAL": "1s",
-		"AIRLOCK_WEBHOOKS_URL": "hooks.example/t0ps3cret",
+		"AIRLOCK_WEBHOOKS_URL":    "hooks.example/t0ps3cret",
 		"AIRLOCK_UPSTREAM_SOURCE": "deps.dev", "AIRLOCK_UPSTREAM_POLL_EVERY": "0s", "AIRLOCK_UPSTREAM_WINDOW": "400d",
 		"AIRLOCK_UPSTREAM_REGISTRIES_GO": "https://u:p@goproxy.internal", "AIRLOCK_UPSTREAM_REGISTRIES_NPM": "npm.internal",
 	}))
