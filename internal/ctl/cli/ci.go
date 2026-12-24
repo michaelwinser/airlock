@@ -15,8 +15,8 @@ import (
 )
 
 func newCI(env Env) *cobra.Command {
-	ci := &cobra.Command{Use: "ci", Short: "Configure package clients in a CI job"}
-	ci.AddCommand(newCIEnv(env))
+	ci := &cobra.Command{Use: "ci", Short: "Configure package clients in a CI job, and report its build"}
+	ci.AddCommand(newCIEnv(env), newCIBegin(env), newCIEnd(env))
 	return ci
 }
 

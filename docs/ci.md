@@ -96,6 +96,22 @@ reading the dotenv output as a runner reads `$GITHUB_ENV`.
 
 ## Build metadata and declared lockfiles (M5)
 
+```
+airlockctl ci begin                                  # after ci env: commit, branch, run URL, start
+airlockctl ci end package-lock.json go.sum           # after the build: declare lockfiles, record the end
+```
+
+Both take the same `--url`, `--project`, `--build` and `--ca-file` as
+`ci env`, with the same Actions defaults. `ci begin` sends the commit
+(`--commit`, default `$GITHUB_SHA`), branch (`--branch`, default
+`$GITHUB_REF_NAME`) and run URL (`--pipeline-url`, default the Actions
+run's page). `ci end` uploads each file named and records when the build
+finished; run it even when the build failed (`if: always()`). Either
+fails, with the edge's reason, if the edge refuses; the build's package
+fetches are not affected.
+
+Underneath, they call two endpoints on the edge.
+
 A CI job can tell Airlock about its build, on the edge it already uses,
 with the same credentials as its package fetches (ADR-0016). The identity
 must name a build, `<project>~<build>`, and its project passes the same
@@ -119,5 +135,5 @@ Both answer `202 Accepted`; the declared file's answer says how many
 components it read and skipped, and its SHA-256. The edge ships what it
 read to the control plane with its usage, so it arrives within seconds,
 or after an outage once the control plane is back. A refusal is a 4xx
-with a JSON `error` saying why. `airlockctl ci begin` and `ci end` will
-call these for you.
+with a JSON `error` saying why. `airlockctl ci begin` and `ci end` call
+them for you.
