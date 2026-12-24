@@ -245,10 +245,14 @@ func resolveReason(a vuln.Advisory) string {
 }
 
 // storeStatements records a report's VEX statements, each replacing the
-// source's earlier one of the same vulnerability and version. One that
-// does not check out is skipped: the report's findings still count.
-func storeStatements(ctx context.Context, tx *store.Matching, source string, statements []external.Statement) error {
-	for _, st := range statements {
+// source's earlier one of the same vulnerability and version, and revokes
+// the source's statements of the versions the report names that it no
+// longer makes: like its findings, a report's statements are the whole
+// truth for those versions. One that does not check out is skipped: the
+// report's findings still count.
+func storeStatements(ctx context.Context, tx *store.Matching, source string, r external.Report) error {
+	keep := make([]string, 0, len(r.Statements))
+	for _, st := range r.Statements {
 		s := vuln.VEX{
 			Advisory: st.Advisory, Package: st.Package, Versions: st.Version.Version, Status: st.Status,
 			Justification: st.Justification, Detail: st.Detail, Author: source, Source: source,
@@ -259,11 +263,17 @@ func storeStatements(ctx context.Context, tx *store.Matching, source string, sta
 		if s.Check() != nil {
 			continue
 		}
-		if _, err := tx.ReplaceReported(ctx, s); err != nil {
+		in, err := tx.ReplaceReported(ctx, s)
+		if err != nil {
 			return err //nolint:wrapcheck // Says what failed.
 		}
+		keep = append(keep, in.ID)
 	}
-	return nil
+	named := make([]string, len(r.Versions))
+	for i, v := range r.Versions {
+		named[i] = v.Package + "@" + v.Version
+	}
+	return tx.RevokeUnstated(ctx, source, named, keep) //nolint:wrapcheck // Says what failed.
 }
 
 // scope is the packages and catalog IDs of the versions a report names.
@@ -314,7 +324,7 @@ func (m *Matcher) Reported(ctx context.Context, from Report, r external.Report, 
 		if err := tx.StoreReported(ctx, source, advisories); err != nil {
 			return err //nolint:wrapcheck // Says what failed.
 		}
-		if err := storeStatements(ctx, tx, source, r.Statements); err != nil {
+		if err := storeStatements(ctx, tx, source, r); err != nil {
 			return err
 		}
 		reason := func(string) string { return vuln.ReasonNotAffected }

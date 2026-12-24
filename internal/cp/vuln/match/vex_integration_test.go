@@ -108,4 +108,12 @@ func reportedStatements(e *env) {
 	if len(all) != 3 || all[1].RevokedBy != "dtrack" {
 		t.Errorf("all after a new analysis: %+v", all)
 	}
+	// A report naming the version without an analysis ends the source's statement.
+	if _, err := e.m.Ingest(ctx, "admin", "dtrack", "cyclonedx", []byte(`{"bomFormat":"CycloneDX","components":[{"bom-ref":"a","purl":"pkg:npm/left-pad@2.0.0"}],
+	  "vulnerabilities":[{"id":"CVE-1","affects":[{"ref":"a"}]}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if active, _ := e.m.VEXStatements(ctx, false, "pkg:npm/left-pad"); len(active) != 0 {
+		t.Errorf("active after a report without analysis: %+v", active)
+	}
 }

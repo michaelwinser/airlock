@@ -33,24 +33,40 @@ func (m *Matching) InsertVEX(ctx context.Context, s vuln.VEX) (vuln.VEX, error) 
 
 // ReplaceReported records a statement a report made, unless the source's
 // statement of the same vulnerability and versions says the same; one
-// that differs is revoked first. It reports whether anything changed.
-func (m *Matching) ReplaceReported(ctx context.Context, s vuln.VEX) (bool, error) {
+// that differs is revoked first. It returns the statement in force.
+func (m *Matching) ReplaceReported(ctx context.Context, s vuln.VEX) (vuln.VEX, error) {
 	old, err := m.q.ActiveReportedVEX(ctx, query.ActiveReportedVEXParams{Source: s.Source, Advisory: s.Advisory, PackagePurl: s.Package, Versions: s.Versions})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 	case err != nil:
-		return false, fmt.Errorf("read VEX statements: %w", err)
+		return vuln.VEX{}, fmt.Errorf("read VEX statements: %w", err)
 	case old.Status == s.Status && old.Justification == s.Justification && old.Detail == s.Detail:
-		return false, nil
+		return vexOut(old), nil
 	default:
 		if _, err := m.q.RevokeReportedVEX(ctx, query.RevokeReportedVEXParams{
 			Now: ts(m.s.clk.Now()), Source: s.Source, Advisory: s.Advisory, PackagePurl: s.Package, Versions: s.Versions,
 		}); err != nil {
-			return false, fmt.Errorf("replace VEX statement: %w", err)
+			return vuln.VEX{}, fmt.Errorf("replace VEX statement: %w", err)
 		}
 	}
-	_, err = m.InsertVEX(ctx, s)
-	return err == nil, err
+	return m.InsertVEX(ctx, s)
+}
+
+// RevokeUnstated ends source's statements of the versions a report names
+// (package@version) other than keep (IDs), which the report still makes.
+func (m *Matching) RevokeUnstated(ctx context.Context, source string, named, keep []string) error {
+	uuids := make([]pgtype.UUID, 0, len(keep))
+	for _, id := range keep {
+		u, err := vexUUID(id)
+		if err != nil {
+			return fmt.Errorf("VEX statement %s: %w", id, err)
+		}
+		uuids = append(uuids, u)
+	}
+	if _, err := m.q.RevokeUnstatedVEX(ctx, query.RevokeUnstatedVEXParams{Now: ts(m.s.clk.Now()), Source: source, Named: named, Keep: uuids}); err != nil {
+		return fmt.Errorf("revoke VEX statements %s no longer makes: %w", source, err)
+	}
+	return nil
 }
 
 // RevokeVEX ends a statement in force; ok is false if there is none.

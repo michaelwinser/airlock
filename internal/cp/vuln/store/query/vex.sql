@@ -35,3 +35,11 @@ ORDER BY created_at DESC, id DESC;
 -- name: ActiveReportedVEX :one
 SELECT * FROM vuln.vex_statements
 WHERE source = @source AND advisory = @advisory AND package_purl = @package_purl AND versions = @versions AND revoked_at IS NULL;
+
+-- name: RevokeUnstatedVEX :execrows
+-- Ends a source's statements of the versions its report names
+-- (package@version) that the report no longer makes.
+UPDATE vuln.vex_statements SET revoked_at = @now, revoked_by = @source::text
+WHERE source = @source::text AND revoked_at IS NULL
+  AND (package_purl || '@' || versions) = ANY(@named::text[])
+  AND NOT (id = ANY(@keep::uuid[]));

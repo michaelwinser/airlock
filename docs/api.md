@@ -196,7 +196,8 @@ these endpoints answer `bad-request`.
   CycloneDX reports sent to `findings:ingest` make statements from their
   `analysis` too (author and source are the report's source), each
   replacing that source's earlier statement of the same vulnerability and
-  version.
+  version; the source's statements of a version the report names but no
+  longer analyzes are revoked.
 - `GET /v1/vex?all=&package=`: statements in force (or all, with revoked
   and replaced ones), newest first. `GET /v1/vex/{id}`: one.
 - `POST /v1/vex/{id}/revoke` `{by}`: takes one out of force; the versions it

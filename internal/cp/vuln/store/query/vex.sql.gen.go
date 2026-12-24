@@ -240,6 +240,35 @@ func (q *Queries) RevokeReportedVEX(ctx context.Context, arg RevokeReportedVEXPa
 	return items, nil
 }
 
+const revokeUnstatedVEX = `-- name: RevokeUnstatedVEX :execrows
+UPDATE vuln.vex_statements SET revoked_at = $1, revoked_by = $2::text
+WHERE source = $2::text AND revoked_at IS NULL
+  AND (package_purl || '@' || versions) = ANY($3::text[])
+  AND NOT (id = ANY($4::uuid[]))
+`
+
+type RevokeUnstatedVEXParams struct {
+	Now    pgtype.Timestamptz
+	Source string
+	Named  []string
+	Keep   []pgtype.UUID
+}
+
+// Ends a source's statements of the versions its report names
+// (package@version) that the report no longer makes.
+func (q *Queries) RevokeUnstatedVEX(ctx context.Context, arg RevokeUnstatedVEXParams) (int64, error) {
+	result, err := q.db.Exec(ctx, revokeUnstatedVEX,
+		arg.Now,
+		arg.Source,
+		arg.Named,
+		arg.Keep,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const revokeVEX = `-- name: RevokeVEX :one
 UPDATE vuln.vex_statements SET revoked_at = $1, revoked_by = $2::text
 WHERE id = $3 AND revoked_at IS NULL
