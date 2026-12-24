@@ -198,7 +198,7 @@ The client **names** itself, and the edge records that name without verifying a 
   - `build`: any CI run identifier, for example `${CI_RUN_ID}`.
   - `~` is URL-safe and appears in neither part.
 - **Where the name goes:** the basic-auth **username**, or the bearer token value for clients that only send tokens (Cargo, and npm when configured with `_authToken`). The password, if any, is ignored in this stage. By convention it is `x`.
-- **Projects and builds are implicit.** The first event naming a new project creates it *observed* (no `registered_at`); `airlockctl project create` registers it, keeping its ID. The first event naming a new `<project>~<build>` creates the build record. `POST /v1/builds` (FR-2.6) can attach metadata such as commit, branch and pipeline URL, before or after.
+- **Projects and builds are implicit.** The first event naming a new project creates it *observed* (no `registered_at`); `airlockctl project create` registers it, keeping its ID. The first event naming a new `<project>~<build>` creates the build record. A CI job attaches metadata such as commit, branch and pipeline URL, before or after, through the edge (`airlockctl ci begin|end`, `PUT /airlock/v1/build`; FR-2.6, ADR-0016).
 - **Recorded with every event:** asserted identity, source IP and user agent. The control plane flags an identity seen from an unexpected network, or a build seen from many IPs.
 - **Strictness options:**
   - `identity.requireRegisteredProject`: rejects names of unregistered projects, which catches typos. The snapshot carries the list of registered projects.
@@ -501,7 +501,7 @@ There is no `principal` until project-scoped rules (M11): admission has no clien
 | Catalog | `GET /v1/packages/{purl}`, `GET /v1/packages/{purl}/versions` |
 | Policy | `PUT /v1/policies/{name}`, `POST /v1/policies:dryRun`, `GET /v1/decisions?state=pending`, `GET /v1/decisions/{id}`, `POST /v1/waivers`, `POST /v1/approvals/{id}:approve` |
 | Vuln | `GET /v1/findings?project=&build=&severity=`, `POST /v1/vex`, `POST /v1/findings:ingest` |
-| SBOM | `GET /v1/builds/{id}/sbom?format=cyclonedx`, `GET /v1/projects/{p}/sbom`, `PUT /v1/builds/{id}/declared` |
+| SBOM | `GET /v1/builds/{id}/sbom?format=cyclonedx`, `GET /v1/projects/{p}/sbom`; declared files go to the edge, `PUT /airlock/v1/build/declared` (ADR-0016) |
 | Reports/exports | `GET /v1/reports/{name}`, `POST /v1/exports` → job → download URL |
 | Connectors | `POST /v1/connectors/forgejo/webhook`, `POST /v1/connectors/dtrack/sync` |
 | System | `GET /v1/status` (planes, edges and snapshot revisions, queue depths), `/metrics`, `/healthz`, `/readyz` |

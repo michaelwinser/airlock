@@ -196,7 +196,11 @@ func (c *edgeClient) declare(ctx context.Context, env Env, file string) error {
 	if r.Skipped > 0 {
 		skipped = fmt.Sprintf(" (%d entries without an exact version or of other ecosystems skipped)", r.Skipped)
 	}
-	_, _ = fmt.Fprintf(env.Stderr, "airlockctl: declared %s: %d %s components%s\n", file, r.Components, r.Ecosystem, skipped)
+	noun := "components"
+	if r.Components == 1 {
+		noun = "component"
+	}
+	_, _ = fmt.Fprintf(env.Stderr, "airlockctl: declared %s: %d %s %s%s\n", file, r.Components, r.Ecosystem, noun, skipped)
 	return nil
 }
 

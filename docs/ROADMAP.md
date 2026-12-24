@@ -189,7 +189,7 @@ Sizes are relative: S ≈ 1 week, M ≈ 2–3 weeks, L ≈ 4+ weeks. They assume
 **Goal:** per-build SBOMs and reconciliation (G4). Builds have already been attributed since M2.
 
 **Scope**
-- `POST /v1/builds` and `PATCH /v1/builds/{id}` attach commit, branch, pipeline URL, start and end times.
+- Build metadata (commit, branch, pipeline URL, start and end times) and declared files go through the edge, `PUT /airlock/v1/build` and `PUT /airlock/v1/build/declared` (ADR-0016, replacing a control-plane `POST`/`PATCH /v1/builds`).
 - Declared SBOM and lockfile upload (`git-pkgs/manifests`, `git-pkgs/sbom`) for `package-lock.json`/`pnpm-lock.yaml`/`yarn.lock`, `go.sum`, `Cargo.lock`, `poetry.lock`/`uv.lock`/`requirements.txt` and `Gemfile.lock`. Reconciliation runs on upload.
 - SBOM export for builds and projects as CycloneDX 1.6 and SPDX 2.3, with `airlock:*` annotations.
 - Build vulnerability report (reuses M3).
