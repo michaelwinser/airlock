@@ -23,6 +23,7 @@ import (
 	"github.com/michaelwinser/airlock/internal/edge/gateway"
 	"github.com/michaelwinser/airlock/internal/shared/clock/clocktest"
 	"github.com/michaelwinser/airlock/internal/shared/id/idtest"
+	"github.com/michaelwinser/airlock/internal/shared/identity"
 )
 
 const helpURL = "https://help.example/airlock"
@@ -541,5 +542,50 @@ func TestUnregisteredProjectIsRefused(t *testing.T) {
 	// Anonymous requests have no project to check.
 	if resp, _ := h.do(t, http.MethodGet, "/npm/left-pad", nil); resp.StatusCode != 200 {
 		t.Errorf("anonymous: status %d, want 200", resp.StatusCode)
+	}
+}
+
+type buildCalls struct{ who []string }
+
+func (b *buildCalls) ServeBuild(w http.ResponseWriter, _ *http.Request, who identity.Identity, _ string) {
+	b.who = append(b.who, who.String())
+	w.WriteHeader(http.StatusAccepted)
+}
+
+type unregistered string
+
+func (u unregistered) Unregistered(p string) bool { return p == string(u) }
+
+// TestBuildEndpoints: /airlock/v1/ is answered by the build handler, for
+// an identity that names a build, and never reaches the engine.
+func TestBuildEndpoints(t *testing.T) {
+	t.Parallel()
+	calls := &buildCalls{}
+	h := newHarness(t, func(o *gateway.Options) { o.Builds = calls; o.Projects = unregistered("team-x/new") })
+	for _, tc := range []struct {
+		header http.Header
+		code   int
+		want   string
+	}{
+		{auth("Bearer team-a/api~b1"), http.StatusAccepted, ""},
+		{nil, http.StatusUnauthorized, "does not say which project"},
+		{auth("Bearer team-a/api"), http.StatusUnauthorized, "names no build"},
+		{auth("Bearer team-x/new~b1"), http.StatusForbidden, "not registered"},
+	} {
+		res, body := h.do(t, http.MethodPut, "/airlock/v1/build", tc.header)
+		if res.StatusCode != tc.code || !strings.Contains(body, tc.want) {
+			t.Errorf("%v: %d %q, want %d with %q", tc.header, res.StatusCode, body, tc.code, tc.want)
+		}
+	}
+	if len(calls.who) != 1 || calls.who[0] != "team-a/api~b1" {
+		t.Errorf("build handler got %v", calls.who)
+	}
+	if n := len(h.engine.requests()); n != 0 {
+		t.Errorf("%d requests reached the engine", n)
+	}
+	// Without a handler, the prefix is just outside the allowlist.
+	plain := newHarness(t, nil)
+	if res, _ := plain.do(t, http.MethodPut, "/airlock/v1/build", auth("Bearer team-a/api~b1")); res.StatusCode != http.StatusNotFound {
+		t.Errorf("no build handler: %d, want 404", res.StatusCode)
 	}
 }

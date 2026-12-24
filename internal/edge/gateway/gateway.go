@@ -50,10 +50,23 @@ type Options struct {
 	// (classify/builtin.Registry).
 	Classifiers classify.Registry
 	Requests    RecordSink
-	Log         *slog.Logger
-	Clock       clock.Clock
-	IDs         id.Generator
-	Metrics     prometheus.Registerer
+	// Builds answers Airlock's own build endpoints, BuildPrefix
+	// (ADR-0016); nil answers them as not found.
+	Builds  BuildHandler
+	Log     *slog.Logger
+	Clock   clock.Clock
+	IDs     id.Generator
+	Metrics prometheus.Registerer
+}
+
+// BuildPrefix is the path below which the edge answers build endpoints
+// itself, never forwarding to the engine (ARCH-SEC-3).
+const BuildPrefix = "/airlock/v1/"
+
+// BuildHandler answers a build endpoint for an identity that names a
+// build.
+type BuildHandler interface {
+	ServeBuild(w http.ResponseWriter, r *http.Request, who identity.Identity, requestID string)
 }
 
 // ProjectCheck says whether a project must be refused as unregistered. It
@@ -68,6 +81,7 @@ type Gateway struct {
 	proxy          *httputil.ReverseProxy
 	allowAnonymous bool
 	projects       ProjectCheck
+	builds         BuildHandler
 	helpURL        string
 	classifiers    classify.Registry
 	requests       RecordSink
@@ -91,6 +105,7 @@ func New(opts Options) (*Gateway, error) {
 	g := &Gateway{
 		allowAnonymous: opts.AllowAnonymous,
 		projects:       opts.Projects,
+		builds:         opts.Builds,
 		helpURL:        opts.HelpURL,
 		classifiers:    opts.Classifiers,
 		requests:       opts.Requests,
@@ -174,6 +189,9 @@ func (g *Gateway) finish(r *http.Request, rec *recorder, st *reqState, start tim
 // serve decides and acts; ServeHTTP records. It returns the identity it
 // admitted the request under.
 func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, st *reqState) (identity.Identity, bool) {
+	if g.builds != nil && strings.HasPrefix(r.URL.Path, BuildPrefix) {
+		return g.serveBuild(w, r, st), false
+	}
 	if st.eco == "" {
 		st.outcome = OutcomeNotFound
 		g.refuse(w, st.outcome, st.id, "", "")
@@ -216,6 +234,40 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, st *reqState) (i
 	out.Header.Set(HeaderPrincipal, principal)
 	g.proxy.ServeHTTP(w, out)
 	return who, anonymous
+}
+
+// serveBuild admits a build endpoint request as a package request is
+// admitted, but only for an identity that names a build.
+func (g *Gateway) serveBuild(w http.ResponseWriter, r *http.Request, st *reqState) identity.Identity {
+	raw, present, err := credential(r.Header)
+	if err == nil && !present {
+		err = errNoIdentity
+	}
+	var who identity.Identity
+	if err == nil {
+		who, err = identity.Parse(raw)
+	}
+	switch {
+	case errors.Is(err, errNoIdentity):
+		st.outcome = OutcomeNoIdentity
+		g.refuse(w, st.outcome, st.id, "", "")
+		return identity.Identity{}
+	case err != nil:
+		st.outcome = OutcomeInvalidIdentity
+		g.refuse(w, st.outcome, st.id, "", strings.TrimPrefix(err.Error(), identity.ErrInvalid.Error()+": "))
+		return identity.Identity{}
+	case who.Build == "":
+		st.outcome = OutcomeInvalidIdentity
+		g.refuse(w, st.outcome, st.id, "", "build endpoints need <project>~<build>, and "+who.String()+" names no build")
+		return who
+	case g.projects != nil && g.projects.Unregistered(who.Project):
+		st.outcome = OutcomeUnregistered
+		g.refuse(w, st.outcome, st.id, "", who.Project)
+		return who
+	}
+	st.outcome = OutcomeBuild
+	g.builds.ServeBuild(w, r, who, st.id)
+	return who
 }
 
 var errNoIdentity = errors.New("no identity")

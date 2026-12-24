@@ -93,3 +93,31 @@ stderr says what was configured, as whom, and which files were written.
 The e2e suite configures every client this way
 ([test/e2e/clients/airlock-env.sh](../test/e2e/clients/airlock-env.sh)),
 reading the dotenv output as a runner reads `$GITHUB_ENV`.
+
+## Build metadata and declared lockfiles (M5)
+
+A CI job can tell Airlock about its build, on the edge it already uses,
+with the same credentials as its package fetches (ADR-0016). The identity
+must name a build, `<project>~<build>`, and its project passes the same
+registration check as a fetch. The edge answers these itself; they never
+reach the engine.
+
+- `PUT /airlock/v1/build`, a JSON body with any of `commit`, `branch`,
+  `pipeline_url` (http or https, no credentials), `started_at` and
+  `finished_at` (RFC 3339). Fields left out keep what an earlier call set.
+  At most 64 KiB.
+- `PUT /airlock/v1/build/declared?file=<name>`, the file as the body, at
+  most 10 MiB and 50,000 components. `name` says what the file is:
+  `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`,
+  `yarn.lock`, `go.sum`, `Cargo.lock`, `poetry.lock`, `uv.lock`,
+  `Gemfile.lock`, a requirements file of exact `==` pins (`pip freeze`,
+  `pip-compile`; other lines are skipped), or a CycloneDX or SPDX SBOM
+  under any name. A manifest such as `package.json` is refused: it states
+  constraints, not versions.
+
+Both answer `202 Accepted`; the declared file's answer says how many
+components it read and skipped, and its SHA-256. The edge ships what it
+read to the control plane with its usage, so it arrives within seconds,
+or after an outage once the control plane is back. A refusal is a 4xx
+with a JSON `error` saying why. `airlockctl ci begin` and `ci end` will
+call these for you.

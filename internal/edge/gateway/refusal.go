@@ -21,13 +21,14 @@ const (
 	OutcomeMethod          Outcome = "method_not_allowed"
 	OutcomeUpstreamError   Outcome = "upstream_error" // 502: engine unreachable or malformed
 	OutcomeClientClosed    Outcome = "client_closed"  // client went away; nothing written
+	OutcomeBuild           Outcome = "build"          // a build endpoint, answered by the edge (ADR-0016)
 )
 
 // Outcomes lists every outcome, for metric pre-registration.
 func Outcomes() []Outcome {
 	return []Outcome{
 		OutcomeForwarded, OutcomeNoIdentity, OutcomeInvalidIdentity, OutcomeNotFound,
-		OutcomeMethod, OutcomeUpstreamError, OutcomeClientClosed,
+		OutcomeMethod, OutcomeUpstreamError, OutcomeClientClosed, OutcomeBuild,
 	}
 }
 
