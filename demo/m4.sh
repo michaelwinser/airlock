@@ -202,7 +202,7 @@ say "Every refusal names airlockctl why. It shows the decision, the rules that m
 npm_purl="pkg:npm/airlock-fixture-hello@1.1.0"
 show ctl why "$npm_purl"
 why=$(ctl why "$npm_purl")
-check "why shows it denied by org/deny-malware, evidence $MALWARE" grep -q "org/deny-malware *enforce *$MALWARE" <<<"$why"
+check "why shows it denied by org/deny-malware, evidence $MALWARE" grep -q "org/deny-malware *enforce *deny *$MALWARE" <<<"$why"
 check "and the snapshot revision the edges enforce it from" grep -q "Edges enforce this from snapshot revision" <<<"$why"
 
 step "A monitor rule never blocks"
@@ -210,7 +210,7 @@ CRITICAL=AIRLOCK-DEMO-CRIT-$(date +%s)
 say "Now a critical vulnerability is published for 1.0.0, the version builds fall back to. The deny-critical rule is monitor:"
 publish '{"id":"'"$CRITICAL"'","summary":"Demo: critical bug","severity":[{"type":"CVSS_V3","score":"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}],"affected":[{"package":{"ecosystem":"npm","name":"airlock-fixture-hello"},"versions":["1.0.0"]}]}'
 older_purl="pkg:npm/airlock-fixture-hello@1.0.0"
-shadowed() { ctl why "$older_purl" | grep -q "org/deny-critical *monitor *$CRITICAL"; }
+shadowed() { ctl why "$older_purl" | grep -q "org/deny-critical *monitor *deny *$CRITICAL"; }
 wait_until 60 shadowed || true
 show ctl why "$older_purl"
 check "why shows the monitor rule matched $CRITICAL: allowed, but monitor rules would deny it" grep -q "ALLOWED  (monitor rules would make it denied)" <<<"$(ctl why "$older_purl")"
