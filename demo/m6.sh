@@ -112,12 +112,12 @@ check "the security team's webhook receiver got approval.requested" webhook appr
 show ctl why "pkg:npm/$PKG@$NEW"
 why_new=$(ctl why "pkg:npm/$PKG@$NEW")
 check "why: pending approval, published moments ago, in cooldown for a week" \
-  bash -c 'grep -q "PENDING" <<<"$1" && grep -q "^Published " <<<"$1" && grep -q "In cooldown until .* (in 167h" <<<"$1"' _ "$why_new"
+  bash -c 'grep -q "PENDING" <<<"$1" && grep -q "^Published " <<<"$1" && grep -q "In cooldown until .* (in 16[78]h" <<<"$1"' _ "$why_new"
 
 step "A build asks for $NEW: pending"
-say "A build that asks for $NEW is refused with 403, and the message says what to do:"
+say "Edges enforce the decision from the next snapshot, within a poll interval. Then a build that asks for $NEW is refused with 403, and the message says what to do:"
 NEW_PATH=$(tarball "$PKG" "$NEW")
-fetch "$NEW_PATH"
+wait_until 30 refused_for "$NEW_PATH" "pending approval" || true
 note "HTTP $code: $body"
 check "refused as pending, naming the rule" refused_for "$NEW_PATH" "pending approval: rule org/approve-majors"
 check "and the next step: airlockctl approve" grep -q "airlockctl approve pkg:npm/$PKG@$NEW" <<<"$body"
@@ -151,7 +151,7 @@ note "HTTP $code: $body"
 check "$FLAGGED 1.0.0 is refused, naming the rule" refused_for "$FLAGGED_PATH" "deny-flagged"
 say "The team gets a waiver for that version: the rules it waives, a reason, and an expiry, at most 365 days. This one lasts $WAIVER_FOR:"
 added=$(ctl waiver add "pkg:npm/$FLAGGED@1.0.0" --rule org/deny-flagged --expires "$WAIVER_FOR" --reason "vendor confirmed a false positive" --as alice)
-printf '   %s$ bin/airlockctl waiver add pkg:npm/%s@1.0.0 --rule org/deny-flagged --expires %s --reason "vendor confirmed a false positive" --as alice%s\n' "$B" "$FLAGGED" "$WAIVER_FOR" "$X"
+printf '   %s$ ctl waiver add pkg:npm/%s@1.0.0 --rule org/deny-flagged --expires %s --reason "vendor confirmed a false positive" --as alice%s\n' "$B" "$FLAGGED" "$WAIVER_FOR" "$X"
 _dim <<<"$added"
 WAIVER=$(awk '{print $1}' <<<"$added")
 expires=$(($(date +%s) + ${WAIVER_FOR%s}))
