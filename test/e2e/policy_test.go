@@ -327,3 +327,38 @@ func checkWhy(t *testing.T, purl, advisory string) {
 	}
 	t.Errorf("why %s names no enforce match on %s: %s", purl, advisory, r.Body)
 }
+
+// TestAdmissionIsRecorded: a version refused at admission, which no
+// client has fetched before, gets a decision on the control plane from
+// the edge's admission notice, so airlockctl why explains it.
+func TestAdmissionIsRecorded(t *testing.T) {
+	if mode() != "fixtures" {
+		t.Skip("uses the fixture registry's unseen package")
+	}
+	// Its own package: fetched with the rule in force, it is never cached
+	// (a first fetch without the rule would cache it for good).
+	const path = "/npm/airlock-fixture-unseen/-/airlock-fixture-unseen-1.0.0.tgz"
+	const purl = "pkg:npm/airlock-fixture-unseen@1.0.0"
+	const revision = "airlock_edge_snapshot_revision"
+	before := edgeMetric(t, revision)
+	applyPolicy(t, fmt.Sprintf("e2e-admission-%d", time.Now().UnixNano()), `  rules:
+    - name: deny-unseen
+      when: 'pkg.name == "airlock-fixture-unseen"'
+      effect: deny
+      mode: enforce
+`)
+	waitFor(t, "the edge to hold the policy", func() bool {
+		return edgeMetric(t, revision) > before && edgeMetric(t, "airlock_edge_policy_rules") >= 1
+	})
+	code, body := fetchWith(t, path, "e2e/policy~adm")
+	if code != 403 || !strings.Contains(body, "deny-unseen") {
+		t.Fatalf("%s: %d %q; want refused at admission by the rule", path, code, body)
+	}
+	c := cpClient(t)
+	waitFor(t, "the control plane to decide "+purl, func() bool {
+		r, err := c.GetPackageWhyWithResponse(t.Context(), purl)
+		return err == nil && r.JSON200 != nil && r.JSON200.Decision != nil && string(r.JSON200.Decision.State) == "denied"
+	})
+	// From then on the engine's denylist refuses it, naming the decision.
+	waitRefused(t, path, "deny-unseen", time.Now())
+}

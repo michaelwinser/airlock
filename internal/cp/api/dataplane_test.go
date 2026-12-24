@@ -9,12 +9,14 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/prometheus/client_golang/prometheus"
 
 	gen "github.com/michaelwinser/airlock/api"
 	"github.com/michaelwinser/airlock/internal/cp/api"
+	"github.com/michaelwinser/airlock/internal/cp/catalog"
 	"github.com/michaelwinser/airlock/internal/cp/identity/identitytest"
 	"github.com/michaelwinser/airlock/internal/cp/ledger"
 	"github.com/michaelwinser/airlock/internal/shared/secret"
@@ -182,3 +184,50 @@ func counter(t *testing.T, reg *prometheus.Registry, name, result string) float6
 	}
 	return 0
 }
+
+type fakeCatalog struct {
+	mu   sync.Mutex
+	seen []catalog.Seen
+}
+
+func (f *fakeCatalog) Record(_ context.Context, seen []catalog.Seen) (map[catalog.VersionKey]int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.seen = append(f.seen, seen...)
+	return map[catalog.VersionKey]int64{}, nil
+}
+
+// TestAdmissionNotices: an admission.notice puts its version in the
+// catalog, not in the ledger.
+func TestAdmissionNotices(t *testing.T) {
+	t.Parallel()
+	ids := &identitytest.Fake{Now: t0}
+	_, _ = ids.CreateEdge(t.Context(), "admin", "edge-us-1")
+	tok, _ := ids.IssueEdgeToken(t.Context(), "admin", "edge-us-1")
+	led, cat := &fakeLedger{}, &fakeCatalog{}
+	h := api.Handler(api.Options{
+		Version: "v-test", AdminToken: secret.New(token), Database: fakeDB{version: 5}, Identity: ids, Ledger: led, Catalog: cat,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	notice := `{"id":"01JFAKE0000000000000000011","type":"admission.notice","at":"2026-12-23T12:00:00Z","ecosystem":"cargo","kind":"artifact",
+		"purl":"pkg:cargo/evil","version":"1.0.0","filename":"evil-1.0.0.crate","status":403,"cache":"miss","bytes":10,"duration_ms":0}`
+	wrong := strings.Replace(strings.Replace(notice, `"pkg:cargo/evil"`, `"pkg:npm/evil"`, 1), "0011", "0012", 1)
+	body := `{"schema":"airlock.events/v1","batch_id":"b","events":[` + notice + "," + wrong + "," + event + `]}`
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/dataplane/events", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+tok.Secret.Reveal())
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	got := decode[gen.IngestResult](t, w, 200)
+	if got.Accepted != 2 || len(got.Rejected) != 1 || got.Rejected[0].Id != "01JFAKE0000000000000000012" {
+		t.Errorf("result %+v", got)
+	}
+	if len(cat.seen) != 1 || cat.seen[0] != (catalog.Seen{Ecosystem: "cargo", Package: "pkg:cargo/evil", Version: "1.0.0", Filename: "evil-1.0.0.crate", At: t0Notice}) {
+		t.Errorf("catalog got %+v", cat.seen)
+	}
+	if len(led.events) != 1 || led.events[0].Package != "pkg:npm/lodash" {
+		t.Errorf("ledger got %+v; want only the usage event", led.events)
+	}
+}
+
+var t0Notice = time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)

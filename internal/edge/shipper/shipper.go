@@ -39,6 +39,11 @@ import (
 // EventsSchema is the event schema the shipper sends.
 const EventsSchema = "airlock.events/v1"
 
+// TypeAdmissionNotice is admission's verdict on a version the engine
+// fetched for the first time, which the control plane records in its
+// catalog and decides (DESIGN §7.4).
+const TypeAdmissionNotice = "admission.notice"
+
 // MaxBatch is the most events in one delivery: the control plane's limit.
 const MaxBatch = 500
 
@@ -73,6 +78,7 @@ type Options struct {
 type Shipper struct {
 	opts    Options
 	in      chan gateway.Record
+	notices chan gen.UsageEvent
 	results chan cacheResult
 	m       metrics
 	wg      sync.WaitGroup
@@ -99,6 +105,7 @@ func New(opts Options) *Shipper {
 	return &Shipper{
 		opts:    opts,
 		in:      make(chan gateway.Record, inbox),
+		notices: make(chan gen.UsageEvent, inbox),
 		results: make(chan cacheResult, inbox),
 		m:       newMetrics(opts.Metrics),
 	}
@@ -115,6 +122,16 @@ func (s *Shipper) Write(rec gateway.Record) error {
 		s.m.events.WithLabelValues("dropped").Inc()
 	}
 	return nil
+}
+
+// Notice ships an event that is not a request record, such as
+// admission.notice. It never blocks.
+func (s *Shipper) Notice(e gen.UsageEvent) {
+	select {
+	case s.notices <- e:
+	default:
+		s.m.events.WithLabelValues("dropped").Inc()
+	}
 }
 
 // shippable reports whether a record is usage: an artifact the gateway
@@ -170,6 +187,8 @@ func (s *Shipper) join(ctx context.Context) {
 		select {
 		case rec := <-s.in:
 			j.record(rec)
+		case e := <-s.notices:
+			j.add(e)
 		case r := <-s.results:
 			j.result(r)
 		case <-tick.C:
@@ -231,10 +250,17 @@ func (j *joiner) drain() {
 	for _, p := range j.waiting {
 		j.emit(p.rec, cacheUnknown)
 	}
+	for len(j.s.notices) > 0 {
+		j.add(<-j.s.notices)
+	}
 }
 
 func (j *joiner) emit(rec gateway.Record, cache string) {
-	b, err := json.Marshal(event(rec, cache))
+	j.add(event(rec, cache))
+}
+
+func (j *joiner) add(e gen.UsageEvent) {
+	b, err := json.Marshal(e)
 	if err != nil { // Not reachable: the event is plain data.
 		j.s.m.events.WithLabelValues("dropped").Inc()
 		return

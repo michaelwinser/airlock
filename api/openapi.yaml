@@ -1057,11 +1057,17 @@ components:
           items: { $ref: "#/components/schemas/UsageEvent" }
     UsageEvent:
       type: object
-      description: One request the edge served (type usage.artifact).
+      description: >-
+        One request the edge served (type usage.artifact), or admission's
+        verdict on a version the engine fetched for the first time (type
+        admission.notice, M4: status 200 admitted or 403 refused, cache miss,
+        no identity). A notice puts its version in the catalog, which decides
+        it; it is not usage, so the ledger does not count it. A control plane
+        before M4 rejects notices per event, and the edge drops them.
       required: [id, type, at, ecosystem, kind, status, cache, bytes, duration_ms]
       properties:
         id: { type: string, description: "A ULID the edge chose; the idempotency key." }
-        type: { type: string, description: "usage.artifact. Other types are rejected per event." }
+        type: { type: string, description: "usage.artifact or admission.notice. Other types are rejected per event." }
         at: { type: string, format: date-time, description: "When the edge served the request." }
         identity:
           type: string

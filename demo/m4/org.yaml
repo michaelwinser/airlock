@@ -1,0 +1,17 @@
+apiVersion: airlock/v1
+kind: Policy
+metadata:
+  name: org
+spec:
+  failMode: closed
+  rules:
+    # Known malicious packages: refused everywhere, even if cached.
+    - name: deny-malware
+      when: 'advisories.exists(a, a.id.startsWith("MAL-") && !a.withdrawn)'
+      effect: deny
+      mode: enforce
+    # Versions with a critical advisory: monitor only, nothing is refused.
+    - name: deny-critical
+      when: 'advisories.exists(a, a.severity == "critical")'
+      effect: deny
+      mode: monitor

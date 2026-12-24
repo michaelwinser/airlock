@@ -522,11 +522,11 @@ Delta snapshots (`?since=revision`) come later, once sizes warrant them.
 
 *As built in M2:* the envelope is `{"snapshot": {…}, "key_id", "signature"}` rather than a `signature` field beside the content, so the signature covers the snapshot's exact bytes and verifiers need no canonical JSON. `key_id` is the first 8 bytes of the public key's SHA-256, in hex. The control plane (`internal/cp/policy`) compiles the snapshot on each poll and issues a new revision, under an advisory lock, only when the content's digest changes or the signing key does; `policy.snapshots` keeps each envelope as served. M2 content: `identity.mode`, `identity.require_registered_project` and `identity.registered_projects`.
 
-**Events (data plane → control plane):** `POST /v1/dataplane/events` takes `{schema: "airlock.events/v1", batch_id, events: [...]}`, authenticated with the edge's token (which names the edge, so the body does not). Delivery is idempotent on event ID: the response counts `accepted` and `duplicates`, and lists `rejected` events with a reason, which the edge drops because resending cannot succeed. Unknown fields are ignored, so newer edges can add optional ones; an unknown event type is rejected per event, not per batch. Event types (M2 implements `usage.artifact`, with kind `artifact`, `metadata` or `other`):
+**Events (data plane → control plane):** `POST /v1/dataplane/events` takes `{schema: "airlock.events/v1", batch_id, events: [...]}`, authenticated with the edge's token (which names the edge, so the body does not). Delivery is idempotent on event ID: the response counts `accepted` and `duplicates`, and lists `rejected` events with a reason, which the edge drops because resending cannot succeed. Unknown fields are ignored, so newer edges can add optional ones; an unknown event type is rejected per event, not per batch. Event types (M2 implements `usage.artifact`, with kind `artifact`, `metadata` or `other`; M4 `admission.notice`):
 
 - `usage.artifact`
 - `usage.metadata.rollup`
-- `admission.notice`
+- `admission.notice`: the `usage.artifact` fields, without identity, for a version admission ruled on without a decision (status 200 admitted, 403 refused). The control plane records the version in the catalog, which decides it (and matches its advisories); it is not usage, so the ledger does not count it. A pre-M4 control plane rejects it per event.
 - `edge.heartbeat` (snapshot revision, engine version, spool depth)
 
 All schemas live in `api/` as JSON Schema and generated Go types. Compatibility rule: add optional fields only within a major schema version, and support both N and N-1 in each direction (NFR-7).

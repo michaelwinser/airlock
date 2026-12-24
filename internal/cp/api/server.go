@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/michaelwinser/airlock/internal/cp/catalog"
+
 	"github.com/prometheus/client_golang/prometheus"
 
 	gen "github.com/michaelwinser/airlock/api"
@@ -50,6 +52,14 @@ type Options struct {
 	// DryRun evaluates a candidate policy; nil makes the endpoint say it
 	// is unavailable.
 	DryRun DryRunner
+	// Catalog records the versions admission notices name; nil rejects
+	// the notices.
+	Catalog CatalogRecorder
+}
+
+// CatalogRecorder records versions in the catalog.
+type CatalogRecorder interface {
+	Record(ctx context.Context, seen []catalog.Seen) (map[catalog.VersionKey]int64, error)
 }
 
 // DryRunner evaluates a candidate policy against the catalog.
@@ -83,6 +93,7 @@ type server struct {
 	vuln      VulnFeeds
 	reports   vuln.Reports
 	dryRun    DryRunner
+	catalog   CatalogRecorder
 }
 
 var _ gen.StrictServerInterface = (*server)(nil)
@@ -90,7 +101,7 @@ var _ gen.StrictServerInterface = (*server)(nil)
 // Handler returns the /v1 API, authenticated.
 func Handler(opts Options) http.Handler {
 	p := problems{log: opts.Log}
-	s := &server{version: opts.Version, db: opts.Database, identity: opts.Identity, ledger: opts.Ledger, policy: opts.Policy, log: opts.Log, retention: opts.Retention, jobs: opts.Jobs, vuln: opts.Vuln, reports: opts.Reports, dryRun: opts.DryRun}
+	s := &server{version: opts.Version, db: opts.Database, identity: opts.Identity, ledger: opts.Ledger, policy: opts.Policy, log: opts.Log, retention: opts.Retention, jobs: opts.Jobs, vuln: opts.Vuln, reports: opts.Reports, dryRun: opts.DryRun, catalog: opts.Catalog}
 	s.events = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "airlock_cp_events_total",
 		Help: "Usage events received from edges, by what became of them: accepted, duplicate or rejected.",
