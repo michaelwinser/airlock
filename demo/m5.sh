@@ -60,7 +60,7 @@ banner "Airlock M5: builds and SBOMs"
 say "Since M2 Airlock has recorded every package each build fetched. M5 adds what the build says about itself. This demo shows that:"
 say "  • a CI job reports its commit, branch and run, and declares its lockfile, with two lines: airlockctl ci begin and ci end"
 say "  • Airlock reconciles the declared versions with those the build fetched; a dependency served from a warm client cache shows as declared but not fetched through Airlock"
-say "  • each build gets an SBOM, CycloneDX 1.6 or SPDX 2.3, listing exactly what it fetched and declared, each version marked"
+say "  • each build gets an SBOM, CycloneDX 1.6 or SPDX 2.3, listing exactly what it fetched and declared, each version marked; a branch's SBOM is its newest build's"
 say "  • a build's vulnerability report is the project's, restricted to the build's components, plus the declared ones that Airlock never saw"
 say "  • lockfiles of all five ecosystems are read; a manifest is refused with the reason"
 say "  • a lockfile declared while the control plane is down arrives when it is back"
@@ -118,6 +118,10 @@ check "unseen is marked observed and declared" \
   bash -c 'grep -q "airlock:observed=true" <<<"$1" && grep -q "airlock:declared=true" <<<"$1"' _ "$(component_props "$WORK/run2.cdx.json" "pkg:npm/airlock-fixture-unseen@1.0.0")"
 check "the SPDX 2.3 export has the same 2 packages" \
   bash -c 'grep -q "SPDX-2.3" "$1" && [[ $(grep -o "pkg:npm/airlock-fixture-[a-z]*@1.0.0" "$1" | sort -u | wc -l) -eq 2 ]]' _ "$WORK/run2.spdx.json"
+say "A project's SBOM covers what it fetched over some days, or, with --branch, its newest build on a branch (the one ci begin reported last): what main is built from now."
+show ctl sbom project "$PROJECT" --branch main --out "$WORK/main.cdx.json"
+check "the SBOM of main is $RUN2's: version $RUN2, the same 2 components" \
+  bash -c 'grep -q "\"version\": *\"$2\"" "$1" && [[ $(grep -o "\"purl\": *\"pkg:" "$1" | wc -l) -eq 2 ]]' _ "$WORK/main.cdx.json" "$RUN2"
 
 step "Each build's vulnerabilities"
 UNSEEN_ADVISORY=AIRLOCK-DEMO-UNSEEN-$(date +%s)
