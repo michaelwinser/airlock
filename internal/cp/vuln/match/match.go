@@ -21,14 +21,18 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/michaelwinser/airlock/internal/cp/audit"
 	"github.com/michaelwinser/airlock/internal/cp/catalog"
 	"github.com/michaelwinser/airlock/internal/cp/jobs"
 	"github.com/michaelwinser/airlock/internal/cp/vuln"
+	"github.com/michaelwinser/airlock/internal/cp/vuln/external"
 	"github.com/michaelwinser/airlock/internal/cp/vuln/store"
+	"github.com/michaelwinser/airlock/internal/shared/clock"
 	"github.com/michaelwinser/airlock/internal/shared/id"
 )
 
@@ -44,6 +48,8 @@ const page = 500
 
 // Catalog is what matching reads from the catalog module.
 type Catalog interface {
+	// Record puts versions a report names in the catalog.
+	Record(ctx context.Context, seen []catalog.Seen) (map[catalog.VersionKey]int64, error)
 	Versions(ctx context.Context, ids []int64) ([]catalog.Version, error)
 	VersionsOf(ctx context.Context, pkg, version string) ([]catalog.Version, error)
 	VersionsAfter(ctx context.Context, after int64, limit int) ([]catalog.Version, error)
@@ -59,6 +65,7 @@ type Options struct {
 	Store   *store.Store
 	Catalog Catalog
 	IDs     id.Generator
+	Clock   clock.Clock // dates reports (Ingest)
 	Log     *slog.Logger
 	Changed Changed // may be nil
 	// Considered, if set, is called in the matching transaction with every
@@ -233,4 +240,113 @@ func resolveReason(a vuln.Advisory) string {
 		return vuln.ReasonWithdrawn
 	}
 	return vuln.ReasonNotAffected
+}
+
+// scope is the packages and catalog IDs of the versions a report names.
+func scope(r external.Report, ids map[external.Version]int64) ([]string, []int64, error) {
+	var pkgs []string
+	vids := make([]int64, 0, len(r.Versions))
+	for _, v := range r.Versions {
+		id, ok := ids[v]
+		if !ok {
+			return nil, nil, fmt.Errorf("version %s@%s is not in the catalog", v.Package, v.Version)
+		}
+		vids = append(vids, id)
+		if !slices.Contains(pkgs, v.Package) {
+			pkgs = append(pkgs, v.Package)
+		}
+	}
+	slices.Sort(pkgs)
+	return pkgs, vids, nil
+}
+
+// Report says where a report came from, for the audit log.
+type Report struct {
+	Actor, Source, Format string
+}
+
+// Reported stores a report from source (DESIGN §7.6): the findings of
+// the versions it names become exactly the report's, as findings of
+// source, which never touches another source's. ids are the catalog IDs
+// of the report's versions; one missing is an error. As matching does, it
+// regroups the versions' findings, has policy decide them again, and
+// tells Changed which groups opened or resolved.
+func (m *Matcher) Reported(ctx context.Context, from Report, r external.Report, ids map[external.Version]int64) (vuln.Ingested, error) {
+	source := from.Source
+	pkgs, vids, err := scope(r, ids)
+	if err != nil {
+		return vuln.Ingested{}, err
+	}
+	var advisories []vuln.Advisory
+	want := make([]vuln.Finding, 0, len(r.Findings))
+	for _, f := range r.Findings {
+		if !slices.ContainsFunc(advisories, func(a vuln.Advisory) bool { return a.ID == f.Advisory.ID }) {
+			advisories = append(advisories, f.Advisory)
+		}
+		want = append(want, vuln.Finding{AdvisoryID: f.Advisory.ID, VersionID: ids[f.Version], Package: f.Package, Version: f.Version.Version})
+	}
+	out := vuln.Ingested{Versions: len(vids)}
+	err = m.opts.Store.Match(ctx, m.opts.IDs, pkgs, func(ctx context.Context, tx *store.Matching) error {
+		if err := tx.StoreReported(ctx, source, advisories); err != nil {
+			return err //nolint:wrapcheck // Says what failed.
+		}
+		reason := func(string) string { return vuln.ReasonNotAffected }
+		changes, err := tx.Reconcile(ctx, store.Scope{Source: source, VersionIDs: vids}, want, reason)
+		if err != nil {
+			return err //nolint:wrapcheck // Says what failed.
+		}
+		for _, c := range changes {
+			if c.Change == vuln.ChangeResolved {
+				out.Resolved++
+			} else {
+				out.Opened++
+			}
+		}
+		if err := audit.Write(ctx, tx.Tx(), audit.Entry{
+			ID: m.opts.IDs.New(), At: m.opts.Clock.Now().UTC(), Actor: from.Actor, Action: "findings.ingest", Target: "source:" + source,
+			After: map[string]any{"format": from.Format, "versions": out.Versions, "findings": len(want), "opened": out.Opened, "resolved": out.Resolved},
+		}); err != nil {
+			return err //nolint:wrapcheck // Says what failed.
+		}
+		return m.changed(ctx, tx, vids, changes)
+	})
+	if err != nil {
+		return vuln.Ingested{}, err //nolint:wrapcheck // Says what failed.
+	}
+	return out, nil
+}
+
+var _ vuln.Ingester = (*Matcher)(nil)
+
+// Ingest implements vuln.Ingester: it parses the report, puts the
+// versions it names in the catalog, and stores it (Reported).
+func (m *Matcher) Ingest(ctx context.Context, actor, source, format string, raw []byte) (vuln.Ingested, error) {
+	if err := vuln.CheckSource(source); err != nil {
+		return vuln.Ingested{}, err //nolint:wrapcheck // Says what is wrong.
+	}
+	now := m.opts.Clock.Now().UTC()
+	r, err := external.Parse(format, raw, now)
+	if err != nil {
+		return vuln.Ingested{}, err //nolint:wrapcheck // Says what is wrong.
+	}
+	seen := make([]catalog.Seen, len(r.Versions))
+	for i, v := range r.Versions {
+		seen[i] = catalog.Seen{Ecosystem: ecosystemOf(v.Package), Package: v.Package, Version: v.Version, At: now}
+	}
+	keys, err := m.opts.Catalog.Record(ctx, seen)
+	if err != nil {
+		return vuln.Ingested{}, err //nolint:wrapcheck // Says what failed.
+	}
+	ids := make(map[external.Version]int64, len(keys))
+	for k, id := range keys {
+		ids[external.Version{Package: k.Package, Version: k.Version}] = id
+	}
+	return m.Reported(ctx, Report{Actor: actor, Source: source, Format: format}, r, ids)
+}
+
+// ecosystemOf is a package URL's type, which the catalog records as the
+// ecosystem.
+func ecosystemOf(pkg string) string {
+	t, _, _ := strings.Cut(strings.TrimPrefix(pkg, "pkg:"), "/")
+	return t
 }

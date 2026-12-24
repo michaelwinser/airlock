@@ -352,8 +352,8 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
 ON CONFLICT (id) DO UPDATE SET
     modified = EXCLUDED.modified, published = EXCLUDED.published, withdrawn = EXCLUDED.withdrawn,
     summary = EXCLUDED.summary, severity = EXCLUDED.severity, cvss_score = EXCLUDED.cvss_score,
-    aliases = EXCLUDED.aliases, doc = EXCLUDED.doc, updated_at = EXCLUDED.updated_at
-WHERE EXCLUDED.modified > vuln.advisories.modified
+    aliases = EXCLUDED.aliases, doc = EXCLUDED.doc, updated_at = EXCLUDED.updated_at, source = 'osv'
+WHERE EXCLUDED.modified > vuln.advisories.modified OR vuln.advisories.source <> 'osv'
 RETURNING id
 `
 
@@ -376,8 +376,9 @@ type UpsertAdvisoryParams struct {
 	Now       pgtype.Timestamptz
 }
 
-// Inserts an advisory, or replaces it with a newer version. Returns its ID
-// only if it changed; an older or same version returns no row.
+// Inserts an OSV advisory, or replaces it with a newer version, or
+// replaces one a report supplied (migration 0022). Returns its ID only if
+// it changed; an older or same version returns no row.
 func (q *Queries) UpsertAdvisory(ctx context.Context, arg []UpsertAdvisoryParams) *UpsertAdvisoryBatchResults {
 	batch := &pgx.Batch{}
 	for _, a := range arg {
@@ -418,6 +419,79 @@ func (b *UpsertAdvisoryBatchResults) QueryRow(f func(int, string, error)) {
 }
 
 func (b *UpsertAdvisoryBatchResults) Close() error {
+	b.closed = true
+	return b.br.Close()
+}
+
+const upsertReportedAdvisory = `-- name: UpsertReportedAdvisory :batchexec
+INSERT INTO vuln.advisories (id, modified, published, summary, severity, cvss_score, aliases, doc, ingested_at, updated_at, source)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10)
+ON CONFLICT (id) DO UPDATE SET
+    modified = EXCLUDED.modified, summary = EXCLUDED.summary, severity = EXCLUDED.severity,
+    cvss_score = EXCLUDED.cvss_score, aliases = EXCLUDED.aliases, doc = EXCLUDED.doc, updated_at = EXCLUDED.updated_at
+WHERE vuln.advisories.source = EXCLUDED.source
+`
+
+type UpsertReportedAdvisoryBatchResults struct {
+	br     pgx.BatchResults
+	tot    int
+	closed bool
+}
+
+type UpsertReportedAdvisoryParams struct {
+	ID        string
+	Modified  pgtype.Timestamptz
+	Published pgtype.Timestamptz
+	Summary   string
+	Severity  string
+	CvssScore pgtype.Float4
+	Aliases   []string
+	Doc       []byte
+	Now       pgtype.Timestamptz
+	Source    string
+}
+
+// Stores an advisory a report names, unless OSV has it (or another
+// source supplied it first): a report never replaces OSV's record. The
+// same source can update its own.
+func (q *Queries) UpsertReportedAdvisory(ctx context.Context, arg []UpsertReportedAdvisoryParams) *UpsertReportedAdvisoryBatchResults {
+	batch := &pgx.Batch{}
+	for _, a := range arg {
+		vals := []any{
+			a.ID,
+			a.Modified,
+			a.Published,
+			a.Summary,
+			a.Severity,
+			a.CvssScore,
+			a.Aliases,
+			a.Doc,
+			a.Now,
+			a.Source,
+		}
+		batch.Queue(upsertReportedAdvisory, vals...)
+	}
+	br := q.db.SendBatch(ctx, batch)
+	return &UpsertReportedAdvisoryBatchResults{br, len(arg), false}
+}
+
+func (b *UpsertReportedAdvisoryBatchResults) Exec(f func(int, error)) {
+	defer b.br.Close()
+	for t := 0; t < b.tot; t++ {
+		if b.closed {
+			if f != nil {
+				f(t, ErrBatchAlreadyClosed)
+			}
+			continue
+		}
+		_, err := b.br.Exec()
+		if f != nil {
+			f(t, err)
+		}
+	}
+}
+
+func (b *UpsertReportedAdvisoryBatchResults) Close() error {
 	b.closed = true
 	return b.br.Close()
 }

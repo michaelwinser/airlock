@@ -33,7 +33,7 @@ func (s *Store) Findings(ctx context.Context, f vuln.Filter, p vuln.Page) ([]vul
 	}
 	limit = min(limit, maxLimit)
 	args := query.ListFindingGroupsParams{
-		Scoped: f.Scoped, VersionIds: f.VersionIDs, PackagePurl: f.Package, States: f.States,
+		Scoped: f.Scoped, VersionIds: f.VersionIDs, PackagePurl: f.Package, States: f.States, Source: f.Source,
 		MinRank: int32(vuln.SeverityRank(f.Severity)), FirstPage: true, MaxRows: int32(limit + 1), //nolint:gosec // G115: limit is at most 500.
 	}
 	if len(args.States) == 0 {
@@ -151,7 +151,9 @@ func groupReports(ctx context.Context, q *query.Queries, groups []pgtype.UUID) (
 		if _, ok := members[g]; !ok {
 			order = append(order, g)
 		}
-		members[g] = append(members[g], report(r.ID, r.VersionID, r.PackagePurl, r.Version, r.State, r.FirstSeenAt, r.ResolvedAt, r.ResolvedReason, a))
+		m := report(r.ID, r.VersionID, r.PackagePurl, r.Version, r.State, r.FirstSeenAt, r.ResolvedAt, r.ResolvedReason, a)
+		m.Sources = []string{r.Source}
+		members[g] = append(members[g], m)
 	}
 	out := make(map[string]vuln.Report, len(order))
 	for _, g := range order {

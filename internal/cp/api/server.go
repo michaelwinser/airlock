@@ -51,6 +51,9 @@ type Options struct {
 	// Reports serves findings and advisories; nil (vuln disabled) makes
 	// those endpoints say so.
 	Reports vuln.Reports
+	// Ingest stores reports from other tools; nil (vuln disabled) makes
+	// the endpoint say so.
+	Ingest vuln.Ingester
 	// DryRun evaluates a candidate policy; nil makes the endpoint say it
 	// is unavailable.
 	DryRun DryRunner
@@ -102,6 +105,7 @@ type server struct {
 	jobs      JobCounter
 	vuln      VulnFeeds
 	reports   vuln.Reports
+	ingest    vuln.Ingester
 	dryRun    DryRunner
 	catalog   CatalogRecorder
 	sbom      sbom.Service
@@ -113,7 +117,7 @@ var _ gen.StrictServerInterface = (*server)(nil)
 // Handler returns the /v1 API, authenticated.
 func Handler(opts Options) http.Handler {
 	p := problems{log: opts.Log}
-	s := &server{version: opts.Version, db: opts.Database, identity: opts.Identity, ledger: opts.Ledger, policy: opts.Policy, log: opts.Log, retention: opts.Retention, jobs: opts.Jobs, vuln: opts.Vuln, reports: opts.Reports, dryRun: opts.DryRun, catalog: opts.Catalog, sbom: opts.SBOM, clock: opts.Clock}
+	s := &server{version: opts.Version, db: opts.Database, identity: opts.Identity, ledger: opts.Ledger, policy: opts.Policy, log: opts.Log, retention: opts.Retention, jobs: opts.Jobs, vuln: opts.Vuln, reports: opts.Reports, ingest: opts.Ingest, dryRun: opts.DryRun, catalog: opts.Catalog, sbom: opts.SBOM, clock: opts.Clock}
 	if s.clock == nil {
 		s.clock = clock.Real{}
 	}
@@ -154,7 +158,11 @@ func Handler(opts Options) http.Handler {
 func limitBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+		limit := int64(maxBody)
+		if r.URL.Path == ingestPath {
+			limit = vuln.MaxReport
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		next.ServeHTTP(w, r)
 	})
 }

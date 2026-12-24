@@ -671,6 +671,21 @@ func (e ListFindingsParamsState) Valid() bool {
 	}
 }
 
+// Defines values for IngestFindingsParamsFormat.
+const (
+	Osv IngestFindingsParamsFormat = "osv"
+)
+
+// Valid indicates whether the value is a known member of the IngestFindingsParamsFormat enum.
+func (e IngestFindingsParamsFormat) Valid() bool {
+	switch e {
+	case Osv:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for GetProjectSbomParamsFormat.
 const (
 	GetProjectSbomParamsFormatCyclonedx GetProjectSbomParamsFormat = "cyclonedx"
@@ -1119,16 +1134,19 @@ type Finding struct {
 	Purl       string     `json:"purl"`
 	ResolvedAt *time.Time `json:"resolved_at,omitempty"`
 
-	// ResolvedReason Why it was resolved; not_affected means the advisory no longer names the version.
+	// ResolvedReason Why it was resolved; not_affected means the advisory, or the report's source, no longer names the version.
 	ResolvedReason *FindingResolvedReason `json:"resolved_reason,omitempty"`
-	State          FindingState           `json:"state"`
+
+	// Sources Who reported it, sorted (from M7): osv for Airlock's own matching, and the source of each report that did.
+	Sources *[]string    `json:"sources,omitempty"`
+	State   FindingState `json:"state"`
 
 	// Summary What the vulnerability is: advisory's own summary or, where it has none, that of another advisory of the same vulnerability; failing both, advisory.summary (made from its details).
 	Summary string `json:"summary"`
 	Version string `json:"version"`
 }
 
-// FindingResolvedReason Why it was resolved; not_affected means the advisory no longer names the version.
+// FindingResolvedReason Why it was resolved; not_affected means the advisory, or the report's source, no longer names the version.
 type FindingResolvedReason string
 
 // FindingState defines model for Finding.State.
@@ -1140,6 +1158,19 @@ type FindingList struct {
 
 	// NextCursor Pass as cursor for the next page; absent on the last page.
 	NextCursor *string `json:"next_cursor,omitempty"`
+}
+
+// FindingsIngestResult defines model for FindingsIngestResult.
+type FindingsIngestResult struct {
+	// Opened Findings opened or reopened.
+	Opened int `json:"opened"`
+
+	// Resolved Findings of the source the report no longer lists.
+	Resolved int    `json:"resolved"`
+	Source   string `json:"source"`
+
+	// Versions Versions the report named.
+	Versions int `json:"versions"`
 }
 
 // IdentitySettings defines model for IdentitySettings.
@@ -1729,6 +1760,9 @@ type ListFindingsParams struct {
 	Severity *ListFindingsParamsSeverity `form:"severity,omitempty" json:"severity,omitempty"`
 	State    *ListFindingsParamsState    `form:"state,omitempty" json:"state,omitempty"`
 
+	// Source Only findings this source reported (osv for Airlock's own matching, or a report's source).
+	Source *string `form:"source,omitempty" json:"source,omitempty"`
+
 	// Cursor The next_cursor of the previous page; omit for the first page.
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 
@@ -1741,6 +1775,16 @@ type ListFindingsParamsSeverity string
 
 // ListFindingsParamsState defines parameters for ListFindings.
 type ListFindingsParamsState string
+
+// IngestFindingsParams defines parameters for IngestFindings.
+type IngestFindingsParams struct {
+	// Source Who reported it, such as trivy or dtrack; lower-case letters, digits and hyphens, not osv.
+	Source string                     `form:"source" json:"source"`
+	Format IngestFindingsParamsFormat `form:"format" json:"format"`
+}
+
+// IngestFindingsParamsFormat defines parameters for IngestFindings.
+type IngestFindingsParamsFormat string
 
 // ListPackageUsersParams defines parameters for ListPackageUsers.
 type ListPackageUsersParams struct {
@@ -2057,6 +2101,15 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /v1/findings (the `ListFindings` operationId).
 	ListFindings(ctx context.Context, params *ListFindingsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// IngestFindingsWithBody Store a vulnerability report from another tool
+	//
+	// Reads a report (DESIGN §7.6; format osv: osv-scanner's JSON output, or OSV records listing the versions they affect) and makes the findings of source, for the versions the report names, exactly the report's: new ones open, and ones the report no longer lists resolve. Versions not in the catalog are added. Findings keep their source, never change another source's, and are merged with the rest by advisory alias, so policy and reports see them. A report's advisory that Airlock does not have is stored, and OSV's record replaces it if OSV publishes the same ID. At most 16 MiB. Audited as findings.ingest.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/findings:ingest (the `IngestFindings` operationId).
+	IngestFindingsWithBody(ctx context.Context, params *IngestFindingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetPackageDecision The decision on a package version
 	//
@@ -2604,6 +2657,25 @@ func (c *Client) IssueEdgeToken(ctx context.Context, edge string, reqEditors ...
 // Corresponds with GET /v1/findings (the `ListFindings` operationId).
 func (c *Client) ListFindings(ctx context.Context, params *ListFindingsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListFindingsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// IngestFindingsWithBody Store a vulnerability report from another tool
+//
+// Reads a report (DESIGN §7.6; format osv: osv-scanner's JSON output, or OSV records listing the versions they affect) and makes the findings of source, for the versions the report names, exactly the report's: new ones open, and ones the report no longer lists resolve. Versions not in the catalog are added. Findings keep their source, never change another source's, and are merged with the rest by advisory alias, so policy and reports see them. A report's advisory that Airlock does not have is stored, and OSV's record replaces it if OSV publishes the same ID. At most 16 MiB. Audited as findings.ingest.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/findings:ingest (the `IngestFindings` operationId).
+func (c *Client) IngestFindingsWithBody(ctx context.Context, params *IngestFindingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewIngestFindingsRequestWithBody(c.Server, params, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -3891,6 +3963,18 @@ func NewListFindingsRequest(server string, params *ListFindingsParams) (*http.Re
 
 		}
 
+		if params.Source != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "source", *params.Source, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
 		if params.Cursor != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
@@ -3925,6 +4009,66 @@ func NewListFindingsRequest(server string, params *ListFindingsParams) (*http.Re
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewIngestFindingsRequestWithBody constructs an http.Request for the IngestFindings method, with any body, and a specified content type
+func NewIngestFindingsRequestWithBody(server string, params *IngestFindingsParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/findings:ingest"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "source", params.Source, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "format", params.Format, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -5124,6 +5268,15 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /v1/findings (the `ListFindings` operationId).
 	ListFindingsWithResponse(ctx context.Context, params *ListFindingsParams, reqEditors ...RequestEditorFn) (*ListFindingsResponse, error)
 
+	// IngestFindingsWithBodyWithResponse Store a vulnerability report from another tool
+	//
+	// Reads a report (DESIGN §7.6; format osv: osv-scanner's JSON output, or OSV records listing the versions they affect) and makes the findings of source, for the versions the report names, exactly the report's: new ones open, and ones the report no longer lists resolve. Versions not in the catalog are added. Findings keep their source, never change another source's, and are merged with the rest by advisory alias, so policy and reports see them. A report's advisory that Airlock does not have is stored, and OSV's record replaces it if OSV publishes the same ID. At most 16 MiB. Audited as findings.ingest.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/findings:ingest (the `IngestFindings` operationId).
+	IngestFindingsWithBodyWithResponse(ctx context.Context, params *IngestFindingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*IngestFindingsResponse, error)
+
 	// GetPackageDecisionWithResponse The decision on a package version
 	//
 	// The decision on one version, named by a package URL with a version (pkg:npm/lodash@4.17.21), with every change to it. A version the control plane has never seen has no decision: not-found.
@@ -6141,6 +6294,54 @@ func (r ListFindingsResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ListFindingsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type IngestFindingsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *FindingsIngestResult
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r IngestFindingsResponse) GetJSON200() *FindingsIngestResult {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r IngestFindingsResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r IngestFindingsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r IngestFindingsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r IngestFindingsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r IngestFindingsResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -7451,6 +7652,21 @@ func (c *ClientWithResponses) ListFindingsWithResponse(ctx context.Context, para
 	return ParseListFindingsResponse(rsp)
 }
 
+// IngestFindingsWithBodyWithResponse Store a vulnerability report from another tool
+//
+// Reads a report (DESIGN §7.6; format osv: osv-scanner's JSON output, or OSV records listing the versions they affect) and makes the findings of source, for the versions the report names, exactly the report's: new ones open, and ones the report no longer lists resolve. Versions not in the catalog are added. Findings keep their source, never change another source's, and are merged with the rest by advisory alias, so policy and reports see them. A report's advisory that Airlock does not have is stored, and OSV's record replaces it if OSV publishes the same ID. At most 16 MiB. Audited as findings.ingest.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/findings:ingest (the `IngestFindings` operationId).
+func (c *ClientWithResponses) IngestFindingsWithBodyWithResponse(ctx context.Context, params *IngestFindingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*IngestFindingsResponse, error) {
+	rsp, err := c.IngestFindingsWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseIngestFindingsResponse(rsp)
+}
+
 // GetPackageDecisionWithResponse The decision on a package version
 //
 // The decision on one version, named by a package URL with a version (pkg:npm/lodash@4.17.21), with every change to it. A version the control plane has never seen has no decision: not-found.
@@ -8407,6 +8623,39 @@ func ParseListFindingsResponse(rsp *http.Response) (*ListFindingsResponse, error
 	return response, nil
 }
 
+// ParseIngestFindingsResponse parses an HTTP response from a IngestFindingsWithResponse call
+func ParseIngestFindingsResponse(rsp *http.Response) (*IngestFindingsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &IngestFindingsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest FindingsIngestResult
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetPackageDecisionResponse parses an HTTP response from a GetPackageDecisionWithResponse call
 func ParseGetPackageDecisionResponse(rsp *http.Response) (*GetPackageDecisionResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -9153,6 +9402,9 @@ type ServerInterface interface {
 	// ListFindings Vulnerability findings
 	// (GET /v1/findings)
 	ListFindings(w http.ResponseWriter, r *http.Request, params ListFindingsParams)
+	// IngestFindings Store a vulnerability report from another tool
+	// (POST /v1/findings:ingest)
+	IngestFindings(w http.ResponseWriter, r *http.Request, params IngestFindingsParams)
 	// GetPackageDecision The decision on a package version
 	// (GET /v1/packages/{purl}/decision)
 	GetPackageDecision(w http.ResponseWriter, r *http.Request, purl string)
@@ -9773,6 +10025,19 @@ func (siw *ServerInterfaceWrapper) ListFindings(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	// ------------- Optional query parameter "source" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "source", r.URL.Query(), &params.Source, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "source"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "source", Err: err})
+		}
+		return
+	}
+
 	// ------------- Optional query parameter "cursor" -------------
 
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
@@ -9801,6 +10066,52 @@ func (siw *ServerInterfaceWrapper) ListFindings(w http.ResponseWriter, r *http.R
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListFindings(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// IngestFindings operation middleware
+func (siw *ServerInterfaceWrapper) IngestFindings(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params IngestFindingsParams
+
+	// ------------- Required query parameter "source" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "source", r.URL.Query(), &params.Source, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "source"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "source", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "format" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "format", r.URL.Query(), &params.Format, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "format"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "format", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.IngestFindings(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -10597,6 +10908,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/dataplane/snapshot/parts/{digest}", wrapper.GetSnapshotPart)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/dataplane/events", wrapper.IngestEvents)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/findings", wrapper.ListFindings)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/findings:ingest", wrapper.IngestFindings)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/advisories/{advisory}", wrapper.GetAdvisory)
 
 	return m
@@ -11270,6 +11582,46 @@ type ListFindingsdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response ListFindingsdefaultApplicationProblemPlusJSONResponse) VisitListFindingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type IngestFindingsRequestObject struct {
+	Params IngestFindingsParams
+	Body   io.Reader
+}
+
+type IngestFindingsResponseObject interface {
+	VisitIngestFindingsResponse(w http.ResponseWriter) error
+}
+
+type IngestFindings200JSONResponse FindingsIngestResult
+
+func (response IngestFindings200JSONResponse) VisitIngestFindingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type IngestFindingsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response IngestFindingsdefaultApplicationProblemPlusJSONResponse) VisitIngestFindingsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -12161,6 +12513,9 @@ type StrictServerInterface interface {
 	// ListFindings Vulnerability findings
 	// (GET /v1/findings)
 	ListFindings(ctx context.Context, request ListFindingsRequestObject) (ListFindingsResponseObject, error)
+	// IngestFindings Store a vulnerability report from another tool
+	// (POST /v1/findings:ingest)
+	IngestFindings(ctx context.Context, request IngestFindingsRequestObject) (IngestFindingsResponseObject, error)
 	// GetPackageDecision The decision on a package version
 	// (GET /v1/packages/{purl}/decision)
 	GetPackageDecision(ctx context.Context, request GetPackageDecisionRequestObject) (GetPackageDecisionResponseObject, error)
@@ -12698,6 +13053,34 @@ func (sh *strictHandler) ListFindings(w http.ResponseWriter, r *http.Request, pa
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListFindingsResponseObject); ok {
 		if err := validResponse.VisitListFindingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// IngestFindings operation middleware
+func (sh *strictHandler) IngestFindings(w http.ResponseWriter, r *http.Request, params IngestFindingsParams) {
+	var request IngestFindingsRequestObject
+
+	request.Params = params
+
+	request.Body = r.Body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.IngestFindings(ctx, request.(IngestFindingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "IngestFindings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(IngestFindingsResponseObject); ok {
+		if err := validResponse.VisitIngestFindingsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

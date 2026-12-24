@@ -77,14 +77,22 @@ func (m *Matching) Advisory(ctx context.Context, advisoryID string) (vuln.Adviso
 	return a, true, nil
 }
 
-// Scope is the findings a reconciliation decides: those of one advisory,
-// or those of some versions.
+// Scope is the findings a reconciliation decides: those of one source
+// (vuln.SourceOSV if empty) and of one advisory, or of some versions.
 type Scope struct {
+	Source     string
 	AdvisoryID string
 	VersionIDs []int64
 }
 
-// Reconcile makes the open OSV findings in scope exactly want: missing
+func (sc Scope) source() string {
+	if sc.Source == "" {
+		return vuln.SourceOSV
+	}
+	return sc.Source
+}
+
+// Reconcile makes the open findings in scope exactly want: missing
 // ones are opened (or reopened), and open ones not wanted are resolved,
 // with reason(advisoryID). It returns what changed.
 func (m *Matching) Reconcile(ctx context.Context, scope Scope, want []vuln.Finding, reason func(advisoryID string) string) ([]vuln.FindingChange, error) {
@@ -106,7 +114,7 @@ func (m *Matching) Reconcile(ctx context.Context, scope Scope, want []vuln.Findi
 			gone = append(gone, f)
 		}
 	}
-	opened, err := m.open(ctx, want)
+	opened, err := m.open(ctx, scope.source(), want)
 	if err != nil {
 		return nil, err
 	}
@@ -121,9 +129,9 @@ func (m *Matching) openIn(ctx context.Context, scope Scope) ([]vuln.Finding, err
 	var rows []query.VulnFinding
 	var err error
 	if scope.AdvisoryID != "" {
-		rows, err = m.q.OpenFindingsByAdvisory(ctx, query.OpenFindingsByAdvisoryParams{AdvisoryID: scope.AdvisoryID, Source: vuln.SourceOSV})
+		rows, err = m.q.OpenFindingsByAdvisory(ctx, query.OpenFindingsByAdvisoryParams{AdvisoryID: scope.AdvisoryID, Source: scope.source()})
 	} else {
-		rows, err = m.q.OpenFindingsByVersions(ctx, query.OpenFindingsByVersionsParams{VersionIds: scope.VersionIDs, Source: vuln.SourceOSV})
+		rows, err = m.q.OpenFindingsByVersions(ctx, query.OpenFindingsByVersionsParams{VersionIds: scope.VersionIDs, Source: scope.source()})
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read findings: %w", err)
@@ -135,7 +143,7 @@ func (m *Matching) openIn(ctx context.Context, scope Scope) ([]vuln.Finding, err
 	return out, nil
 }
 
-func (m *Matching) open(ctx context.Context, want []vuln.Finding) ([]vuln.FindingChange, error) {
+func (m *Matching) open(ctx context.Context, source string, want []vuln.Finding) ([]vuln.FindingChange, error) {
 	want = slices.Clone(want)
 	slices.SortFunc(want, func(a, b vuln.Finding) int {
 		return cmp.Or(cmp.Compare(a.AdvisoryID, b.AdvisoryID), cmp.Compare(a.VersionID, b.VersionID))
@@ -147,7 +155,7 @@ func (m *Matching) open(ctx context.Context, want []vuln.Finding) ([]vuln.Findin
 		if err != nil {
 			return nil, err //nolint:wrapcheck // Says what is wrong.
 		}
-		args[i] = query.OpenFindingParams{ID: fid, AdvisoryID: f.AdvisoryID, VersionID: f.VersionID, PackagePurl: f.Package, Version: f.Version, Source: vuln.SourceOSV, Now: now}
+		args[i] = query.OpenFindingParams{ID: fid, AdvisoryID: f.AdvisoryID, VersionID: f.VersionID, PackagePurl: f.Package, Version: f.Version, Source: source, Now: now}
 	}
 	var out []vuln.FindingChange
 	var firstErr error
@@ -234,7 +242,7 @@ func (m *Matching) Reports(ctx context.Context, groupIDs []string) ([]vuln.Repor
 // names one changed member's advisory. Groups whose openness did not
 // change, such as one a second advisory joined, are not reported.
 func (m *Matching) Regroup(ctx context.Context, versionIDs []int64, changes []vuln.FindingChange) ([]vuln.FindingChange, error) {
-	rows, err := m.q.VersionFindings(ctx, query.VersionFindingsParams{VersionIds: versionIDs, Source: vuln.SourceOSV})
+	rows, err := m.q.VersionFindings(ctx, versionIDs)
 	if err != nil {
 		return nil, fmt.Errorf("read findings: %w", err)
 	}
@@ -339,4 +347,28 @@ func (s *Store) Ungrouped(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("read findings: %w", err)
 	}
 	return ok, nil
+}
+
+// StoreReported stores the advisories a report of source names, unless
+// OSV, or another source, has stored them already (migration 0022).
+func (m *Matching) StoreReported(ctx context.Context, source string, advisories []vuln.Advisory) error {
+	if len(advisories) == 0 {
+		return nil
+	}
+	now := ts(m.s.clk.Now())
+	args := make([]query.UpsertReportedAdvisoryParams, len(advisories))
+	for i, a := range advisories {
+		u := upsertParams(a, now)
+		args[i] = query.UpsertReportedAdvisoryParams{
+			ID: u.ID, Modified: u.Modified, Published: u.Published, Summary: u.Summary, Severity: u.Severity,
+			CvssScore: u.CvssScore, Aliases: u.Aliases, Doc: u.Doc, Now: now, Source: source,
+		}
+	}
+	var firstErr error
+	res := m.q.UpsertReportedAdvisory(ctx, args)
+	res.Exec(func(_ int, err error) { firstErr = cmp.Or(firstErr, err) })
+	if err := cmp.Or(firstErr, res.Close()); err != nil {
+		return fmt.Errorf("store reported advisories: %w", err)
+	}
+	return nil
 }
