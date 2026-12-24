@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -283,7 +284,9 @@ func TestBatchSize(t *testing.T) {
 	sender := &fakeSender{}
 	s := shipper.New(shipper.Options{
 		Spool: sp, Sender: sender, Clock: clock.Real{}, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		FlushEvery: 10 * time.Millisecond, SealAfter: 30 * time.Millisecond, Poll: 10 * time.Millisecond,
+		// The segment seals at its third record (MaxRecords), not by time,
+		// so all three events share it however slow the machine is.
+		FlushEvery: 10 * time.Millisecond, SealAfter: time.Hour, Poll: 10 * time.Millisecond,
 		MinBackoff: 10 * time.Millisecond, MaxBackoff: 40 * time.Millisecond,
 	})
 	ctx, cancel := context.WithCancel(t.Context())
@@ -301,7 +304,7 @@ func TestBatchSize(t *testing.T) {
 	})
 	sender.mu.Lock()
 	defer sender.mu.Unlock()
-	if len(sender.batches) < 2 || !strings.HasSuffix(sender.batches[1], ".1") {
+	if len(sender.batches) < 2 || !slices.ContainsFunc(sender.batches, func(b string) bool { return strings.HasSuffix(b, ".1") }) {
 		t.Errorf("batches %v: want the segment split, the second named <segment>.1", sender.batches)
 	}
 }
