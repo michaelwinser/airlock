@@ -7,6 +7,7 @@ import (
 
 	gen "github.com/michaelwinser/airlock/api"
 	"github.com/michaelwinser/airlock/internal/cp/policy"
+	"github.com/michaelwinser/airlock/internal/shared/rules"
 )
 
 // ListPolicies implements gen.StrictServerInterface.
@@ -76,4 +77,66 @@ func plural(n int, noun string) string {
 		return "1 " + noun
 	}
 	return fmt.Sprintf("%d %ss", n, noun)
+}
+
+// GetDecision implements gen.StrictServerInterface.
+func (s *server) GetDecision(ctx context.Context, req gen.GetDecisionRequestObject) (gen.GetDecisionResponseObject, error) {
+	d, events, err := s.policy.Decision(ctx, req.Decision)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Mapped to a problem by classify.
+	}
+	return gen.GetDecision200JSONResponse(decisionOut(d, events)), nil
+}
+
+// GetPackageDecision implements gen.StrictServerInterface.
+func (s *server) GetPackageDecision(ctx context.Context, req gen.GetPackageDecisionRequestObject) (gen.GetPackageDecisionResponseObject, error) {
+	pkg, version, err := splitPURL(req.Purl)
+	if err != nil {
+		return nil, err
+	}
+	if version == "" {
+		return nil, &badRequest{fmt.Errorf("%q has no version: decisions are per version, such as %s@1.0.0", req.Purl, pkg)}
+	}
+	d, events, err := s.policy.DecisionFor(ctx, pkg+"@"+version)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Mapped to a problem by classify.
+	}
+	return gen.GetPackageDecision200JSONResponse(decisionOut(d, events)), nil
+}
+
+func decisionOut(d policy.Decision, events []policy.DecisionEvent) gen.DecisionDetail {
+	out := gen.DecisionDetail{
+		Decision: gen.Decision{
+			Id: d.ID, Purl: d.PURL, State: gen.DecisionState(d.State), ShadowState: gen.DecisionShadowState(d.Shadow),
+			Matches: matchesOut(d.Matches), CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt,
+		},
+		History: make([]gen.DecisionEvent, 0, len(events)),
+	}
+	for _, e := range events {
+		g := gen.DecisionEvent{
+			ToState: gen.DecisionEventToState(e.ToState), ToShadowState: gen.DecisionEventToShadowState(e.ToShadow),
+			Matches: matchesOut(e.Matches), Cause: e.Cause, At: e.At,
+		}
+		if e.FromState != "" {
+			from, shadow := gen.DecisionEventFromState(e.FromState), gen.DecisionEventFromShadowState(e.FromShadow)
+			g.FromState, g.FromShadowState = &from, &shadow
+		}
+		out.History = append(out.History, g)
+	}
+	return out
+}
+
+func matchesOut(ms []rules.Match) []gen.RuleMatch {
+	out := make([]gen.RuleMatch, 0, len(ms))
+	for _, m := range ms {
+		g := gen.RuleMatch{Rule: m.Rule, Mode: gen.RuleMatchMode(m.Mode), Effect: gen.RuleMatchEffect(m.Effect), Evidence: m.Evidence}
+		if g.Evidence == nil {
+			g.Evidence = []string{}
+		}
+		if m.Error != "" {
+			g.Error = &m.Error
+		}
+		out = append(out, g)
+	}
+	return out
 }

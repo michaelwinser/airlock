@@ -12,10 +12,12 @@ import (
 	"github.com/michaelwinser/airlock/internal/cp/policy"
 )
 
-// Fake is an in-memory policy.Service. Signed is what Snapshot returns.
+// Fake is an in-memory policy.Service. Signed is what Snapshot returns;
+// Decisions are what Decision and DecisionFor find.
 type Fake struct {
-	Signed policy.Signed
-	Now    time.Time
+	Signed    policy.Signed
+	Now       time.Time
+	Decisions []FakeDecision
 
 	mu       sync.Mutex
 	policies map[string]policy.Policy
@@ -51,7 +53,7 @@ func (f *Fake) Delete(_ context.Context, _, name string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if _, ok := f.policies[name]; !ok {
-		return fmt.Errorf("%w: %s", policy.ErrNotFound, name)
+		return fmt.Errorf("%w: no policy %s is in force", policy.ErrNotFound, name)
 	}
 	delete(f.policies, name)
 	f.revs[name]++
@@ -64,7 +66,7 @@ func (f *Fake) Policy(_ context.Context, name string) (policy.Policy, error) {
 	defer f.mu.Unlock()
 	p, ok := f.policies[name]
 	if !ok {
-		return policy.Policy{}, fmt.Errorf("%w: %s", policy.ErrNotFound, name)
+		return policy.Policy{}, fmt.Errorf("%w: no policy %s is in force", policy.ErrNotFound, name)
 	}
 	return p, nil
 }
@@ -79,4 +81,30 @@ func (f *Fake) Policies(context.Context) ([]policy.Policy, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
+}
+
+// FakeDecision is a decision and its history.
+type FakeDecision struct {
+	policy.Decision
+	Events []policy.DecisionEvent
+}
+
+// Decision implements policy.Service.
+func (f *Fake) Decision(_ context.Context, id string) (policy.Decision, []policy.DecisionEvent, error) {
+	for _, d := range f.Decisions {
+		if d.ID == id {
+			return d.Decision, d.Events, nil
+		}
+	}
+	return policy.Decision{}, nil, fmt.Errorf("%w: no decision %s", policy.ErrNotFound, id)
+}
+
+// DecisionFor implements policy.Service.
+func (f *Fake) DecisionFor(_ context.Context, purl string) (policy.Decision, []policy.DecisionEvent, error) {
+	for _, d := range f.Decisions {
+		if d.PURL == purl {
+			return d.Decision, d.Events, nil
+		}
+	}
+	return policy.Decision{}, nil, fmt.Errorf("%w: no decision on %s", policy.ErrNotFound, purl)
 }

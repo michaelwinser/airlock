@@ -27,13 +27,14 @@ import (
 var t0 = time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 
 type env struct {
-	t       *testing.T
-	cat     *catalogstore.Store
-	vulns   *store.Store
-	m       *match.Matcher
-	clk     *clocktest.Fake
-	pool    *pgxpool.Pool
-	changes []vuln.FindingChange
+	t          *testing.T
+	cat        *catalogstore.Store
+	vulns      *store.Store
+	m          *match.Matcher
+	clk        *clocktest.Fake
+	pool       *pgxpool.Pool
+	changes    []vuln.FindingChange
+	considered [][]int64
 }
 
 func newEnv(t *testing.T) *env {
@@ -45,6 +46,10 @@ func newEnv(t *testing.T) *env {
 		Store: e.vulns, Catalog: e.cat, IDs: id.NewULID(clk), Log: slog.New(slog.DiscardHandler),
 		Changed: func(_ context.Context, _ *store.Matching, cs []vuln.FindingChange) error {
 			e.changes = append(e.changes, cs...)
+			return nil
+		},
+		Considered: func(_ context.Context, _ pgx.Tx, ids []int64) error {
+			e.considered = append(e.considered, ids)
 			return nil
 		},
 	})
@@ -162,6 +167,14 @@ func TestNewVersionsAreMatched(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.took("")
+	// Both times, policy is told to decide both versions again.
+	if len(e.considered) != 2 || len(e.considered[1]) != 2 {
+		t.Errorf("considered %v; want both versions, twice", e.considered)
+	}
+	open, err := e.vulns.OpenAdvisories(ctx, []int64{vs[0].ID, vs[1].ID})
+	if err != nil || len(open) != 1 || len(open[vs[0].ID]) != 1 || open[vs[0].ID][0].ID != "T-1" {
+		t.Errorf("OpenAdvisories = %+v, %v; want T-1 for 1.5.0 only", open, err)
+	}
 }
 
 func TestReports(t *testing.T) {

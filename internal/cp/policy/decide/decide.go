@@ -1,0 +1,202 @@
+// Package decide computes the policy module's decisions (DESIGN §7.3,
+// §7.4): it evaluates the continuous-stage rules of every policy in force
+// against each catalog version's facts and records the outcome. It runs
+// as jobs: for some versions when their facts change (a new version, or
+// matching changed its findings), and for all versions when a policy is
+// applied or deleted.
+//
+// Failure behavior (ARCH-FAIL-1): it calls nothing outside the control
+// plane. A job that fails is retried by the queue; until it succeeds the
+// previous decisions stand.
+package decide
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/michaelwinser/airlock/internal/cp/catalog"
+	"github.com/michaelwinser/airlock/internal/cp/jobs"
+	"github.com/michaelwinser/airlock/internal/cp/policy"
+	"github.com/michaelwinser/airlock/internal/shared/clock"
+	"github.com/michaelwinser/airlock/internal/shared/rules"
+)
+
+// Job kinds.
+const (
+	KindVersions = "policy.decide"     // payload: Payload
+	KindAll      = "policy.decide_all" // key "all"; payload: Payload without versions
+)
+
+// Causes, as decision events record them.
+const (
+	CausePolicy     = "policy changed"
+	CauseNewVersion = "new version"
+	CauseFindings   = "advisories changed"
+	CauseAdmission  = "admission"
+	CauseStartup    = "control plane started"
+)
+
+// page is how many versions one transaction decides.
+const page = 500
+
+// Payload says which versions to decide and why.
+type Payload struct {
+	VersionIDs []int64 `json:"version_ids,omitempty"`
+	Cause      string  `json:"cause"`
+}
+
+// Catalog is what deciding needs of the catalog module.
+type Catalog interface {
+	Versions(ctx context.Context, ids []int64) ([]catalog.Version, error)
+	VersionsAfter(ctx context.Context, after int64, limit int) ([]catalog.Version, error)
+}
+
+// Advisories is what deciding needs of the vuln module: the advisories of
+// each version's open findings. Nil when the vuln module is off.
+type Advisories interface {
+	OpenAdvisories(ctx context.Context, versionIDs []int64) (map[int64][]rules.Advisory, error)
+}
+
+// Store is what deciding needs of the policy store.
+type Store interface {
+	Policies(ctx context.Context) ([]policy.Policy, error)
+	Record(ctx context.Context, verdicts []policy.Verdict, cause string) (int, error)
+}
+
+// Options are a Decider's dependencies.
+type Options struct {
+	Store      Store
+	Catalog    Catalog
+	Advisories Advisories // may be nil
+	Queue      *jobs.Queue
+	Clock      clock.Clock
+	Log        *slog.Logger
+}
+
+// Decider runs the decision jobs.
+type Decider struct{ opts Options }
+
+// New returns a Decider.
+func New(opts Options) *Decider { return &Decider{opts: opts} }
+
+// Kinds are the job kinds the Decider handles.
+func (d *Decider) Kinds() []jobs.Kind {
+	return []jobs.Kind{
+		{Name: KindVersions, Timeout: 5 * time.Minute, MaxAttempts: 5, Backoff: 30 * time.Second, Handle: d.versionsJob},
+		{Name: KindAll, Timeout: 30 * time.Minute, MaxAttempts: 5, Backoff: time.Minute, Handle: d.allJob},
+	}
+}
+
+// Versions has versions decided again, in the caller's transaction.
+func (d *Decider) Versions(ctx context.Context, tx pgx.Tx, ids []int64, cause string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	return d.opts.Queue.Enqueue(ctx, tx, jobs.Spec{Kind: KindVersions, Payload: Payload{VersionIDs: ids, Cause: cause}}) //nolint:wrapcheck // Says what failed.
+}
+
+// All has every version decided again, in the caller's transaction.
+func (d *Decider) All(ctx context.Context, db jobs.DB, cause string) error {
+	return d.opts.Queue.Enqueue(ctx, db, jobs.Spec{Kind: KindAll, Key: "all", Payload: Payload{Cause: cause}}) //nolint:wrapcheck // Says what failed.
+}
+
+func (d *Decider) versionsJob(ctx context.Context, j jobs.Job) error {
+	var p Payload
+	if err := json.Unmarshal(j.Payload, &p); err != nil {
+		return fmt.Errorf("%s payload: %w", KindVersions, err)
+	}
+	rs, err := d.rules(ctx)
+	if err != nil {
+		return err
+	}
+	for start := 0; start < len(p.VersionIDs); start += page {
+		vs, err := d.opts.Catalog.Versions(ctx, p.VersionIDs[start:min(start+page, len(p.VersionIDs))])
+		if err != nil {
+			return err //nolint:wrapcheck // Says what failed.
+		}
+		if err := d.decide(ctx, rs, vs, p.Cause); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (d *Decider) allJob(ctx context.Context, j jobs.Job) error {
+	var p Payload
+	if err := json.Unmarshal(j.Payload, &p); err != nil {
+		return fmt.Errorf("%s payload: %w", KindAll, err)
+	}
+	rs, err := d.rules(ctx)
+	if err != nil {
+		return err
+	}
+	var after int64
+	for {
+		vs, err := d.opts.Catalog.VersionsAfter(ctx, after, page)
+		if err != nil {
+			return err //nolint:wrapcheck // Says what failed.
+		}
+		if len(vs) == 0 {
+			return nil
+		}
+		if err := d.decide(ctx, rs, vs, p.Cause); err != nil {
+			return err
+		}
+		after = vs[len(vs)-1].ID
+	}
+}
+
+// rules compiles the rules of every policy in force. They compiled when
+// applied, so an error here is a bug or a database problem.
+func (d *Decider) rules(ctx context.Context) ([]*rules.Compiled, error) {
+	ps, err := d.opts.Store.Policies(ctx)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Says what failed.
+	}
+	var out []*rules.Compiled
+	for _, p := range ps {
+		for _, r := range p.Rules {
+			c, err := rules.Compile(r)
+			if err != nil {
+				return nil, fmt.Errorf("policy %s revision %d: %w", p.Name, p.Revision, err)
+			}
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
+// decide evaluates rs for vs and records the verdicts.
+func (d *Decider) decide(ctx context.Context, rs []*rules.Compiled, vs []catalog.Version, cause string) error {
+	ids := make([]int64, len(vs))
+	for i, v := range vs {
+		ids[i] = v.ID
+	}
+	advisories := map[int64][]rules.Advisory{}
+	if d.opts.Advisories != nil {
+		var err error
+		if advisories, err = d.opts.Advisories.OpenAdvisories(ctx, ids); err != nil {
+			return err //nolint:wrapcheck // Says what failed.
+		}
+	}
+	now := d.opts.Clock.Now().UTC()
+	verdicts := make([]policy.Verdict, 0, len(vs))
+	for _, v := range vs {
+		pkg, ver := rules.FactsOf(v.Package, v.Version)
+		f := rules.Facts{Package: pkg, Version: ver, Advisories: advisories[v.ID], Now: now}
+		verdicts = append(verdicts, policy.Verdict{VersionID: v.ID, PURL: ver.PURL, Outcome: rules.Decide(rs, rules.StageContinuous, f)})
+	}
+	n, err := d.opts.Store.Record(ctx, verdicts, cause)
+	if err != nil {
+		return err //nolint:wrapcheck // Says what failed.
+	}
+	if n > 0 {
+		d.opts.Log.InfoContext(ctx, "policy: decisions changed", "count", n, "cause", cause)
+	}
+	return nil
+}

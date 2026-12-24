@@ -23,6 +23,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/michaelwinser/airlock/internal/cp/catalog"
 	"github.com/michaelwinser/airlock/internal/cp/jobs"
 	"github.com/michaelwinser/airlock/internal/cp/vuln"
@@ -59,6 +61,10 @@ type Options struct {
 	IDs     id.Generator
 	Log     *slog.Logger
 	Changed Changed // may be nil
+	// Considered, if set, is called in the matching transaction with every
+	// version matching considered: their open advisories may have changed,
+	// so policy decides them again.
+	Considered func(ctx context.Context, tx pgx.Tx, versionIDs []int64) error
 }
 
 // Matcher runs the matching jobs.
@@ -203,6 +209,11 @@ func (m *Matcher) changed(ctx context.Context, tx *store.Matching, versions []in
 		m.opts.Log.InfoContext(ctx, "vuln: finding "+c.Change, "advisory", c.AdvisoryID, "package", c.Package, "version", c.Version, "reason", c.Reason)
 		if !slices.Contains(versions, c.VersionID) {
 			versions = append(versions, c.VersionID)
+		}
+	}
+	if m.opts.Considered != nil && len(versions) > 0 {
+		if err := m.opts.Considered(ctx, tx.Tx(), versions); err != nil {
+			return err
 		}
 	}
 	groups, err := tx.Regroup(ctx, versions, changes)

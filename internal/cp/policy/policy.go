@@ -29,8 +29,45 @@ type Policy struct {
 	AppliedAt time.Time
 }
 
-// ErrNotFound means no policy of that name is in force.
-var ErrNotFound = errors.New("policy not found")
+// ErrNotFound means no policy of that name is in force, or no decision
+// matches.
+var ErrNotFound = errors.New("not found")
+
+// DecisionPrefix starts every decision ID shown outside the control plane.
+const DecisionPrefix = "d_"
+
+// Decision is the policy module's verdict on one catalog version (DESIGN
+// §7.3, ADR-0006).
+type Decision struct {
+	ID        string // DecisionPrefix and a ULID
+	VersionID int64
+	PURL      string // versioned package URL
+	State     string // rules.Allowed or rules.Denied
+	Shadow    string // the state with monitor rules enforced too
+	Matches   []rules.Match
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// DecisionEvent is one change to a decision.
+type DecisionEvent struct {
+	Seq        int64
+	FromState  string // empty when the decision was created
+	ToState    string
+	FromShadow string
+	ToShadow   string
+	Matches    []rules.Match
+	Cause      string
+	At         time.Time
+}
+
+// Verdict is what the rules say about one version, to record as its
+// decision.
+type Verdict struct {
+	VersionID int64
+	PURL      string
+	Outcome   rules.Outcome
+}
 
 // Service is the policy module's interface to the rest of the control
 // plane.
@@ -49,4 +86,10 @@ type Service interface {
 	Policy(ctx context.Context, name string) (Policy, error)
 	// Policies returns every policy in force, by name.
 	Policies(ctx context.Context) ([]Policy, error)
+
+	// Decision returns a decision by ID, with its history.
+	Decision(ctx context.Context, id string) (Decision, []DecisionEvent, error)
+	// DecisionFor returns the decision on a versioned package URL, in the
+	// catalog's spelling, with its history.
+	DecisionFor(ctx context.Context, purl string) (Decision, []DecisionEvent, error)
 }

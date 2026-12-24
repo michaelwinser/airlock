@@ -30,6 +30,18 @@ type Store struct {
 	identity identity.Service
 	ids      id.Generator
 	key      ed25519.PrivateKey
+	changed  func(ctx context.Context, tx pgx.Tx) error
+}
+
+// OnChange sets what runs in the transaction of every policy apply or
+// delete that changes what is in force: deciding every version again.
+func (s *Store) OnChange(f func(ctx context.Context, tx pgx.Tx) error) { s.changed = f }
+
+func (s *Store) policyChanged(ctx context.Context, tx pgx.Tx) error {
+	if s.changed == nil {
+		return nil
+	}
+	return s.changed(ctx, tx)
 }
 
 var _ policy.Service = (*Store)(nil)

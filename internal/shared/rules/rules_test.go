@@ -156,3 +156,16 @@ func TestParseDuration(t *testing.T) {
 		}
 	}
 }
+
+func TestFactsOf(t *testing.T) {
+	for in, want := range map[[2]string]Package{
+		{"pkg:npm/%40babel/core", "7.0.0"}:      {PURL: "pkg:npm/%40babel/core", Ecosystem: "npm", Name: "@babel/core"},
+		{"pkg:golang/github.com/a/b", "v1.0.0"}: {PURL: "pkg:golang/github.com/a/b", Ecosystem: "golang", Name: "github.com/a/b"},
+		{"pkg:pypi/requests", "2.0"}:            {PURL: "pkg:pypi/requests", Ecosystem: "pypi", Name: "requests"},
+	} {
+		p, v := FactsOf(in[0], in[1])
+		if p != want || v.Version != in[1] || v.PURL != in[0]+"@"+in[1] {
+			t.Errorf("FactsOf(%q, %q) = %+v, %+v", in[0], in[1], p, v)
+		}
+	}
+}

@@ -5,13 +5,16 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
 	gen "github.com/michaelwinser/airlock/api"
 	"github.com/michaelwinser/airlock/internal/cp/api"
 	"github.com/michaelwinser/airlock/internal/cp/identity/identitytest"
+	"github.com/michaelwinser/airlock/internal/cp/policy"
 	"github.com/michaelwinser/airlock/internal/cp/policy/policytest"
+	"github.com/michaelwinser/airlock/internal/shared/rules"
 	"github.com/michaelwinser/airlock/internal/shared/secret"
 )
 
@@ -56,5 +59,35 @@ func TestPolicies(t *testing.T) {
 		if prob := decode[gen.Problem](t, send(t, h, m, "/v1/policies/org", ""), 404); prob.Type != api.ProblemBase+"not-found" {
 			t.Errorf("%s after delete: %s", m, prob.Type)
 		}
+	}
+}
+
+func TestDecisions(t *testing.T) {
+	t.Parallel()
+	d := policy.Decision{
+		ID: "d_01JG0000000000000000000000", PURL: "pkg:npm/%40acme/evil@1.0.0", State: "denied", Shadow: "denied",
+		Matches:   []rules.Match{{Rule: "starter/deny-malware", Mode: "enforce", Effect: "deny", Evidence: []string{"MAL-1"}}},
+		CreatedAt: t0, UpdatedAt: t0,
+	}
+	events := []policy.DecisionEvent{
+		{Seq: 1, ToState: "allowed", ToShadow: "allowed", Cause: "new version", At: t0},
+		{Seq: 2, FromState: "allowed", ToState: "denied", FromShadow: "allowed", ToShadow: "denied", Matches: d.Matches, Cause: "advisories changed", At: t0},
+	}
+	h := api.Handler(api.Options{
+		Version: "v-test", AdminToken: secret.New(token), Database: fakeDB{version: 14}, Identity: &identitytest.Fake{},
+		Policy: &policytest.Fake{Decisions: []policytest.FakeDecision{{Decision: d, Events: events}}},
+		Log:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	for _, path := range []string{"/v1/decisions/" + d.ID, "/v1/packages/" + url.PathEscape("pkg:npm/@acme/evil@1.0.0") + "/decision"} {
+		got := decode[gen.DecisionDetail](t, send(t, h, http.MethodGet, path, ""), 200)
+		if got.Decision.Id != d.ID || got.Decision.State != "denied" || len(got.Decision.Matches) != 1 ||
+			len(got.History) != 2 || got.History[0].FromState != nil || *got.History[1].FromState != "allowed" {
+			t.Errorf("%s: %+v", path, got)
+		}
+	}
+	decode[gen.Problem](t, send(t, h, http.MethodGet, "/v1/decisions/d_nope", ""), 404)
+	decode[gen.Problem](t, send(t, h, http.MethodGet, "/v1/packages/"+url.PathEscape("pkg:npm/other@1.0.0")+"/decision", ""), 404)
+	if p := decode[gen.Problem](t, send(t, h, http.MethodGet, "/v1/packages/"+url.PathEscape("pkg:npm/evil")+"/decision", ""), 400); !strings.Contains(*p.Detail, "no version") {
+		t.Errorf("versionless: %s", *p.Detail)
 	}
 }

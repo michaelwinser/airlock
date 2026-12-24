@@ -254,6 +254,51 @@ func (q *Queries) LockPackages(ctx context.Context, purls []string) error {
 	return err
 }
 
+const openAdvisoriesOf = `-- name: OpenAdvisoriesOf :many
+SELECT f.version_id, a.id, a.aliases, a.severity, a.cvss_score, (a.withdrawn IS NOT NULL)::bool AS withdrawn
+FROM vuln.findings f JOIN vuln.advisories a ON a.id = f.advisory_id
+WHERE f.version_id = ANY($1::bigint[]) AND f.state = 'open'
+ORDER BY f.version_id, a.id
+`
+
+type OpenAdvisoriesOfRow struct {
+	VersionID int64
+	ID        string
+	Aliases   []string
+	Severity  string
+	CvssScore pgtype.Float4
+	Withdrawn bool
+}
+
+// The advisories of the versions' open findings: the facts policy rules
+// test (internal/shared/rules).
+func (q *Queries) OpenAdvisoriesOf(ctx context.Context, versionIds []int64) ([]OpenAdvisoriesOfRow, error) {
+	rows, err := q.db.Query(ctx, openAdvisoriesOf, versionIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OpenAdvisoriesOfRow
+	for rows.Next() {
+		var i OpenAdvisoriesOfRow
+		if err := rows.Scan(
+			&i.VersionID,
+			&i.ID,
+			&i.Aliases,
+			&i.Severity,
+			&i.CvssScore,
+			&i.Withdrawn,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const openFindingsByAdvisory = `-- name: OpenFindingsByAdvisory :many
 SELECT id, advisory_id, version_id, package_purl, version, source, state, first_seen_at, resolved_at, resolved_reason, updated_at, group_id FROM vuln.findings WHERE advisory_id = $1 AND source = $2 AND state = 'open'
 `

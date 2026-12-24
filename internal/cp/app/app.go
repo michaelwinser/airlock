@@ -36,6 +36,7 @@ import (
 	identitystore "github.com/michaelwinser/airlock/internal/cp/identity/store"
 	"github.com/michaelwinser/airlock/internal/cp/jobs"
 	ledgerstore "github.com/michaelwinser/airlock/internal/cp/ledger/store"
+	"github.com/michaelwinser/airlock/internal/cp/policy/decide"
 	policystore "github.com/michaelwinser/airlock/internal/cp/policy/store"
 	"github.com/michaelwinser/airlock/internal/cp/postgres"
 	"github.com/michaelwinser/airlock/internal/cp/vuln"
@@ -101,12 +102,31 @@ func Run(ctx context.Context, opts Options) error {
 	if err := vulns.regroup(ctx, pool); err != nil {
 		return err
 	}
-	catalog := catalogstore.New(pool, vulns.onNewVersions)
+	// Deciding needs the catalog, whose new versions are decided: the hook
+	// refers to decider, set below, and runs only once jobs run.
+	var decider *decide.Decider
+	catalog := catalogstore.New(pool, func(ctx context.Context, tx pgx.Tx, vs []int64) error {
+		if err := vulns.onNewVersions(ctx, tx, vs); err != nil {
+			return err
+		}
+		return decider.Versions(ctx, tx, vs, decide.CauseNewVersion)
+	})
+	policies := policystore.New(pool, opts.Clock, idents, ids, signingKey)
+	decider = decide.New(decide.Options{
+		Store: policies, Catalog: catalog, Advisories: vulns.advisories(), Queue: queue, Clock: opts.Clock, Log: opts.Log,
+	})
+	policies.OnChange(func(ctx context.Context, tx pgx.Tx) error { return decider.All(ctx, tx, decide.CausePolicy) })
+	vulns.decideOnMatch(decider)
 	vulns.matchCatalog(catalog)
+	// Decide everything once at start, so versions recorded before
+	// decisions existed (or while a job was lost) get one.
+	if err := decider.All(ctx, pool, decide.CauseStartup); err != nil {
+		return err //nolint:wrapcheck // Says what failed.
+	}
 	runner, err := jobs.NewRunner(jobs.RunnerOptions{
 		Pool: pool, Clock: opts.Clock, Queue: queue, Log: opts.Log,
 		Workers: cfg.Jobs.Workers, Poll: cfg.Jobs.PollInterval.D(), Metrics: reg,
-	}, append(kinds, vulns.kinds()...)...)
+	}, append(append(kinds, decider.Kinds()...), vulns.kinds()...)...)
 	if err != nil {
 		return fmt.Errorf("jobs: %w", err)
 	}
@@ -114,7 +134,7 @@ func Run(ctx context.Context, opts Options) error {
 	mux.Handle("/v1/", api.Handler(api.Options{
 		Version: buildinfo.Get().Version, AdminToken: cfg.Auth.AdminToken,
 		Database: database{pool}, Identity: idents, Ledger: ledgerstore.New(pool, opts.Clock, idents, catalog),
-		Policy: policystore.New(pool, opts.Clock, idents, ids, signingKey), Log: opts.Log,
+		Policy: policies, Log: opts.Log,
 		Metrics: reg, Retention: retention(cfg.Ledger), Jobs: jobCounter{pool}, Vuln: vulns.feeds(), Reports: vulns.reports(),
 	}))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -209,6 +229,24 @@ func (v *vulnParts) regroup(ctx context.Context, pool *pgxpool.Pool) error {
 		return err //nolint:wrapcheck // Says what failed.
 	}
 	return v.queue.Enqueue(ctx, pool, jobs.Spec{Kind: match.KindAll, Key: "all"}) //nolint:wrapcheck // Says what failed.
+}
+
+// decideOnMatch has policy decide again the versions matching considered.
+func (v *vulnParts) decideOnMatch(d *decide.Decider) {
+	if v == nil {
+		return
+	}
+	v.match.Considered = func(ctx context.Context, tx pgx.Tx, ids []int64) error {
+		return d.Versions(ctx, tx, ids, decide.CauseFindings)
+	}
+}
+
+// advisories is what policy rules see of the vuln module, or nil.
+func (v *vulnParts) advisories() decide.Advisories {
+	if v == nil {
+		return nil
+	}
+	return v.match.Store
 }
 
 func (v *vulnParts) matchCatalog(c match.Catalog) {
