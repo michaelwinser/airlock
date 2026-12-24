@@ -231,17 +231,17 @@ Sizes are relative: S ≈ 1 week, M ≈ 2–3 weeks, L ≈ 4+ weeks. They assume
 
 ## M7: Third-party scanner integration (M)
 
-**Goal:** external tools both consume Airlock's data and contribute findings to it (G6).
+**Goal:** external tools both consume Airlock's data and contribute findings to it (G6). Nothing an integration says relaxes enforcement on its own (ADR-0018).
 
 **Scope**
-- Dependency-Track connector: maps projects, pushes project and build SBOMs, and pulls findings.
-- `POST /v1/findings:ingest` accepts CycloneDX VEX/VDR, SARIF and OSV JSON. Findings are merged by advisory alias.
-- VEX statements, applied in reports and optionally in policy.
+- Outbound webhooks are generalized: several endpoints with event filters, every event type (plus `decision.changed` and `scan.verdict`), retries, and Standard Webhooks signing.
+- `POST /v1/findings:ingest` accepts CycloneDX VEX/VDR, SARIF and OSV JSON. Findings keep their source and are merged by advisory alias; `airlockctl vulns --source`.
+- VEX statements (`airlockctl vex`), applied in reports, and in policy where a rule asks for them.
+- Dependency-Track connector: maps projects and branches, pushes build SBOMs, and pulls findings and analysis decisions. Faked in PR CI; a nightly job runs against the real server.
 - Artifact scanners:
-  - a reference Trivy or ClamAV adapter
   - the admission fan-out mode, which records scanner verdicts as evidence
-  - the `scan` evaluator wired to an external analyzer, with the signed artifact links it needs (moved from M6, ADR-0017)
-- Outbound webhooks are generalized: all event types, retries and signing.
+  - the `scan` requirement, with rescans through edge-signed artifact links (moved from M6, ADR-0017)
+  - a reference ClamAV adapter (`airlock-clamav`)
 
 **Exit criteria**
 - e2e: a build SBOM appears in Dependency-Track, and a Dependency-Track finding appears in `airlockctl vulns --source dtrack`.
