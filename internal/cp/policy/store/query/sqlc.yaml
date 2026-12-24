@@ -3,8 +3,8 @@
 version: "2"
 sql:
   - engine: postgresql
-    queries: [snapshots.sql, policies.sql, decisions.sql]
-    schema: [../../../../../migrations/0008_policy_snapshots.sql, ../../../../../migrations/0013_policy_documents.sql, ../../../../../migrations/0014_policy_decisions.sql] # Only this module's migrations (ARCH-MOD-3).
+    queries: [snapshots.sql, policies.sql, decisions.sql, parts.sql]
+    schema: [../../../../../migrations/0008_policy_snapshots.sql, ../../../../../migrations/0013_policy_documents.sql, ../../../../../migrations/0014_policy_decisions.sql, ../../../../../migrations/0015_policy_snapshot_v2.sql] # Only this module's migrations (ARCH-MOD-3).
     gen:
       go:
         package: query

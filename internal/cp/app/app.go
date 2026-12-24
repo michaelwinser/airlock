@@ -37,6 +37,7 @@ import (
 	"github.com/michaelwinser/airlock/internal/cp/jobs"
 	ledgerstore "github.com/michaelwinser/airlock/internal/cp/ledger/store"
 	"github.com/michaelwinser/airlock/internal/cp/policy/decide"
+	"github.com/michaelwinser/airlock/internal/cp/policy/index"
 	policystore "github.com/michaelwinser/airlock/internal/cp/policy/store"
 	"github.com/michaelwinser/airlock/internal/cp/postgres"
 	"github.com/michaelwinser/airlock/internal/cp/vuln"
@@ -117,6 +118,9 @@ func Run(ctx context.Context, opts Options) error {
 	})
 	policies.OnChange(func(ctx context.Context, tx pgx.Tx) error { return decider.All(ctx, tx, decide.CausePolicy) })
 	vulns.decideOnMatch(decider)
+	if err := vulns.indexAdvisories(ctx, pool, policies, opts.Log); err != nil {
+		return err
+	}
 	vulns.matchCatalog(catalog)
 	// Decide everything once at start, so versions recorded before
 	// decisions existed (or while a job was lost) get one.
@@ -173,6 +177,7 @@ type vulnParts struct {
 	match   match.Options
 	queue   *jobs.Queue
 	every   time.Duration
+	indexer *index.Indexer // the snapshot's advisory index, set by indexAdvisories
 }
 
 // vulnModule builds the vuln module, or nil when it is disabled. Matching
@@ -200,9 +205,12 @@ func vulnModule(cfg cpconfig.Vuln, pool *pgxpool.Pool, queue *jobs.Queue, ids id
 					return err //nolint:wrapcheck // Says what failed.
 				}
 			}
-			return nil
+			return v.indexer.Enqueue(ctx, tx)
 		},
 		Bootstrapped: func(ctx context.Context, _ string) error {
+			if err := v.indexer.Enqueue(ctx, pool); err != nil {
+				return err //nolint:wrapcheck // Says what failed.
+			}
 			return queue.Enqueue(ctx, pool, jobs.Spec{Kind: match.KindAll, Key: "all"})
 		},
 	})
@@ -229,6 +237,17 @@ func (v *vulnParts) regroup(ctx context.Context, pool *pgxpool.Pool) error {
 		return err //nolint:wrapcheck // Says what failed.
 	}
 	return v.queue.Enqueue(ctx, pool, jobs.Spec{Kind: match.KindAll, Key: "all"}) //nolint:wrapcheck // Says what failed.
+}
+
+// indexAdvisories builds the snapshot's advisory index from the vuln
+// module, now and whenever advisories change. Without the vuln module
+// there is no index.
+func (v *vulnParts) indexAdvisories(ctx context.Context, pool *pgxpool.Pool, store index.Store, log *slog.Logger) error {
+	if v == nil {
+		return nil
+	}
+	v.indexer = index.New(v.match.Store, store, v.queue, log)
+	return v.indexer.Enqueue(ctx, pool) //nolint:wrapcheck // Says what failed.
 }
 
 // decideOnMatch has policy decide again the versions matching considered.
@@ -261,7 +280,7 @@ func (v *vulnParts) kinds() []jobs.Kind {
 	if v == nil {
 		return nil
 	}
-	return append([]jobs.Kind{v.syncer.Kind(v.every)}, v.matcher.Kinds()...)
+	return append([]jobs.Kind{v.syncer.Kind(v.every), v.indexer.Kind()}, v.matcher.Kinds()...)
 }
 
 func (v *vulnParts) reports() vuln.Reports {

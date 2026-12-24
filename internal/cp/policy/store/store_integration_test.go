@@ -45,7 +45,7 @@ func TestSnapshot(t *testing.T) {
 	ctx := t.Context()
 	get := func() policy.Signed {
 		t.Helper()
-		got, err := s.Snapshot(ctx)
+		got, err := s.Snapshot(ctx, snapshot.SchemaV1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -79,7 +79,7 @@ func TestSnapshot(t *testing.T) {
 
 	// A new key: the same content is reissued, signed with it.
 	rotated := store.New(pool, clk, ids, id.NewULID(clk), key(2))
-	got, err := rotated.Snapshot(ctx)
+	got, err := rotated.Snapshot(ctx, snapshot.SchemaV1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestSnapshotConcurrent(t *testing.T) {
 	for i := range n {
 		s := store.New(pool, clk, ids, id.NewULID(clk), key(1)) // a replica each
 		wg.Go(func() {
-			got, err := s.Snapshot(t.Context())
+			got, err := s.Snapshot(t.Context(), snapshot.SchemaV2)
 			revs[i], errs[i] = got.Revision, err
 		})
 	}

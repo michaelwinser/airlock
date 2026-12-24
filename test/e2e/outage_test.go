@@ -37,9 +37,7 @@ func TestControlPlaneOutage(t *testing.T) {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	if n := edgeMetric(t, "airlock_edge_spool_segments"); n < 1 {
-		t.Errorf("%v spool segments during the outage, want the events held", n)
-	}
+	waitHeld(t)
 
 	startCP(t)
 	c := cpClient(t)
@@ -99,5 +97,18 @@ func startCP(t *testing.T) {
 			t.Fatalf("cp did not come back: %v", err)
 		}
 		time.Sleep(500 * time.Millisecond)
+	}
+}
+
+// waitHeld waits for the edge's spool to hold a segment: the gauge can
+// trail the first failed send by a moment.
+func waitHeld(t *testing.T) {
+	t.Helper()
+	held := time.Now().Add(10 * time.Second)
+	for n := edgeMetric(t, "airlock_edge_spool_segments"); n < 1; n = edgeMetric(t, "airlock_edge_spool_segments") {
+		if time.Now().After(held) {
+			t.Fatalf("%v spool segments during the outage, want the events held", n)
+		}
+		time.Sleep(200 * time.Millisecond)
 	}
 }

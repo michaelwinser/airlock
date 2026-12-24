@@ -106,3 +106,49 @@ func (q *Queries) Feeds(ctx context.Context) ([]VulnFeed, error) {
 	}
 	return items, nil
 }
+
+const liveAdvisoriesAfter = `-- name: LiveAdvisoriesAfter :many
+SELECT id, aliases, severity, cvss_score, doc FROM vuln.advisories
+WHERE withdrawn IS NULL AND id > $1::text ORDER BY id LIMIT $2
+`
+
+type LiveAdvisoriesAfterParams struct {
+	After string
+	Lim   int32
+}
+
+type LiveAdvisoriesAfterRow struct {
+	ID        string
+	Aliases   []string
+	Severity  string
+	CvssScore pgtype.Float4
+	Doc       []byte
+}
+
+// Advisories not withdrawn, a page at a time in ID order: the snapshot's
+// advisory index.
+func (q *Queries) LiveAdvisoriesAfter(ctx context.Context, arg LiveAdvisoriesAfterParams) ([]LiveAdvisoriesAfterRow, error) {
+	rows, err := q.db.Query(ctx, liveAdvisoriesAfter, arg.After, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LiveAdvisoriesAfterRow
+	for rows.Next() {
+		var i LiveAdvisoriesAfterRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Aliases,
+			&i.Severity,
+			&i.CvssScore,
+			&i.Doc,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

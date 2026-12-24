@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"crypto/ed25519"
 	"fmt"
 	"net/http"
 	"testing"
@@ -25,7 +26,8 @@ func TestSnapshotIsSigned(t *testing.T) {
 	}
 	fetch := func(etag string) (*gen.GetSnapshotResponse, snapshot.Snapshot) {
 		t.Helper()
-		params := &gen.GetSnapshotParams{}
+		v2 := snapshot.SchemaV2
+		params := &gen.GetSnapshotParams{Schema: &v2}
 		if etag != "" {
 			params.IfNoneMatch = &etag
 		}
@@ -59,7 +61,25 @@ func TestSnapshotIsSigned(t *testing.T) {
 	if r2.StatusCode() != http.StatusOK || s2.Revision <= s1.Revision || !s2.Identity.Registered(project) {
 		t.Errorf("after registering %s: %d, revision %d (was %d), registered %v", project, r2.StatusCode(), s2.Revision, s1.Revision, s2.Identity.Registered(project))
 	}
+	if s2.Schema != snapshot.SchemaV2 || s2.Decisions == nil {
+		t.Errorf("asked for v2, got %s with decisions %v", s2.Schema, s2.Decisions)
+	}
+	checkV1(t, edge, pub, s2.Revision)
 	if r, err := admin.GetSnapshotWithResponse(t.Context(), &gen.GetSnapshotParams{}); err != nil || r.StatusCode() != http.StatusForbidden {
 		t.Errorf("admin token: %v %d, want 403", err, r.StatusCode())
+	}
+}
+
+// checkV1 fetches the snapshot without schema, as edges from before M4
+// ask, and wants the same revision in its v1 form.
+func checkV1(t *testing.T, edge *gen.ClientWithResponses, pub ed25519.PublicKey, revision int64) {
+	t.Helper()
+	r, err := edge.GetSnapshotWithResponse(t.Context(), &gen.GetSnapshotParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := snapshot.Open(r.Body, pub)
+	if err != nil || s.Schema != snapshot.SchemaV1 || s.Revision != revision || r.HTTPResponse.Header.Get("ETag") != fmt.Sprintf(`"%d-v1"`, revision) {
+		t.Errorf("v1: %v, %s revision %d ETag %s", err, s.Schema, s.Revision, r.HTTPResponse.Header.Get("ETag"))
 	}
 }

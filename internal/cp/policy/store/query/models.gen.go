@@ -42,8 +42,18 @@ type PolicyPolicy struct {
 }
 
 type PolicySnapshot struct {
-	Revision int64
-	IssuedAt pgtype.Timestamptz
-	Digest   []byte
-	Envelope []byte
+	Revision    int64
+	IssuedAt    pgtype.Timestamptz
+	Digest      []byte
+	Envelope    []byte
+	EnvelopeV1  []byte
+	DecisionSeq pgtype.Int8
+}
+
+type PolicySnapshotPart struct {
+	Digest    string
+	Kind      string
+	Size      int64
+	Gz        []byte
+	CreatedAt pgtype.Timestamptz
 }

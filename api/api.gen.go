@@ -1021,6 +1021,9 @@ type ListAnomaliesParams struct {
 
 // GetSnapshotParams defines parameters for GetSnapshot.
 type GetSnapshotParams struct {
+	// Schema The snapshot schema the edge reads, airlock.snapshot/v2. Anything else is served v1.
+	Schema *string `form:"schema,omitempty" json:"schema,omitempty"`
+
 	// IfNoneMatch The ETag of the snapshot the edge holds.
 	IfNoneMatch *string `json:"If-None-Match,omitempty"`
 }
@@ -1226,10 +1229,17 @@ type ClientInterface interface {
 
 	// GetSnapshot The signed snapshot (edges only)
 	//
-	// The current snapshot in its signed envelope (DESIGN §8.2). Edges poll it with If-None-Match set to the ETag they hold, and verify the signature with the control plane's public key.
+	// The current snapshot in its signed envelope (DESIGN §8.2, §7.4). Edges poll it with If-None-Match set to the ETag they hold, and verify the signature with the control plane's public key. An edge that reads airlock.snapshot/v2 asks for it with schema; without it, the snapshot is v1 (identity only), as edges from before M4 expect. Both forms of a revision have the same revision number and different ETags.
 	//
 	// Corresponds with GET /v1/dataplane/snapshot (the `GetSnapshot` operationId).
 	GetSnapshot(ctx context.Context, params *GetSnapshotParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetSnapshotPart A part of the snapshot (edges only)
+	//
+	// A piece of the snapshot served on its own, named by the SHA-256 the signed snapshot gives for it, such as the advisory index (airlock.advisories/v1). The body is JSON, gzip-compressed (Content-Encoding gzip); the edge checks its digest. Only the newest few parts are kept.
+	//
+	// Corresponds with GET /v1/dataplane/snapshot/parts/{digest} (the `GetSnapshotPart` operationId).
+	GetSnapshotPart(ctx context.Context, digest string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetDecision A decision and its history
 	//
@@ -1492,11 +1502,28 @@ func (c *Client) IngestEvents(ctx context.Context, body IngestEventsJSONRequestB
 
 // GetSnapshot The signed snapshot (edges only)
 //
-// The current snapshot in its signed envelope (DESIGN §8.2). Edges poll it with If-None-Match set to the ETag they hold, and verify the signature with the control plane's public key.
+// The current snapshot in its signed envelope (DESIGN §8.2, §7.4). Edges poll it with If-None-Match set to the ETag they hold, and verify the signature with the control plane's public key. An edge that reads airlock.snapshot/v2 asks for it with schema; without it, the snapshot is v1 (identity only), as edges from before M4 expect. Both forms of a revision have the same revision number and different ETags.
 //
 // Corresponds with GET /v1/dataplane/snapshot (the `GetSnapshot` operationId).
 func (c *Client) GetSnapshot(ctx context.Context, params *GetSnapshotParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetSnapshotRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetSnapshotPart A part of the snapshot (edges only)
+//
+// A piece of the snapshot served on its own, named by the SHA-256 the signed snapshot gives for it, such as the advisory index (airlock.advisories/v1). The body is JSON, gzip-compressed (Content-Encoding gzip); the edge checks its digest. Only the newest few parts are kept.
+//
+// Corresponds with GET /v1/dataplane/snapshot/parts/{digest} (the `GetSnapshotPart` operationId).
+func (c *Client) GetSnapshotPart(ctx context.Context, digest string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetSnapshotPartRequest(c.Server, digest)
 	if err != nil {
 		return nil, err
 	}
@@ -2113,6 +2140,33 @@ func NewGetSnapshotRequest(server string, params *GetSnapshotParams) (*http.Requ
 		return nil, err
 	}
 
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Schema != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "schema", *params.Schema, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
@@ -2131,6 +2185,40 @@ func NewGetSnapshotRequest(server string, params *GetSnapshotParams) (*http.Requ
 			req.Header.Set("If-None-Match", headerParam0)
 		}
 
+	}
+
+	return req, nil
+}
+
+// NewGetSnapshotPartRequest constructs an http.Request for the GetSnapshotPart method
+func NewGetSnapshotPartRequest(server string, digest string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "digest", digest, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/dataplane/snapshot/parts/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
 	}
 
 	return req, nil
@@ -3154,12 +3242,21 @@ type ClientWithResponsesInterface interface {
 
 	// GetSnapshotWithResponse The signed snapshot (edges only)
 	//
-	// The current snapshot in its signed envelope (DESIGN §8.2). Edges poll it with If-None-Match set to the ETag they hold, and verify the signature with the control plane's public key.
+	// The current snapshot in its signed envelope (DESIGN §8.2, §7.4). Edges poll it with If-None-Match set to the ETag they hold, and verify the signature with the control plane's public key. An edge that reads airlock.snapshot/v2 asks for it with schema; without it, the snapshot is v1 (identity only), as edges from before M4 expect. Both forms of a revision have the same revision number and different ETags.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /v1/dataplane/snapshot (the `GetSnapshot` operationId).
 	GetSnapshotWithResponse(ctx context.Context, params *GetSnapshotParams, reqEditors ...RequestEditorFn) (*GetSnapshotResponse, error)
+
+	// GetSnapshotPartWithResponse A part of the snapshot (edges only)
+	//
+	// A piece of the snapshot served on its own, named by the SHA-256 the signed snapshot gives for it, such as the advisory index (airlock.advisories/v1). The body is JSON, gzip-compressed (Content-Encoding gzip); the edge checks its digest. Only the newest few parts are kept.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/dataplane/snapshot/parts/{digest} (the `GetSnapshotPart` operationId).
+	GetSnapshotPartWithResponse(ctx context.Context, digest string, reqEditors ...RequestEditorFn) (*GetSnapshotPartResponse, error)
 
 	// GetDecisionWithResponse A decision and its history
 	//
@@ -3611,6 +3708,54 @@ func (r GetSnapshotResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetSnapshotResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetSnapshotPartResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *map[string]any
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetSnapshotPartResponse) GetJSON200() *map[string]any {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetSnapshotPartResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetSnapshotPartResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetSnapshotPartResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetSnapshotPartResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetSnapshotPartResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -4597,7 +4742,7 @@ func (c *ClientWithResponses) IngestEventsWithResponse(ctx context.Context, body
 
 // GetSnapshotWithResponse The signed snapshot (edges only)
 //
-// The current snapshot in its signed envelope (DESIGN §8.2). Edges poll it with If-None-Match set to the ETag they hold, and verify the signature with the control plane's public key.
+// The current snapshot in its signed envelope (DESIGN §8.2, §7.4). Edges poll it with If-None-Match set to the ETag they hold, and verify the signature with the control plane's public key. An edge that reads airlock.snapshot/v2 asks for it with schema; without it, the snapshot is v1 (identity only), as edges from before M4 expect. Both forms of a revision have the same revision number and different ETags.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -4608,6 +4753,21 @@ func (c *ClientWithResponses) GetSnapshotWithResponse(ctx context.Context, param
 		return nil, err
 	}
 	return ParseGetSnapshotResponse(rsp)
+}
+
+// GetSnapshotPartWithResponse A part of the snapshot (edges only)
+//
+// A piece of the snapshot served on its own, named by the SHA-256 the signed snapshot gives for it, such as the advisory index (airlock.advisories/v1). The body is JSON, gzip-compressed (Content-Encoding gzip); the edge checks its digest. Only the newest few parts are kept.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/dataplane/snapshot/parts/{digest} (the `GetSnapshotPart` operationId).
+func (c *ClientWithResponses) GetSnapshotPartWithResponse(ctx context.Context, digest string, reqEditors ...RequestEditorFn) (*GetSnapshotPartResponse, error) {
+	rsp, err := c.GetSnapshotPart(ctx, digest, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetSnapshotPartResponse(rsp)
 }
 
 // GetDecisionWithResponse A decision and its history
@@ -5135,6 +5295,39 @@ func ParseGetSnapshotResponse(rsp *http.Response) (*GetSnapshotResponse, error) 
 			headers.ETag = &value
 		}
 		response.Headers304 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseGetSnapshotPartResponse parses an HTTP response from a GetSnapshotPartWithResponse call
+func ParseGetSnapshotPartResponse(rsp *http.Response) (*GetSnapshotPartResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetSnapshotPartResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest map[string]any
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
 	}
 
 	return response, nil
@@ -5780,6 +5973,9 @@ type ServerInterface interface {
 	// GetSnapshot The signed snapshot (edges only)
 	// (GET /v1/dataplane/snapshot)
 	GetSnapshot(w http.ResponseWriter, r *http.Request, params GetSnapshotParams)
+	// GetSnapshotPart A part of the snapshot (edges only)
+	// (GET /v1/dataplane/snapshot/parts/{digest})
+	GetSnapshotPart(w http.ResponseWriter, r *http.Request, digest string)
 	// GetDecision A decision and its history
 	// (GET /v1/decisions/{decision})
 	GetDecision(w http.ResponseWriter, r *http.Request, decision string)
@@ -5982,6 +6178,19 @@ func (siw *ServerInterfaceWrapper) GetSnapshot(w http.ResponseWriter, r *http.Re
 	// Parameter object where we will unmarshal all parameters from the context
 	var params GetSnapshotParams
 
+	// ------------- Optional query parameter "schema" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "schema", r.URL.Query(), &params.Schema, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "schema"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "schema", Err: err})
+		}
+		return
+	}
+
 	headers := r.Header
 
 	// ------------- Optional header parameter "If-None-Match" -------------
@@ -6005,6 +6214,32 @@ func (siw *ServerInterfaceWrapper) GetSnapshot(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetSnapshot(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetSnapshotPart operation middleware
+func (siw *ServerInterfaceWrapper) GetSnapshotPart(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "digest" -------------
+	var digest string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "digest", r.PathValue("digest"), &digest, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "digest", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetSnapshotPart(w, r, digest)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -6789,6 +7024,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/edges", wrapper.CreateEdge)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/edges/{edge}/tokens", wrapper.IssueEdgeToken)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/dataplane/snapshot", wrapper.GetSnapshot)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/dataplane/snapshot/parts/{digest}", wrapper.GetSnapshotPart)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/dataplane/events", wrapper.IngestEvents)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/findings", wrapper.ListFindings)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/advisories/{advisory}", wrapper.GetAdvisory)
@@ -7020,6 +7256,45 @@ type GetSnapshotdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response GetSnapshotdefaultApplicationProblemPlusJSONResponse) VisitGetSnapshotResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSnapshotPartRequestObject struct {
+	Digest string `json:"digest"`
+}
+
+type GetSnapshotPartResponseObject interface {
+	VisitGetSnapshotPartResponse(w http.ResponseWriter) error
+}
+
+type GetSnapshotPart200JSONResponse map[string]any
+
+func (response GetSnapshotPart200JSONResponse) VisitGetSnapshotPartResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSnapshotPartdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetSnapshotPartdefaultApplicationProblemPlusJSONResponse) VisitGetSnapshotPartResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -7784,6 +8059,9 @@ type StrictServerInterface interface {
 	// GetSnapshot The signed snapshot (edges only)
 	// (GET /v1/dataplane/snapshot)
 	GetSnapshot(ctx context.Context, request GetSnapshotRequestObject) (GetSnapshotResponseObject, error)
+	// GetSnapshotPart A part of the snapshot (edges only)
+	// (GET /v1/dataplane/snapshot/parts/{digest})
+	GetSnapshotPart(ctx context.Context, request GetSnapshotPartRequestObject) (GetSnapshotPartResponseObject, error)
 	// GetDecision A decision and its history
 	// (GET /v1/decisions/{decision})
 	GetDecision(ctx context.Context, request GetDecisionRequestObject) (GetDecisionResponseObject, error)
@@ -8013,6 +8291,32 @@ func (sh *strictHandler) GetSnapshot(w http.ResponseWriter, r *http.Request, par
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetSnapshotResponseObject); ok {
 		if err := validResponse.VisitGetSnapshotResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetSnapshotPart operation middleware
+func (sh *strictHandler) GetSnapshotPart(w http.ResponseWriter, r *http.Request, digest string) {
+	var request GetSnapshotPartRequestObject
+
+	request.Digest = digest
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetSnapshotPart(ctx, request.(GetSnapshotPartRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetSnapshotPart")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetSnapshotPartResponseObject); ok {
+		if err := validResponse.VisitGetSnapshotPartResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -18,6 +18,9 @@ type Fake struct {
 	Signed    policy.Signed
 	Now       time.Time
 	Decisions []FakeDecision
+	Parts     map[string][]byte // gzip-compressed, by digest
+
+	LastSchema string
 
 	mu       sync.Mutex
 	policies map[string]policy.Policy
@@ -26,8 +29,22 @@ type Fake struct {
 
 var _ policy.Service = (*Fake)(nil)
 
-// Snapshot implements policy.Service.
-func (f *Fake) Snapshot(context.Context) (policy.Signed, error) { return f.Signed, nil }
+// Snapshot implements policy.Service: Signed, whatever the schema, and
+// LastSchema records what was asked.
+func (f *Fake) Snapshot(_ context.Context, schema string) (policy.Signed, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.LastSchema = schema
+	return f.Signed, nil
+}
+
+// Part implements policy.Service, from Parts.
+func (f *Fake) Part(_ context.Context, digest string) ([]byte, error) {
+	if gz, ok := f.Parts[digest]; ok {
+		return gz, nil
+	}
+	return nil, fmt.Errorf("%w: no part %s", policy.ErrNotFound, digest)
+}
 
 // Apply implements policy.Service.
 func (f *Fake) Apply(_ context.Context, actor string, doc policy.Document) (policy.Policy, bool, error) {

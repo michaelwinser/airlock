@@ -119,6 +119,53 @@ func (q *Queries) DecisionsOf(ctx context.Context, versionIds []int64) ([]Policy
 	return items, nil
 }
 
+const deniedDecisions = `-- name: DeniedDecisions :many
+SELECT id, purl, matches FROM policy.decisions WHERE state = 'denied' ORDER BY purl
+`
+
+type DeniedDecisionsRow struct {
+	ID      pgtype.UUID
+	Purl    string
+	Matches []byte
+}
+
+func (q *Queries) DeniedDecisions(ctx context.Context) ([]DeniedDecisionsRow, error) {
+	rows, err := q.db.Query(ctx, deniedDecisions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DeniedDecisionsRow
+	for rows.Next() {
+		var i DeniedDecisionsRow
+		if err := rows.Scan(&i.ID, &i.Purl, &i.Matches); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const firstSnapshotWith = `-- name: FirstSnapshotWith :one
+SELECT revision, issued_at FROM policy.snapshots WHERE decision_seq >= $1::bigint ORDER BY revision LIMIT 1
+`
+
+type FirstSnapshotWithRow struct {
+	Revision int64
+	IssuedAt pgtype.Timestamptz
+}
+
+// The first revision whose compile saw decision event @seq.
+func (q *Queries) FirstSnapshotWith(ctx context.Context, seq int64) (FirstSnapshotWithRow, error) {
+	row := q.db.QueryRow(ctx, firstSnapshotWith, seq)
+	var i FirstSnapshotWithRow
+	err := row.Scan(&i.Revision, &i.IssuedAt)
+	return i, err
+}
+
 const insertDecision = `-- name: InsertDecision :exec
 INSERT INTO policy.decisions (id, version_id, purl, state, shadow_state, matches, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
@@ -175,6 +222,17 @@ func (q *Queries) InsertDecisionEvent(ctx context.Context, arg InsertDecisionEve
 		arg.At,
 	)
 	return err
+}
+
+const lastDecisionSeq = `-- name: LastDecisionSeq :one
+SELECT COALESCE(max(seq), 0)::bigint FROM policy.decision_events
+`
+
+func (q *Queries) LastDecisionSeq(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, lastDecisionSeq)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const updateDecision = `-- name: UpdateDecision :exec

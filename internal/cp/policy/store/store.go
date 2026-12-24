@@ -18,6 +18,7 @@ import (
 	"github.com/michaelwinser/airlock/internal/cp/identity"
 	"github.com/michaelwinser/airlock/internal/cp/policy"
 	"github.com/michaelwinser/airlock/internal/cp/policy/store/query"
+	"github.com/michaelwinser/airlock/internal/cp/postgres"
 	"github.com/michaelwinser/airlock/internal/shared/clock"
 	"github.com/michaelwinser/airlock/internal/shared/id"
 	"github.com/michaelwinser/airlock/internal/shared/snapshot"
@@ -53,16 +54,16 @@ func New(pool *pgxpool.Pool, clk clock.Clock, idents identity.Service, ids id.Ge
 
 // Snapshot implements policy.Service. Edges poll it, so the common case,
 // nothing changed, takes no lock: it compiles, compares digests and
-// returns the stored envelope.
-func (s *Store) Snapshot(ctx context.Context) (policy.Signed, error) {
-	content, digest, err := s.compile(ctx)
+// returns the stored envelope. A new revision is signed in both forms.
+func (s *Store) Snapshot(ctx context.Context, schema string) (policy.Signed, error) {
+	content, digest, seq, err := s.compile(ctx)
 	if err != nil {
 		return policy.Signed{}, err
 	}
 	latest, err := query.New(s.pool).LatestSnapshot(ctx)
 	switch {
 	case err == nil && bytes.Equal(latest.Digest, digest) && s.signedByUs(latest.Envelope):
-		return policy.Signed{Revision: latest.Revision, Envelope: latest.Envelope}, nil
+		return served(latest, schema), nil
 	case err != nil && !errors.Is(err, pgx.ErrNoRows):
 		return policy.Signed{}, fmt.Errorf("read snapshot: %w", err)
 	}
@@ -77,7 +78,7 @@ func (s *Store) Snapshot(ctx context.Context) (policy.Signed, error) {
 			return fmt.Errorf("read snapshot: %w", err)
 		}
 		if err == nil && bytes.Equal(latest.Digest, digest) && s.signedByUs(latest.Envelope) { // Another replica issued it.
-			out = policy.Signed{Revision: latest.Revision, Envelope: latest.Envelope}
+			out = served(latest, schema)
 			return nil
 		}
 		now := s.clk.Now().UTC()
@@ -86,12 +87,18 @@ func (s *Store) Snapshot(ctx context.Context) (policy.Signed, error) {
 		if err != nil {
 			return err //nolint:wrapcheck // Wrapped by snapshot.
 		}
-		if err := q.InsertSnapshot(ctx, query.InsertSnapshotParams{
-			Revision: content.Revision, IssuedAt: pgtype.Timestamptz{Time: now, Valid: true}, Digest: digest, Envelope: env,
-		}); err != nil {
+		v1, err := snapshot.Sign(content.V1(), s.key)
+		if err != nil {
+			return err //nolint:wrapcheck // Wrapped by snapshot.
+		}
+		row := query.PolicySnapshot{
+			Revision: content.Revision, IssuedAt: pgtype.Timestamptz{Time: now, Valid: true}, Digest: digest,
+			Envelope: env, EnvelopeV1: v1, DecisionSeq: pgtype.Int8{Int64: seq, Valid: true},
+		}
+		if err := q.InsertSnapshot(ctx, query.InsertSnapshotParams(row)); err != nil {
 			return fmt.Errorf("record snapshot: %w", err)
 		}
-		out = policy.Signed{Revision: content.Revision, Envelope: env}
+		out = served(row, schema)
 		return nil
 	})
 	if err != nil {
@@ -100,29 +107,84 @@ func (s *Store) Snapshot(ctx context.Context) (policy.Signed, error) {
 	return out, nil
 }
 
-// compile gathers what the snapshot carries, and its digest: the SHA-256
-// of the content without revision and time.
-func (s *Store) compile(ctx context.Context) (snapshot.Snapshot, []byte, error) {
+// served is a stored revision in the form asked for: v2, or v1 for edges
+// from before M4. Revisions issued before M4 have only their v1 envelope.
+func served(r query.PolicySnapshot, schema string) policy.Signed {
+	out := policy.Signed{Revision: r.Revision, Envelope: r.Envelope, Schema: snapshot.SchemaV2}
+	switch {
+	case !r.DecisionSeq.Valid && r.EnvelopeV1 == nil: // Issued before M4: v1 only.
+		out.Schema = snapshot.SchemaV1
+	case schema != snapshot.SchemaV2:
+		out.Envelope, out.Schema = r.EnvelopeV1, snapshot.SchemaV1
+	}
+	return out
+}
+
+// compile gathers what the snapshot carries, its digest (the SHA-256 of
+// the content without revision and time), and the last decision event it
+// reflects, read first so it never claims more than the content holds.
+func (s *Store) compile(ctx context.Context) (snapshot.Snapshot, []byte, int64, error) {
+	q := query.New(s.pool)
+	seq, err := q.LastDecisionSeq(ctx)
+	if err != nil {
+		return snapshot.Snapshot{}, nil, 0, fmt.Errorf("compile snapshot: %w", err)
+	}
 	settings, err := s.identity.Settings(ctx)
 	if err != nil {
-		return snapshot.Snapshot{}, nil, fmt.Errorf("compile snapshot: %w", err)
+		return snapshot.Snapshot{}, nil, 0, fmt.Errorf("compile snapshot: %w", err)
 	}
 	paths, err := s.identity.RegisteredPaths(ctx)
 	if err != nil {
-		return snapshot.Snapshot{}, nil, fmt.Errorf("compile snapshot: %w", err)
+		return snapshot.Snapshot{}, nil, 0, fmt.Errorf("compile snapshot: %w", err)
 	}
 	content := snapshot.Snapshot{
-		Schema: snapshot.Schema,
+		Schema: snapshot.SchemaV2,
 		Identity: snapshot.Identity{
 			Mode: snapshot.ModeAsserted, RequireRegisteredProject: settings.RequireRegisteredProject, RegisteredProjects: paths,
 		},
 	}
+	if err := s.compilePolicy(ctx, q, &content); err != nil {
+		return snapshot.Snapshot{}, nil, 0, err
+	}
 	b, err := json.Marshal(content)
 	if err != nil {
-		return snapshot.Snapshot{}, nil, fmt.Errorf("compile snapshot: %w", err)
+		return snapshot.Snapshot{}, nil, 0, fmt.Errorf("compile snapshot: %w", err)
 	}
 	sum := sha256.Sum256(b)
-	return content, sum[:], nil
+	return content, sum[:], seq, nil
+}
+
+// compilePolicy adds v2's parts: the policy in force, denied decisions and
+// the advisory index's digest.
+func (s *Store) compilePolicy(ctx context.Context, q *query.Queries, content *snapshot.Snapshot) error {
+	ps, err := s.Policies(ctx)
+	if err != nil {
+		return fmt.Errorf("compile snapshot: %w", err)
+	}
+	if content.Policy, content.Cooldown, err = policy.Compiled(ps); err != nil {
+		return fmt.Errorf("compile snapshot: %w", err)
+	}
+	rows, err := q.DeniedDecisions(ctx)
+	if err != nil {
+		return fmt.Errorf("compile snapshot: denied decisions: %w", err)
+	}
+	content.Decisions = &snapshot.Decisions{Denied: make([]snapshot.Denied, 0, len(rows))}
+	for _, r := range rows {
+		d := policy.Decision{ID: policy.DecisionPrefix + postgres.ULID(r.ID), PURL: r.Purl}
+		if err := json.Unmarshal(r.Matches, &d.Matches); err != nil {
+			return fmt.Errorf("compile snapshot: decision on %s: %w", r.Purl, err)
+		}
+		content.Decisions.Denied = append(content.Decisions.Denied, snapshot.Denied{PURL: d.PURL, ID: d.ID, Reason: policy.DenialReason(d)})
+	}
+	policy.SortDenied(content.Decisions.Denied) // Byte order, whatever the database's collation.
+	part, err := q.LatestPart(ctx, partAdvisories)
+	switch {
+	case err == nil:
+		content.Advisories = &snapshot.PartRef{Digest: part.Digest, Size: part.Size}
+	case !errors.Is(err, pgx.ErrNoRows):
+		return fmt.Errorf("compile snapshot: advisory index: %w", err)
+	}
+	return nil
 }
 
 // signedByUs reports whether a stored envelope carries the current key's

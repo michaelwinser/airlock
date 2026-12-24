@@ -15,6 +15,7 @@ import (
 // Signed is a snapshot as served: its revision and its signed envelope.
 type Signed struct {
 	Revision int64
+	Schema   string // the envelope's snapshot schema
 	Envelope []byte // snapshot.Envelope JSON, as signed
 }
 
@@ -73,8 +74,12 @@ type Verdict struct {
 // plane.
 type Service interface {
 	// Snapshot returns the current snapshot, issuing a new revision first
-	// if what it carries has changed since the last one.
-	Snapshot(ctx context.Context) (Signed, error)
+	// if what it carries has changed since the last one. schema is the
+	// form the edge asked for: snapshot.SchemaV2, or anything else for v1
+	// (edges from before M4 ask for none).
+	Snapshot(ctx context.Context, schema string) (Signed, error)
+	// Part returns a snapshot part by digest, gzip-compressed JSON.
+	Part(ctx context.Context, digest string) ([]byte, error)
 
 	// Apply puts doc in force as its policy's next revision, audited as
 	// actor. Applying the source already in force changes nothing and

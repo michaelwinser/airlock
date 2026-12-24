@@ -41,8 +41,9 @@ func principalOf(ctx context.Context) principal {
 // edgeRoutes are the operations edges call, and the only ones they may
 // call. Every other operation takes the admin token.
 var edgeRoutes = map[string]bool{
-	"POST /v1/dataplane/events":  true,
-	"GET /v1/dataplane/snapshot": true,
+	"POST /v1/dataplane/events":                 true,
+	"GET /v1/dataplane/snapshot":                true,
+	"GET /v1/dataplane/snapshot/parts/{digest}": true,
 }
 
 var errForbidden = errors.New("this token cannot call this endpoint")
