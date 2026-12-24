@@ -147,6 +147,14 @@ func Run(ctx context.Context, opts Options) error {
 	if err := decider.All(ctx, pool, decide.CauseStartup); err != nil {
 		return err //nolint:wrapcheck // Says what failed.
 	}
+	ledgers := ledgerstore.New(pool, opts.Clock, idents, catalog)
+	sboms := sbomexport.New(sbomexport.Options{
+		Ledger: ledgers, Decisions: policies, Clock: opts.Clock, IDs: ids, Tool: "airlock-" + buildinfo.Get().Version,
+	})
+	dt := dependencyTrack(cfg.DTrack, pool, queue, idents, sboms, vulns.ingester(), opts)
+	if dt != nil {
+		kinds = append(kinds, dt.Kinds()...)
+	}
 	runner, err := jobs.NewRunner(jobs.RunnerOptions{
 		Pool: pool, Clock: opts.Clock, Queue: queue, Log: opts.Log,
 		Workers: cfg.Jobs.Workers, Poll: cfg.Jobs.PollInterval.D(), Metrics: reg,
@@ -154,15 +162,12 @@ func Run(ctx context.Context, opts Options) error {
 	if err != nil {
 		return fmt.Errorf("jobs: %w", err)
 	}
-	ledgers := ledgerstore.New(pool, opts.Clock, idents, catalog)
 	mux := http.NewServeMux()
 	mux.Handle("/v1/", api.Handler(api.Options{
 		Version: buildinfo.Get().Version, AdminToken: cfg.Auth.AdminToken,
 		Database: database{pool}, Identity: idents, Ledger: ledgers,
 		Policy: policies, DryRun: dryRunner{decider, ledgers}, Catalog: catalog, Log: opts.Log,
-		SBOM: sbomexport.New(sbomexport.Options{
-			Ledger: ledgers, Decisions: policies, Clock: opts.Clock, IDs: ids, Tool: "airlock-" + buildinfo.Get().Version,
-		}),
+		SBOM: sboms, DTrack: dtrackOption(dt),
 		Metrics: reg, Retention: retention(cfg.Ledger), Jobs: jobCounter{pool}, Vuln: vulns.feeds(), Reports: vulns.reports(), Ingest: vulns.ingester(), VEX: vulns.vexService(),
 		Clock: opts.Clock,
 	}))

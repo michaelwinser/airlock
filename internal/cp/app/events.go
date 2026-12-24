@@ -9,10 +9,13 @@ import (
 
 	"github.com/michaelwinser/airlock/internal/cp/api"
 	"github.com/michaelwinser/airlock/internal/cp/connectors"
+	"github.com/michaelwinser/airlock/internal/cp/connectors/dtrack"
 	"github.com/michaelwinser/airlock/internal/cp/connectors/webhook"
 	"github.com/michaelwinser/airlock/internal/cp/cpconfig"
+	"github.com/michaelwinser/airlock/internal/cp/identity"
 	"github.com/michaelwinser/airlock/internal/cp/jobs"
 	"github.com/michaelwinser/airlock/internal/cp/policy"
+	"github.com/michaelwinser/airlock/internal/cp/sbom"
 	"github.com/michaelwinser/airlock/internal/cp/vuln"
 	"github.com/michaelwinser/airlock/internal/cp/vuln/match"
 	vulnstore "github.com/michaelwinser/airlock/internal/cp/vuln/store"
@@ -147,4 +150,24 @@ func decisionEvents(n connectors.Notifier, ids id.Generator) func(ctx context.Co
 		}
 		return n.Notify(ctx, tx, events)
 	}
+}
+
+// dependencyTrack is the Dependency-Track connector, or nil when
+// dtrack.url is unset (Validate requires vuln.enabled with it).
+func dependencyTrack(cfg cpconfig.DTrack, db jobs.DB, queue *jobs.Queue, idents identity.Service, sboms sbom.Service, ing vuln.Ingester, opts Options) *dtrack.Connector {
+	if !cfg.Enabled() || ing == nil {
+		return nil
+	}
+	return dtrack.New(dtrack.Options{
+		URL: cfg.URL.Reveal(), APIKey: cfg.APIKey.Reveal(), DB: db, Queue: queue, Identity: idents, SBOM: sboms, Ingest: ing,
+		PullEvery: cfg.PullEvery.D(), UploadDelay: cfg.UploadDelay.D(), Clock: opts.Clock, Log: opts.Log,
+	})
+}
+
+// dtrackOption is the connector as the API sees it: nil when off.
+func dtrackOption(c *dtrack.Connector) connectors.DTrack {
+	if c == nil {
+		return nil
+	}
+	return c
 }

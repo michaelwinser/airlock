@@ -2243,6 +2243,13 @@ type ClientInterface interface {
 	// Corresponds with GET /v1/builds/{build}/sbom (the `GetBuildSbom` operationId).
 	GetBuildSbom(ctx context.Context, build string, params *GetBuildSbomParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// SyncDTrack Read Dependency-Track's findings now
+	//
+	// Queues a dtrack.pull job at once, besides the hourly one (dtrack.pull_every, DESIGN §7.6): the findings and analyses of every Dependency-Track project version whose project is an Airlock project are ingested as source dtrack. Answers before the job runs. bad-request when Dependency-Track is not configured (dtrack.url).
+	//
+	// Corresponds with POST /v1/connectors/dtrack/sync (the `SyncDTrack` operationId).
+	SyncDTrack(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// IngestEventsWithBody Ship usage events (edges only)
 	//
 	// Records a batch of events from the authenticated edge (DESIGN §8.2). Delivery is at least once: an event already recorded counts as a duplicate and changes nothing, so an edge resends a batch until it gets a 200. An event the control plane refuses is listed in rejected; resending it cannot succeed. Takes an edge token, not the admin token. Unknown fields are ignored, so that newer edges can add optional fields (ARCH-API-4).
@@ -2744,6 +2751,23 @@ func (c *Client) GetBuild(ctx context.Context, build string, reqEditors ...Reque
 // Corresponds with GET /v1/builds/{build}/sbom (the `GetBuildSbom` operationId).
 func (c *Client) GetBuildSbom(ctx context.Context, build string, params *GetBuildSbomParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetBuildSbomRequest(c.Server, build, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SyncDTrack Read Dependency-Track's findings now
+//
+// Queues a dtrack.pull job at once, besides the hourly one (dtrack.pull_every, DESIGN §7.6): the findings and analyses of every Dependency-Track project version whose project is an Airlock project are ingested as source dtrack. Answers before the job runs. bad-request when Dependency-Track is not configured (dtrack.url).
+//
+// Corresponds with POST /v1/connectors/dtrack/sync (the `SyncDTrack` operationId).
+func (c *Client) SyncDTrack(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSyncDTrackRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -3922,6 +3946,33 @@ func NewGetBuildSbomRequest(server string, build string, params *GetBuildSbomPar
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSyncDTrackRequest constructs an http.Request for the SyncDTrack method
+func NewSyncDTrackRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/connectors/dtrack/sync"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -5748,6 +5799,15 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /v1/builds/{build}/sbom (the `GetBuildSbom` operationId).
 	GetBuildSbomWithResponse(ctx context.Context, build string, params *GetBuildSbomParams, reqEditors ...RequestEditorFn) (*GetBuildSbomResponse, error)
 
+	// SyncDTrackWithResponse Read Dependency-Track's findings now
+	//
+	// Queues a dtrack.pull job at once, besides the hourly one (dtrack.pull_every, DESIGN §7.6): the findings and analyses of every Dependency-Track project version whose project is an Airlock project are ingested as source dtrack. Answers before the job runs. bad-request when Dependency-Track is not configured (dtrack.url).
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/connectors/dtrack/sync (the `SyncDTrack` operationId).
+	SyncDTrackWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*SyncDTrackResponse, error)
+
 	// IngestEventsWithBodyWithResponse Ship usage events (edges only)
 	//
 	// Records a batch of events from the authenticated edge (DESIGN §8.2). Delivery is at least once: an event already recorded counts as a duplicate and changes nothing, so an edge resends a batch until it gets a 200. An event the control plane refuses is listed in rejected; resending it cannot succeed. Takes an edge token, not the admin token. Unknown fields are ignored, so that newer edges can add optional fields (ARCH-API-4).
@@ -6516,6 +6576,47 @@ func (r GetBuildSbomResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetBuildSbomResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SyncDTrackResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r SyncDTrackResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SyncDTrackResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SyncDTrackResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SyncDTrackResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SyncDTrackResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -8314,6 +8415,21 @@ func (c *ClientWithResponses) GetBuildSbomWithResponse(ctx context.Context, buil
 	return ParseGetBuildSbomResponse(rsp)
 }
 
+// SyncDTrackWithResponse Read Dependency-Track's findings now
+//
+// Queues a dtrack.pull job at once, besides the hourly one (dtrack.pull_every, DESIGN §7.6): the findings and analyses of every Dependency-Track project version whose project is an Airlock project are ingested as source dtrack. Answers before the job runs. bad-request when Dependency-Track is not configured (dtrack.url).
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/connectors/dtrack/sync (the `SyncDTrack` operationId).
+func (c *ClientWithResponses) SyncDTrackWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*SyncDTrackResponse, error) {
+	rsp, err := c.SyncDTrack(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSyncDTrackResponse(rsp)
+}
+
 // IngestEventsWithBodyWithResponse Ship usage events (edges only)
 //
 // Records a batch of events from the authenticated edge (DESIGN §8.2). Delivery is at least once: an event already recorded counts as a duplicate and changes nothing, so an edge resends a batch until it gets a 200. An event the control plane refuses is listed in rejected; resending it cannot succeed. Takes an edge token, not the admin token. Unknown fields are ignored, so that newer edges can add optional fields (ARCH-API-4).
@@ -9218,6 +9334,35 @@ func ParseGetBuildSbomResponse(rsp *http.Response) (*GetBuildSbomResponse, error
 			return nil, err
 		}
 		response.ApplicationvndCyclonedxJSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSyncDTrackResponse parses an HTTP response from a SyncDTrackWithResponse call
+func ParseSyncDTrackResponse(rsp *http.Response) (*SyncDTrackResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SyncDTrackResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 202:
+		break // No content-type
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Problem
@@ -10408,6 +10553,9 @@ type ServerInterface interface {
 	// GetBuildSbom A build's SBOM
 	// (GET /v1/builds/{build}/sbom)
 	GetBuildSbom(w http.ResponseWriter, r *http.Request, build string, params GetBuildSbomParams)
+	// SyncDTrack Read Dependency-Track's findings now
+	// (POST /v1/connectors/dtrack/sync)
+	SyncDTrack(w http.ResponseWriter, r *http.Request)
 	// IngestEvents Ship usage events (edges only)
 	// (POST /v1/dataplane/events)
 	IngestEvents(w http.ResponseWriter, r *http.Request)
@@ -10778,6 +10926,20 @@ func (siw *ServerInterfaceWrapper) GetBuildSbom(w http.ResponseWriter, r *http.R
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetBuildSbom(w, r, build, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SyncDTrack operation middleware
+func (siw *ServerInterfaceWrapper) SyncDTrack(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SyncDTrack(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -12076,6 +12238,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/dataplane/events", wrapper.IngestEvents)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/findings", wrapper.ListFindings)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/findings:ingest", wrapper.IngestFindings)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/connectors/dtrack/sync", wrapper.SyncDTrack)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/vex", wrapper.ListVEX)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/vex", wrapper.AddVEX)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/vex/{id}", wrapper.GetVEX)
@@ -12403,6 +12566,38 @@ type GetBuildSbomdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response GetBuildSbomdefaultApplicationProblemPlusJSONResponse) VisitGetBuildSbomResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SyncDTrackRequestObject struct {
+}
+
+type SyncDTrackResponseObject interface {
+	VisitSyncDTrackResponse(w http.ResponseWriter) error
+}
+
+type SyncDTrack202Response struct {
+}
+
+func (response SyncDTrack202Response) VisitSyncDTrackResponse(w http.ResponseWriter) error {
+	w.WriteHeader(202)
+	return nil
+}
+
+type SyncDTrackdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response SyncDTrackdefaultApplicationProblemPlusJSONResponse) VisitSyncDTrackResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -13817,6 +14012,9 @@ type StrictServerInterface interface {
 	// GetBuildSbom A build's SBOM
 	// (GET /v1/builds/{build}/sbom)
 	GetBuildSbom(ctx context.Context, request GetBuildSbomRequestObject) (GetBuildSbomResponseObject, error)
+	// SyncDTrack Read Dependency-Track's findings now
+	// (POST /v1/connectors/dtrack/sync)
+	SyncDTrack(ctx context.Context, request SyncDTrackRequestObject) (SyncDTrackResponseObject, error)
 	// IngestEvents Ship usage events (edges only)
 	// (POST /v1/dataplane/events)
 	IngestEvents(ctx context.Context, request IngestEventsRequestObject) (IngestEventsResponseObject, error)
@@ -14175,6 +14373,30 @@ func (sh *strictHandler) GetBuildSbom(w http.ResponseWriter, r *http.Request, bu
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetBuildSbomResponseObject); ok {
 		if err := validResponse.VisitGetBuildSbomResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SyncDTrack operation middleware
+func (sh *strictHandler) SyncDTrack(w http.ResponseWriter, r *http.Request) {
+	var request SyncDTrackRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SyncDTrack(ctx, request.(SyncDTrackRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SyncDTrack")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SyncDTrackResponseObject); ok {
+		if err := validResponse.VisitSyncDTrackResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

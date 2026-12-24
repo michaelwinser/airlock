@@ -113,6 +113,11 @@ func (s *server) ingestOthers(ctx context.Context, sorted sortedEvents, res *led
 		if err := s.identity.SetBuildMetadata(ctx, m.who, m.m, m.at); err != nil {
 			return err //nolint:wrapcheck // Mapped to a problem by classify.
 		}
+		if m.m.FinishedAt != nil && s.dtrack != nil {
+			if err := s.dtrack.BuildFinished(ctx, m.who); err != nil {
+				return err //nolint:wrapcheck // Mapped to a problem by classify.
+			}
+		}
 		res.Accepted++
 	}
 	if len(sorted.declared) > 0 {

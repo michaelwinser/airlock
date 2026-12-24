@@ -130,3 +130,37 @@ func TestWebhookEndpoints(t *testing.T) {
 		t.Errorf("error %q reveals a secret", err)
 	}
 }
+
+func TestDTrack(t *testing.T) {
+	t.Parallel()
+	vars := func(extra map[string]string) map[string]string {
+		m := map[string]string{
+			"AIRLOCK_TLS_DISABLED": "true", "AIRLOCK_DATABASE_URL": "postgres://db/x", "AIRLOCK_AUTH_ADMIN_TOKEN": token,
+			"AIRLOCK_SNAPSHOT_SIGNING_KEY_FILE": "/k.pem",
+		}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
+	c, err := cpconfig.Load("", env(vars(nil)))
+	if err != nil || c.DTrack.Enabled() {
+		t.Fatalf("off by default: %+v %v", c.DTrack, err)
+	}
+	c, err = cpconfig.Load("", env(vars(map[string]string{"AIRLOCK_DTRACK_URL": "https://dt.example", "AIRLOCK_DTRACK_API_KEY": "odt_x"})))
+	if err != nil || !c.DTrack.Enabled() || c.DTrack.PullEvery.D() != time.Hour || c.DTrack.UploadDelay.D() != time.Minute {
+		t.Fatalf("on: %+v %v", c.DTrack, err)
+	}
+	for name, extra := range map[string]map[string]string{
+		"no key":     {"AIRLOCK_DTRACK_URL": "https://dt.example"},
+		"key no url": {"AIRLOCK_DTRACK_API_KEY": "odt_x"},
+		"bad url":    {"AIRLOCK_DTRACK_URL": "ftp://user:s3cr3t@dt.example", "AIRLOCK_DTRACK_API_KEY": "odt_x"},
+		"no vuln":    {"AIRLOCK_DTRACK_URL": "https://dt.example", "AIRLOCK_DTRACK_API_KEY": "odt_x", "AIRLOCK_VULN_ENABLED": "false"},
+		"pull":       {"AIRLOCK_DTRACK_URL": "https://dt.example", "AIRLOCK_DTRACK_API_KEY": "odt_x", "AIRLOCK_DTRACK_PULL_EVERY": "1s"},
+	} {
+		_, err := cpconfig.Load("", env(vars(extra)))
+		if err == nil || strings.Contains(err.Error(), "s3cr3t") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

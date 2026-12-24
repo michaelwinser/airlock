@@ -202,6 +202,10 @@ these endpoints answer `bad-request`.
   and replaced ones), newest first. `GET /v1/vex/{id}`: one.
 - `POST /v1/vex/{id}/revoke` `{by}`: takes one out of force; the versions it
   covered are decided again. Audited as `vex.revoke`.
+- `POST /v1/connectors/dtrack/sync`: queues a read of Dependency-Track's
+  findings and analyses now (DESIGN §7.6), besides the one every
+  `dtrack.pull_every`; answers 202 before it runs. `bad-request` when
+  `dtrack.url` is unset.
 - `GET /v1/advisories/{advisory}`: one advisory by OSV ID or by any alias,
   such as `CVE-2021-25900` (where several advisories have the alias, the
   most severe), with every version the vulnerability affects or affected,

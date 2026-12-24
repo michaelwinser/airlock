@@ -821,6 +821,21 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/FindingsIngestResult" }
         default: { $ref: "#/components/responses/Problem" }
+  /v1/connectors/dtrack/sync:
+    post:
+      operationId: syncDTrack
+      summary: Read Dependency-Track's findings now
+      description: >-
+        Queues a dtrack.pull job at once, besides the hourly one
+        (dtrack.pull_every, DESIGN §7.6): the findings and analyses of every
+        Dependency-Track project version whose project is an Airlock
+        project are ingested as source dtrack. Answers before the job runs.
+        bad-request when Dependency-Track is not configured (dtrack.url).
+      tags: [vuln]
+      responses:
+        "202":
+          description: Queued.
+        default: { $ref: "#/components/responses/Problem" }
   /v1/vex:
     get:
       operationId: listVEX
