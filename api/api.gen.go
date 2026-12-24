@@ -1390,6 +1390,9 @@ type GetProjectSbomParams struct {
 
 	// Until The last day, YYYY-MM-DD; default today.
 	Until *openapi_types.Date `form:"until,omitempty" json:"until,omitempty"`
+
+	// Branch Instead of a window, the SBOM of the project's newest build on this branch (as airlockctl ci begin reported it): what the branch is built from now. Not with since or until.
+	Branch *string `form:"branch,omitempty" json:"branch,omitempty"`
 }
 
 // GetProjectSbomParamsFormat defines parameters for GetProjectSbom.
@@ -3617,6 +3620,18 @@ func NewGetProjectSbomRequest(server string, project ProjectRef, params *GetProj
 		if params.Until != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "until", *params.Until, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "date"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Branch != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "branch", *params.Branch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {
@@ -8059,6 +8074,19 @@ func (siw *ServerInterfaceWrapper) GetProjectSbom(w http.ResponseWriter, r *http
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "until"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "until", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "branch" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "branch", r.URL.Query(), &params.Branch, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "branch"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "branch", Err: err})
 		}
 		return
 	}
