@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	gen "github.com/michaelwinser/airlock/api"
 )
 
 // publishAdvisory publishes an OSV record in the fixture export, which
@@ -69,13 +71,40 @@ func TestFindings(t *testing.T) {
 	}
 	npm := cases()[0]
 	npm.version = "1.0.0" // AIRLOCK-FIXTURE-NPM-1 affects it; 1.1.0 fixes it.
-	if _, err := install(t, npm, "e2e-vuln~"+fmt.Sprint(time.Now().UnixNano())); err != nil {
+	project := fmt.Sprintf("e2e-vuln-%d", time.Now().UnixNano())
+	if _, err := install(t, npm, project+"~b1"); err != nil {
 		t.Fatal(err)
+	}
+	c := cpClient(t)
+	// ROADMAP M3's first exit criterion: the project's findings list it.
+	waitFor(t, "the project's findings to list the installed vulnerable version", func() bool {
+		resp, err := c.ListFindingsWithResponse(t.Context(), &gen.ListFindingsParams{Project: &project})
+		if err != nil || resp.JSON200 == nil {
+			return false
+		}
+		for _, f := range resp.JSON200.Items {
+			if f.Advisory.Id == "AIRLOCK-FIXTURE-NPM-1" && f.Version == "1.0.0" && f.FixedIn != nil && *f.FixedIn == "1.1.0" {
+				return true
+			}
+		}
+		return false
+	})
+	adv, err := c.GetAdvisoryWithResponse(t.Context(), "AIRLOCK-FIXTURE-NPM-1")
+	if err != nil || adv.JSON200 == nil {
+		t.Fatalf("advisory: %v %s", err, adv.Body)
+	}
+	users := ""
+	for _, a := range adv.JSON200.Affected {
+		for _, u := range a.Users {
+			users += u.Project.Path + " "
+		}
+	}
+	if !strings.Contains(users, project) {
+		t.Errorf("advisory's affected projects %q lack %s", users, project)
 	}
 	openFindings := func(advisory string) string {
 		return psql(t, "SELECT count(*) FROM vuln.findings WHERE advisory_id = '"+advisory+"' AND package_purl = 'pkg:npm/airlock-fixture-hello' AND version = '1.0.0' AND state = 'open'")
 	}
-	waitFor(t, "a finding for the installed vulnerable version", func() bool { return openFindings("AIRLOCK-FIXTURE-NPM-1") == "1" })
 
 	id := fmt.Sprintf("AIRLOCK-E2E-%d", time.Now().UnixNano())
 	rec := `{"id":"` + id + `","summary":"e2e","affected":[{"package":{"ecosystem":"npm","name":"airlock-fixture-hello"},` +

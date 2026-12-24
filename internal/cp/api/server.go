@@ -44,6 +44,9 @@ type Options struct {
 	// Vuln reports the advisory feeds for the status endpoint; nil (vuln
 	// disabled) omits them.
 	Vuln VulnFeeds
+	// Reports serves findings and advisories; nil (vuln disabled) makes
+	// those endpoints say so.
+	Reports vuln.Reports
 }
 
 // VulnFeeds is what the status endpoint asks of the vuln module: every
@@ -70,6 +73,7 @@ type server struct {
 	retention gen.Retention
 	jobs      JobCounter
 	vuln      VulnFeeds
+	reports   vuln.Reports
 }
 
 var _ gen.StrictServerInterface = (*server)(nil)
@@ -77,7 +81,7 @@ var _ gen.StrictServerInterface = (*server)(nil)
 // Handler returns the /v1 API, authenticated.
 func Handler(opts Options) http.Handler {
 	p := problems{log: opts.Log}
-	s := &server{version: opts.Version, db: opts.Database, identity: opts.Identity, ledger: opts.Ledger, policy: opts.Policy, log: opts.Log, retention: opts.Retention, jobs: opts.Jobs, vuln: opts.Vuln}
+	s := &server{version: opts.Version, db: opts.Database, identity: opts.Identity, ledger: opts.Ledger, policy: opts.Policy, log: opts.Log, retention: opts.Retention, jobs: opts.Jobs, vuln: opts.Vuln, reports: opts.Reports}
 	s.events = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "airlock_cp_events_total",
 		Help: "Usage events received from edges, by what became of them: accepted, duplicate or rejected.",

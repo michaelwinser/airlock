@@ -171,7 +171,7 @@ func (s *Store) uses(ctx context.Context, rows []query.LedgerUsageSummary, versi
 	for _, r := range rows {
 		pid, v := postgres.ULID(r.ProjectID), byID[r.VersionID]
 		u := ledger.Use{
-			ProjectID: pid, Project: projects[pid].Path, Package: v.Package, Version: v.Version,
+			ProjectID: pid, Project: projects[pid].Path, VersionID: r.VersionID, Package: v.Package, Version: v.Version,
 			FirstSeen: r.FirstSeen.Time.UTC(), LastSeen: r.LastSeen.Time.UTC(), Builds: r.BuildCount,
 		}
 		if r.LastBuildID.Valid {
@@ -264,7 +264,7 @@ func (s *Store) Build(ctx context.Context, buildID string) (ledger.BuildUsage, e
 	out.ProjectID, out.Versions = postgres.ULID(m.ProjectID), int64(len(m.VersionIds))
 	out.FirstAt, out.LastAt = m.FirstAt.Time.UTC(), m.LastAt.Time.UTC()
 	for _, v := range versions {
-		out.Components = append(out.Components, ledger.Component{Package: v.Package, Version: v.Version})
+		out.Components = append(out.Components, ledger.Component{VersionID: v.ID, Package: v.Package, Version: v.Version})
 	}
 	slices.SortFunc(out.Components, func(a, b ledger.Component) int {
 		return cmp.Or(cmp.Compare(a.Package, b.Package), cmp.Compare(a.Version, b.Version))

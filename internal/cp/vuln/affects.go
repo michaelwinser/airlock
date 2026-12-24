@@ -103,3 +103,40 @@ func compare(scheme, a, b string) int {
 	}
 	return vers.CompareWithScheme(a, b, scheme)
 }
+
+// FixedIn returns the lowest version that the advisory says fixes it for
+// a package, above version; empty if it names none.
+func (a Advisory) FixedIn(pkg, version string) string {
+	best := ""
+	for _, af := range a.OSV.Affected {
+		p, ok := PackageURL(af.Package.Ecosystem, af.Package.Name)
+		if !ok || p != pkg {
+			continue
+		}
+		scheme, _ := EcosystemByOSV(af.Package.Ecosystem)
+		best = lowestFixAbove(af, scheme.PURLType, comparable(scheme.PURLType, version), best)
+	}
+	if best != "" && strings.HasPrefix(pkg, "pkg:golang/") && !strings.HasPrefix(best, "v") {
+		best = "v" + best // As Go writes it.
+	}
+	return best
+}
+
+// lowestFixAbove returns the lowest of best and af's fixed events above v.
+func lowestFixAbove(af vulns.Affected, scheme, v, best string) string {
+	for _, r := range af.Ranges {
+		if r.Type != "SEMVER" && r.Type != "ECOSYSTEM" {
+			continue
+		}
+		for _, e := range r.Events {
+			if e.Fixed == "" {
+				continue
+			}
+			f := comparable(scheme, e.Fixed)
+			if compare(scheme, f, v) > 0 && (best == "" || compare(scheme, f, comparable(scheme, best)) < 0) {
+				best = e.Fixed
+			}
+		}
+	}
+	return best
+}

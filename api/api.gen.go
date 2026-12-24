@@ -19,6 +19,33 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// Defines values for AdvisorySummarySeverity.
+const (
+	AdvisorySummarySeverityCritical AdvisorySummarySeverity = "critical"
+	AdvisorySummarySeverityHigh     AdvisorySummarySeverity = "high"
+	AdvisorySummarySeverityLow      AdvisorySummarySeverity = "low"
+	AdvisorySummarySeverityMedium   AdvisorySummarySeverity = "medium"
+	AdvisorySummarySeverityUnknown  AdvisorySummarySeverity = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the AdvisorySummarySeverity enum.
+func (e AdvisorySummarySeverity) Valid() bool {
+	switch e {
+	case AdvisorySummarySeverityCritical:
+		return true
+	case AdvisorySummarySeverityHigh:
+		return true
+	case AdvisorySummarySeverityLow:
+		return true
+	case AdvisorySummarySeverityMedium:
+		return true
+	case AdvisorySummarySeverityUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AnomalyKind.
 const (
 	NewNetwork AnomalyKind = "new_network"
@@ -32,6 +59,118 @@ func (e AnomalyKind) Valid() bool {
 	default:
 		return false
 	}
+}
+
+// Defines values for FindingResolvedReason.
+const (
+	NotAffected FindingResolvedReason = "not_affected"
+	Withdrawn   FindingResolvedReason = "withdrawn"
+)
+
+// Valid indicates whether the value is a known member of the FindingResolvedReason enum.
+func (e FindingResolvedReason) Valid() bool {
+	switch e {
+	case NotAffected:
+		return true
+	case Withdrawn:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for FindingState.
+const (
+	FindingStateOpen     FindingState = "open"
+	FindingStateResolved FindingState = "resolved"
+)
+
+// Valid indicates whether the value is a known member of the FindingState enum.
+func (e FindingState) Valid() bool {
+	switch e {
+	case FindingStateOpen:
+		return true
+	case FindingStateResolved:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListFindingsParamsSeverity.
+const (
+	ListFindingsParamsSeverityCritical ListFindingsParamsSeverity = "critical"
+	ListFindingsParamsSeverityHigh     ListFindingsParamsSeverity = "high"
+	ListFindingsParamsSeverityLow      ListFindingsParamsSeverity = "low"
+	ListFindingsParamsSeverityMedium   ListFindingsParamsSeverity = "medium"
+)
+
+// Valid indicates whether the value is a known member of the ListFindingsParamsSeverity enum.
+func (e ListFindingsParamsSeverity) Valid() bool {
+	switch e {
+	case ListFindingsParamsSeverityCritical:
+		return true
+	case ListFindingsParamsSeverityHigh:
+		return true
+	case ListFindingsParamsSeverityLow:
+		return true
+	case ListFindingsParamsSeverityMedium:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListFindingsParamsState.
+const (
+	ListFindingsParamsStateAll      ListFindingsParamsState = "all"
+	ListFindingsParamsStateOpen     ListFindingsParamsState = "open"
+	ListFindingsParamsStateResolved ListFindingsParamsState = "resolved"
+)
+
+// Valid indicates whether the value is a known member of the ListFindingsParamsState enum.
+func (e ListFindingsParamsState) Valid() bool {
+	switch e {
+	case ListFindingsParamsStateAll:
+		return true
+	case ListFindingsParamsStateOpen:
+		return true
+	case ListFindingsParamsStateResolved:
+		return true
+	default:
+		return false
+	}
+}
+
+// AdvisoryReport defines model for AdvisoryReport.
+type AdvisoryReport struct {
+	Advisory AdvisorySummary `json:"advisory"`
+
+	// Affected Open findings first, each with the projects that used the version (at most 100 per version).
+	Affected []AffectedVersion `json:"affected"`
+}
+
+// AdvisorySummary defines model for AdvisorySummary.
+type AdvisorySummary struct {
+	Aliases []string `json:"aliases"`
+
+	// CvssScore Highest CVSS base score; absent if none.
+	CvssScore   *float32                `json:"cvss_score,omitempty"`
+	Id          string                  `json:"id"`
+	ModifiedAt  *time.Time              `json:"modified_at,omitempty"`
+	PublishedAt *time.Time              `json:"published_at,omitempty"`
+	Severity    AdvisorySummarySeverity `json:"severity"`
+	Summary     string                  `json:"summary"`
+	WithdrawnAt *time.Time              `json:"withdrawn_at,omitempty"`
+}
+
+// AdvisorySummarySeverity defines model for AdvisorySummary.Severity.
+type AdvisorySummarySeverity string
+
+// AffectedVersion defines model for AffectedVersion.
+type AffectedVersion struct {
+	Finding Finding `json:"finding"`
+	Users   []Usage `json:"users"`
 }
 
 // Anomaly defines model for Anomaly.
@@ -196,6 +335,41 @@ type EventBatch struct {
 
 	// Schema The event schema version. Must be airlock.events/v1.
 	Schema string `json:"schema"`
+}
+
+// Finding defines model for Finding.
+type Finding struct {
+	Advisory    AdvisorySummary `json:"advisory"`
+	FirstSeenAt time.Time       `json:"first_seen_at"`
+
+	// FixedIn The lowest version the advisory says fixes it; absent if it names none.
+	FixedIn *string `json:"fixed_in,omitempty"`
+
+	// Id fnd_ followed by a ULID.
+	Id string `json:"id"`
+
+	// Purl Versionless package URL.
+	Purl       string     `json:"purl"`
+	ResolvedAt *time.Time `json:"resolved_at,omitempty"`
+
+	// ResolvedReason Why it was resolved; not_affected means the advisory no longer names the version.
+	ResolvedReason *FindingResolvedReason `json:"resolved_reason,omitempty"`
+	State          FindingState           `json:"state"`
+	Version        string                 `json:"version"`
+}
+
+// FindingResolvedReason Why it was resolved; not_affected means the advisory no longer names the version.
+type FindingResolvedReason string
+
+// FindingState defines model for Finding.State.
+type FindingState string
+
+// FindingList defines model for FindingList.
+type FindingList struct {
+	Items []Finding `json:"items"`
+
+	// NextCursor Pass as cursor for the next page; absent on the last page.
+	NextCursor *string `json:"next_cursor,omitempty"`
 }
 
 // IdentitySettings defines model for IdentitySettings.
@@ -455,6 +629,34 @@ type ListEdgesParams struct {
 	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// ListFindingsParams defines parameters for ListFindings.
+type ListFindingsParams struct {
+	// Project Only versions this project used, by ID (prj_…) or path.
+	Project *string `form:"project,omitempty" json:"project,omitempty"`
+
+	// Build Only versions this build fetched, by ID (bld_…) or identity (project~build).
+	Build *string `form:"build,omitempty" json:"build,omitempty"`
+
+	// Package Only this package, as a versionless package URL.
+	Package *string `form:"package,omitempty" json:"package,omitempty"`
+
+	// Severity The lowest severity to include.
+	Severity *ListFindingsParamsSeverity `form:"severity,omitempty" json:"severity,omitempty"`
+	State    *ListFindingsParamsState    `form:"state,omitempty" json:"state,omitempty"`
+
+	// Cursor The next_cursor of the previous page; omit for the first page.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Limit The most items to return.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListFindingsParamsSeverity defines parameters for ListFindings.
+type ListFindingsParamsSeverity string
+
+// ListFindingsParamsState defines parameters for ListFindings.
+type ListFindingsParamsState string
+
 // ListPackageUsersParams defines parameters for ListPackageUsers.
 type ListPackageUsersParams struct {
 	// Cursor The next_cursor of the previous page; omit for the first page.
@@ -577,6 +779,13 @@ func WithRequestEditorFn(fn RequestEditorFn) ClientOption {
 // The interface specification for the client above.
 type ClientInterface interface {
 
+	// GetAdvisory An advisory, and who it affects
+	//
+	// The advisory, every version it affects or affected, and, for each affected version, the projects that used it (FR-5.3): "affected projects for advisory X".
+	//
+	// Corresponds with GET /v1/advisories/{advisory} (the `GetAdvisory` operationId).
+	GetAdvisory(ctx context.Context, advisory string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListAnomalies Anomalies flagged in usage
 	//
 	// Flags for people to look at, newest first; nothing is blocked. In M2 the one kind is new_network: a project seen from a network (the source IP's /24, or /64 for IPv6) it was not seen from before. A project's first network is its baseline.
@@ -645,6 +854,13 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /v1/edges/{edge}/tokens (the `IssueEdgeToken` operationId).
 	IssueEdgeToken(ctx context.Context, edge string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListFindings Vulnerability findings
+	//
+	// Versions that advisories affect (FR-5.2), most severe first, then newest: org-wide, or the versions one project or one build used, or one package's. Open findings only unless state says otherwise.
+	//
+	// Corresponds with GET /v1/findings (the `ListFindings` operationId).
+	ListFindings(ctx context.Context, params *ListFindingsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListPackageUsers Who used a package
 	//
@@ -726,6 +942,23 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /v1/status (the `GetStatus` operationId).
 	GetStatus(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+}
+
+// GetAdvisory An advisory, and who it affects
+//
+// The advisory, every version it affects or affected, and, for each affected version, the projects that used it (FR-5.3): "affected projects for advisory X".
+//
+// Corresponds with GET /v1/advisories/{advisory} (the `GetAdvisory` operationId).
+func (c *Client) GetAdvisory(ctx context.Context, advisory string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetAdvisoryRequest(c.Server, advisory)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
 }
 
 // ListAnomalies Anomalies flagged in usage
@@ -877,6 +1110,23 @@ func (c *Client) CreateEdge(ctx context.Context, body CreateEdgeJSONRequestBody,
 // Corresponds with POST /v1/edges/{edge}/tokens (the `IssueEdgeToken` operationId).
 func (c *Client) IssueEdgeToken(ctx context.Context, edge string, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewIssueEdgeTokenRequest(c.Server, edge)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListFindings Vulnerability findings
+//
+// Versions that advisories affect (FR-5.2), most severe first, then newest: org-wide, or the versions one project or one build used, or one package's. Open findings only unless state says otherwise.
+//
+// Corresponds with GET /v1/findings (the `ListFindings` operationId).
+func (c *Client) ListFindings(ctx context.Context, params *ListFindingsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListFindingsRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -1076,6 +1326,40 @@ func (c *Client) GetStatus(ctx context.Context, reqEditors ...RequestEditorFn) (
 		return nil, err
 	}
 	return c.Client.Do(req)
+}
+
+// NewGetAdvisoryRequest constructs an http.Request for the GetAdvisory method
+func NewGetAdvisoryRequest(server string, advisory string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "advisory", advisory, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/advisories/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
 }
 
 // NewListAnomaliesRequest constructs an http.Request for the ListAnomalies method
@@ -1405,6 +1689,132 @@ func NewIssueEdgeTokenRequest(server string, edge string) (*http.Request, error)
 	}
 
 	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewListFindingsRequest constructs an http.Request for the ListFindings method
+func NewListFindingsRequest(server string, params *ListFindingsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/findings"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Project != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project", *params.Project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Build != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "build", *params.Build, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Package != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "package", *params.Package, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Severity != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "severity", *params.Severity, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.State != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "state", *params.State, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1909,6 +2319,15 @@ func WithBaseURL(baseURL string) ClientOption {
 // ClientWithResponsesInterface is the interface specification for the client with responses above.
 type ClientWithResponsesInterface interface {
 
+	// GetAdvisoryWithResponse An advisory, and who it affects
+	//
+	// The advisory, every version it affects or affected, and, for each affected version, the projects that used it (FR-5.3): "affected projects for advisory X".
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/advisories/{advisory} (the `GetAdvisory` operationId).
+	GetAdvisoryWithResponse(ctx context.Context, advisory string, reqEditors ...RequestEditorFn) (*GetAdvisoryResponse, error)
+
 	// ListAnomaliesWithResponse Anomalies flagged in usage
 	//
 	// Flags for people to look at, newest first; nothing is blocked. In M2 the one kind is new_network: a project seen from a network (the source IP's /24, or /64 for IPv6) it was not seen from before. A project's first network is its baseline.
@@ -1987,6 +2406,15 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /v1/edges/{edge}/tokens (the `IssueEdgeToken` operationId).
 	IssueEdgeTokenWithResponse(ctx context.Context, edge string, reqEditors ...RequestEditorFn) (*IssueEdgeTokenResponse, error)
+
+	// ListFindingsWithResponse Vulnerability findings
+	//
+	// Versions that advisories affect (FR-5.2), most severe first, then newest: org-wide, or the versions one project or one build used, or one package's. Open findings only unless state says otherwise.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/findings (the `ListFindings` operationId).
+	ListFindingsWithResponse(ctx context.Context, params *ListFindingsParams, reqEditors ...RequestEditorFn) (*ListFindingsResponse, error)
 
 	// ListPackageUsersWithResponse Who used a package
 	//
@@ -2082,6 +2510,54 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /v1/status (the `GetStatus` operationId).
 	GetStatusWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetStatusResponse, error)
+}
+
+type GetAdvisoryResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AdvisoryReport
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetAdvisoryResponse) GetJSON200() *AdvisoryReport {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetAdvisoryResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetAdvisoryResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetAdvisoryResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetAdvisoryResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetAdvisoryResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
 }
 
 type ListAnomaliesResponse struct {
@@ -2428,6 +2904,54 @@ func (r IssueEdgeTokenResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r IssueEdgeTokenResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListFindingsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *FindingList
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListFindingsResponse) GetJSON200() *FindingList {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListFindingsResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListFindingsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListFindingsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListFindingsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListFindingsResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -2866,6 +3390,21 @@ func (r GetStatusResponse) ContentType() string {
 	return ""
 }
 
+// GetAdvisoryWithResponse An advisory, and who it affects
+//
+// The advisory, every version it affects or affected, and, for each affected version, the projects that used it (FR-5.3): "affected projects for advisory X".
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/advisories/{advisory} (the `GetAdvisory` operationId).
+func (c *ClientWithResponses) GetAdvisoryWithResponse(ctx context.Context, advisory string, reqEditors ...RequestEditorFn) (*GetAdvisoryResponse, error) {
+	rsp, err := c.GetAdvisory(ctx, advisory, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetAdvisoryResponse(rsp)
+}
+
 // ListAnomaliesWithResponse Anomalies flagged in usage
 //
 // Flags for people to look at, newest first; nothing is blocked. In M2 the one kind is new_network: a project seen from a network (the source IP's /24, or /64 for IPv6) it was not seen from before. A project's first network is its baseline.
@@ -2997,6 +3536,21 @@ func (c *ClientWithResponses) IssueEdgeTokenWithResponse(ctx context.Context, ed
 		return nil, err
 	}
 	return ParseIssueEdgeTokenResponse(rsp)
+}
+
+// ListFindingsWithResponse Vulnerability findings
+//
+// Versions that advisories affect (FR-5.2), most severe first, then newest: org-wide, or the versions one project or one build used, or one package's. Open findings only unless state says otherwise.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/findings (the `ListFindings` operationId).
+func (c *ClientWithResponses) ListFindingsWithResponse(ctx context.Context, params *ListFindingsParams, reqEditors ...RequestEditorFn) (*ListFindingsResponse, error) {
+	rsp, err := c.ListFindings(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListFindingsResponse(rsp)
 }
 
 // ListPackageUsersWithResponse Who used a package
@@ -3158,6 +3712,39 @@ func (c *ClientWithResponses) GetStatusWithResponse(ctx context.Context, reqEdit
 		return nil, err
 	}
 	return ParseGetStatusResponse(rsp)
+}
+
+// ParseGetAdvisoryResponse parses an HTTP response from a GetAdvisoryWithResponse call
+func ParseGetAdvisoryResponse(rsp *http.Response) (*GetAdvisoryResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetAdvisoryResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AdvisoryReport
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
 }
 
 // ParseListAnomaliesResponse parses an HTTP response from a ListAnomaliesWithResponse call
@@ -3404,6 +3991,39 @@ func ParseIssueEdgeTokenResponse(rsp *http.Response) (*IssueEdgeTokenResponse, e
 			return nil, err
 		}
 		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListFindingsResponse parses an HTTP response from a ListFindingsWithResponse call
+func ParseListFindingsResponse(rsp *http.Response) (*ListFindingsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListFindingsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest FindingList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Problem
@@ -3716,6 +4336,9 @@ func ParseGetStatusResponse(rsp *http.Response) (*GetStatusResponse, error) {
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// GetAdvisory An advisory, and who it affects
+	// (GET /v1/advisories/{advisory})
+	GetAdvisory(w http.ResponseWriter, r *http.Request, advisory string)
 	// ListAnomalies Anomalies flagged in usage
 	// (GET /v1/anomalies)
 	ListAnomalies(w http.ResponseWriter, r *http.Request, params ListAnomaliesParams)
@@ -3737,6 +4360,9 @@ type ServerInterface interface {
 	// IssueEdgeToken Issue an edge token
 	// (POST /v1/edges/{edge}/tokens)
 	IssueEdgeToken(w http.ResponseWriter, r *http.Request, edge string)
+	// ListFindings Vulnerability findings
+	// (GET /v1/findings)
+	ListFindings(w http.ResponseWriter, r *http.Request, params ListFindingsParams)
 	// ListPackageUsers Who used a package
 	// (GET /v1/packages/{purl}/users)
 	ListPackageUsers(w http.ResponseWriter, r *http.Request, purl string, params ListPackageUsersParams)
@@ -3774,6 +4400,32 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// GetAdvisory operation middleware
+func (siw *ServerInterfaceWrapper) GetAdvisory(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "advisory" -------------
+	var advisory string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "advisory", r.PathValue("advisory"), &advisory, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "advisory", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAdvisory(w, r, advisory)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // ListAnomalies operation middleware
 func (siw *ServerInterfaceWrapper) ListAnomalies(w http.ResponseWriter, r *http.Request) {
@@ -3992,6 +4644,117 @@ func (siw *ServerInterfaceWrapper) IssueEdgeToken(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.IssueEdgeToken(w, r, edge)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListFindings operation middleware
+func (siw *ServerInterfaceWrapper) ListFindings(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListFindingsParams
+
+	// ------------- Optional query parameter "project" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "project", r.URL.Query(), &params.Project, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "project"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "build" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "build", r.URL.Query(), &params.Build, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "build"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "build", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "package" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "package", r.URL.Query(), &params.Package, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "package"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "package", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "severity" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "severity", r.URL.Query(), &params.Severity, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "severity"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "severity", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "state" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "state", r.URL.Query(), &params.State, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "state"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "state", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListFindings(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4430,11 +5193,52 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/edges/{edge}/tokens", wrapper.IssueEdgeToken)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/dataplane/snapshot", wrapper.GetSnapshot)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/dataplane/events", wrapper.IngestEvents)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/findings", wrapper.ListFindings)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/advisories/{advisory}", wrapper.GetAdvisory)
 
 	return m
 }
 
 type ProblemApplicationProblemPlusJSONResponse Problem
+
+type GetAdvisoryRequestObject struct {
+	Advisory string `json:"advisory"`
+}
+
+type GetAdvisoryResponseObject interface {
+	VisitGetAdvisoryResponse(w http.ResponseWriter) error
+}
+
+type GetAdvisory200JSONResponse AdvisoryReport
+
+func (response GetAdvisory200JSONResponse) VisitGetAdvisoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAdvisorydefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetAdvisorydefaultApplicationProblemPlusJSONResponse) VisitGetAdvisoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
 
 type ListAnomaliesRequestObject struct {
 	Params ListAnomaliesParams
@@ -4736,6 +5540,45 @@ type IssueEdgeTokendefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response IssueEdgeTokendefaultApplicationProblemPlusJSONResponse) VisitIssueEdgeTokenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListFindingsRequestObject struct {
+	Params ListFindingsParams
+}
+
+type ListFindingsResponseObject interface {
+	VisitListFindingsResponse(w http.ResponseWriter) error
+}
+
+type ListFindings200JSONResponse FindingList
+
+func (response ListFindings200JSONResponse) VisitListFindingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListFindingsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListFindingsdefaultApplicationProblemPlusJSONResponse) VisitListFindingsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -5101,6 +5944,9 @@ func (response GetStatusdefaultApplicationProblemPlusJSONResponse) VisitGetStatu
 
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
+	// GetAdvisory An advisory, and who it affects
+	// (GET /v1/advisories/{advisory})
+	GetAdvisory(ctx context.Context, request GetAdvisoryRequestObject) (GetAdvisoryResponseObject, error)
 	// ListAnomalies Anomalies flagged in usage
 	// (GET /v1/anomalies)
 	ListAnomalies(ctx context.Context, request ListAnomaliesRequestObject) (ListAnomaliesResponseObject, error)
@@ -5122,6 +5968,9 @@ type StrictServerInterface interface {
 	// IssueEdgeToken Issue an edge token
 	// (POST /v1/edges/{edge}/tokens)
 	IssueEdgeToken(ctx context.Context, request IssueEdgeTokenRequestObject) (IssueEdgeTokenResponseObject, error)
+	// ListFindings Vulnerability findings
+	// (GET /v1/findings)
+	ListFindings(ctx context.Context, request ListFindingsRequestObject) (ListFindingsResponseObject, error)
 	// ListPackageUsers Who used a package
 	// (GET /v1/packages/{purl}/users)
 	ListPackageUsers(ctx context.Context, request ListPackageUsersRequestObject) (ListPackageUsersResponseObject, error)
@@ -5191,6 +6040,32 @@ type strictHandler struct {
 	ssi         StrictServerInterface
 	middlewares []StrictMiddlewareFunc
 	options     StrictHTTPServerOptions
+}
+
+// GetAdvisory operation middleware
+func (sh *strictHandler) GetAdvisory(w http.ResponseWriter, r *http.Request, advisory string) {
+	var request GetAdvisoryRequestObject
+
+	request.Advisory = advisory
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetAdvisory(ctx, request.(GetAdvisoryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetAdvisory")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetAdvisoryResponseObject); ok {
+		if err := validResponse.VisitGetAdvisoryResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
 }
 
 // ListAnomalies operation middleware
@@ -5378,6 +6253,32 @@ func (sh *strictHandler) IssueEdgeToken(w http.ResponseWriter, r *http.Request, 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(IssueEdgeTokenResponseObject); ok {
 		if err := validResponse.VisitIssueEdgeTokenResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListFindings operation middleware
+func (sh *strictHandler) ListFindings(w http.ResponseWriter, r *http.Request, params ListFindingsParams) {
+	var request ListFindingsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListFindings(ctx, request.(ListFindingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListFindings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListFindingsResponseObject); ok {
+		if err := validResponse.VisitListFindingsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

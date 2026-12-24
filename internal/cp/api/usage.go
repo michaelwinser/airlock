@@ -89,23 +89,9 @@ func (s *server) ListProjectBuilds(ctx context.Context, req gen.ListProjectBuild
 
 // GetBuild implements gen.StrictServerInterface.
 func (s *server) GetBuild(ctx context.Context, req gen.GetBuildRequestObject) (gen.GetBuildResponseObject, error) {
-	var b identity.Build
-	if rest, ok := strings.CutPrefix(req.Build, buildPrefix); ok {
-		found, err := s.identity.BuildsByIDs(ctx, []string{rest})
-		if err != nil {
-			return nil, err //nolint:wrapcheck // Mapped to a problem by classify.
-		}
-		if b, ok = found[rest]; !ok {
-			return nil, errNoBuild
-		}
-	} else {
-		id, err := shared.Parse(req.Build)
-		if err != nil || id.Build == "" {
-			return nil, &badRequest{fmt.Errorf("%q is neither a build ID (bld_…) nor project~build", req.Build)}
-		}
-		if b, err = s.identity.BuildByName(ctx, id); err != nil {
-			return nil, err //nolint:wrapcheck // Mapped to a problem by classify.
-		}
+	b, err := s.build(ctx, req.Build)
+	if err != nil {
+		return nil, err
 	}
 	usage, err := s.ledger.Build(ctx, b.ID)
 	if err != nil {
@@ -123,6 +109,26 @@ func (s *server) GetBuild(ctx context.Context, req gen.GetBuildRequestObject) (g
 }
 
 // project resolves a project reference: prj_ID or path.
+// build resolves a build's ID (bld_…) or identity (project~build).
+func (s *server) build(ctx context.Context, ref string) (identity.Build, error) {
+	if rest, ok := strings.CutPrefix(ref, buildPrefix); ok {
+		found, err := s.identity.BuildsByIDs(ctx, []string{rest})
+		if err != nil {
+			return identity.Build{}, err //nolint:wrapcheck // Mapped to a problem by classify.
+		}
+		if b, ok := found[rest]; ok {
+			return b, nil
+		}
+		return identity.Build{}, errNoBuild
+	}
+	id, err := shared.Parse(ref)
+	if err != nil || id.Build == "" {
+		return identity.Build{}, &badRequest{fmt.Errorf("%q is neither a build ID (bld_…) nor project~build", ref)}
+	}
+	b, err := s.identity.BuildByName(ctx, id)
+	return b, err //nolint:wrapcheck // Mapped to a problem by classify.
+}
+
 func (s *server) project(ctx context.Context, ref string) (identity.Project, error) {
 	if rest, ok := strings.CutPrefix(ref, projectPrefix); ok {
 		return s.identity.ProjectByID(ctx, rest) //nolint:wrapcheck // Mapped to a problem by classify.

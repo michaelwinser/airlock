@@ -63,6 +63,12 @@ func TestReads(t *testing.T) {
 		t.Fatalf("team-a/api builds %+v (%v)", builds, err)
 	}
 	b2, err := s.Build(ctx, builds[0].ID)
+	for i, c := range b2.Components { // Catalog IDs: present, then compared by name below.
+		if c.VersionID == 0 {
+			t.Errorf("component %+v has no version ID", c)
+		}
+		b2.Components[i].VersionID = 0
+	}
 	wantComponents := []ledger.Component{{Package: "pkg:cargo/serde", Version: "1.0.0"}, {Package: "pkg:npm/lodash", Version: "4.17.21"}}
 	if err != nil || !cmp.Equal(b2.Components, wantComponents) || !b2.LastAt.Equal(t0.Add(3*time.Minute)) {
 		t.Errorf("build b2 %+v (%v)", b2, err)

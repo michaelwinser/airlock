@@ -89,3 +89,17 @@ func TestAffectsOnlyItsPackage(t *testing.T) {
 		t.Errorf("a withdrawn advisory affects: %v", err)
 	}
 }
+
+func TestFixedIn(t *testing.T) {
+	t.Parallel()
+	a := advisory(t, "npm", "x", `"ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"1.1.0"},{"introduced":"2.0.0"},{"fixed":"2.3.1"}]}]`)
+	for v, want := range map[string]string{"1.0.0": "1.1.0", "2.1.0": "2.3.1", "3.0.0": ""} {
+		if got := a.FixedIn("pkg:npm/x", v); got != want {
+			t.Errorf("FixedIn(%s) = %q, want %q", v, got, want)
+		}
+	}
+	g := advisory(t, "Go", "golang.org/x/text", `"ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"0.3.3"}]}]`)
+	if got := g.FixedIn("pkg:golang/golang.org/x/text", "v0.0.0-20170915032832-14c0d48ead0c"); got != "v0.3.3" {
+		t.Errorf("Go FixedIn = %q", got)
+	}
+}

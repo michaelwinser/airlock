@@ -68,6 +68,7 @@ var ErrTooLarge = errors.New("too many events in one batch")
 type Use struct {
 	ProjectID string
 	Project   string // path
+	VersionID int64  // the catalog's
 	Package   string // versionless package URL
 	Version   string
 	FirstSeen time.Time
@@ -97,8 +98,9 @@ type BuildUsage struct {
 
 // Component is a version a build fetched.
 type Component struct {
-	Package string
-	Version string
+	VersionID int64 // the catalog's
+	Package   string
+	Version   string
 }
 
 // Page asks for one page of a list: Cursor is the previous page's
