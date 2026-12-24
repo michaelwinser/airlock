@@ -59,3 +59,6 @@ SELECT id, summary, severity, cvss_score, aliases, withdrawn, modified, publishe
 
 -- name: ResolvedFindingsByAdvisory :many
 SELECT * FROM vuln.findings WHERE advisory_id = @advisory_id AND source = @source AND state = 'resolved' ORDER BY resolved_at DESC;
+
+-- name: FindingsByIDs :many
+SELECT * FROM vuln.findings WHERE id = ANY(@ids::uuid[]) ORDER BY id;

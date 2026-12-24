@@ -1,0 +1,64 @@
+# Outbound webhooks (v1)
+
+Airlock POSTs an event to `webhooks.url` (docs/configuration.md) when a
+vulnerability finding changes. v1 is ROADMAP M3's: one endpoint, two event
+types and no signing. M7 generalizes it to every event type, with
+signatures.
+
+## Events
+
+| Type | When |
+|---|---|
+| `finding.created` | An advisory affects a version the catalog has: a new advisory, a changed one, or a new version of a package. Also sent when a resolved finding opens again. |
+| `finding.resolved` | It no longer does: the advisory was withdrawn (`resolved_reason: withdrawn`) or no longer names the version (`not_affected`). |
+
+The body is the API's `WebhookEvent` (`api/openapi.yaml`). Its `finding` is
+the API's `Finding`, as `GET /v1/findings` showed it when the change
+happened:
+
+```json
+{
+  "id": "evt_01KD…",
+  "type": "finding.created",
+  "occurred_at": "2026-12-23T12:00:10Z",
+  "finding": {
+    "id": "fnd_01KD…",
+    "advisory": {"id": "GO-2020-0015", "summary": "Infinite loop when decoding some inputs in golang.org/x/text",
+                 "severity": "high", "aliases": ["CVE-2020-14040"], "modified_at": "…", "published_at": "…"},
+    "purl": "pkg:golang/golang.org/x/text",
+    "version": "v0.0.0-20170915032832-14c0d48ead0c",
+    "fixed_in": "v0.3.3",
+    "state": "open",
+    "first_seen_at": "2026-12-23T12:00:10Z"
+  }
+}
+```
+
+To see which projects used the version, call `GET /v1/advisories/{id}`
+(or run `airlockctl advisory affected <id>`).
+
+## Delivery
+
+- **Headers:** `Content-Type: application/json`, `Airlock-Event` (the type)
+  and `Airlock-Delivery` (the event ID).
+- **Success:** any 2xx answer. Redirects are not followed, so a 3xx counts
+  as a failure.
+- **Retries:** failures are tried again, from 30 seconds apart doubling to
+  an hour, up to 10 attempts (about 8.5 hours). After that the delivery is
+  dead: `airlockctl status` counts it under `webhook.deliver`, and the
+  control plane's log has the error. Each attempt times out after 30 s.
+- **At least once:** a receiver can see an event twice. Deduplicate by
+  `Airlock-Delivery`, which stays the same on every retry.
+- **Order:** not guaranteed. Use `occurred_at`, or read the finding's
+  current state from the API.
+- **When:** in the transaction that changes the finding. An event goes out
+  if and only if the change is committed.
+
+With `webhooks.url` unset, nothing is queued. Deliveries already queued
+when it is unset stay queued until it is set again.
+
+## Trying it
+
+The fixtures stack (`make up`) points `webhooks.url` at a receiver in
+`test/fixtureregistry`. `make webhooks` prints what it got, as a JSON
+array of `{event, delivery, body}`, oldest first.

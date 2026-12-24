@@ -7,4 +7,4 @@ generate:
   client: true
 output: api.gen.go
 output-options:
-  skip-prune: false
+  skip-prune: true # keep WebhookEvent, which no path references

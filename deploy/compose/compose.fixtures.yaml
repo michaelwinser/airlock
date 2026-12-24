@@ -33,3 +33,4 @@ services:
     environment:
       AIRLOCK_VULN_OSV_URL: http://fixtureregistry:8081/osv
       AIRLOCK_VULN_SYNC_INTERVAL: 10s
+      AIRLOCK_WEBHOOKS_URL: http://fixtureregistry:8081/webhooks/

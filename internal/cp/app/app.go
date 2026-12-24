@@ -31,6 +31,7 @@ import (
 	gen "github.com/michaelwinser/airlock/api"
 	"github.com/michaelwinser/airlock/internal/cp/api"
 	catalogstore "github.com/michaelwinser/airlock/internal/cp/catalog/store"
+	"github.com/michaelwinser/airlock/internal/cp/connectors"
 	"github.com/michaelwinser/airlock/internal/cp/cpconfig"
 	identitystore "github.com/michaelwinser/airlock/internal/cp/identity/store"
 	"github.com/michaelwinser/airlock/internal/cp/jobs"
@@ -86,7 +87,14 @@ func Run(ctx context.Context, opts Options) error {
 	ids := id.NewULID(opts.Clock)
 	idents := identitystore.New(pool, opts.Clock, ids)
 	queue := jobs.NewQueue(opts.Clock, ids)
-	vulns, err := vulnModule(cfg.Vuln, pool, queue, ids, opts)
+	hooks := webhooks(cfg.Webhooks, queue)
+	var notifier connectors.Notifier
+	kinds := []jobs.Kind{}
+	if hooks != nil {
+		notifier = hooks
+		kinds = append(kinds, hooks.Kind())
+	}
+	vulns, err := vulnModule(cfg.Vuln, pool, queue, ids, notifier, opts)
 	if err != nil {
 		return err
 	}
@@ -95,7 +103,7 @@ func Run(ctx context.Context, opts Options) error {
 	runner, err := jobs.NewRunner(jobs.RunnerOptions{
 		Pool: pool, Clock: opts.Clock, Queue: queue, Log: opts.Log,
 		Workers: cfg.Jobs.Workers, Poll: cfg.Jobs.PollInterval.D(), Metrics: reg,
-	}, vulns.kinds()...)
+	}, append(kinds, vulns.kinds()...)...)
 	if err != nil {
 		return fmt.Errorf("jobs: %w", err)
 	}
@@ -147,7 +155,7 @@ type vulnParts struct {
 // vulnModule builds the vuln module, or nil when it is disabled. Matching
 // needs the catalog, which needs vulnModule's hook, so matchCatalog
 // completes it.
-func vulnModule(cfg cpconfig.Vuln, pool *pgxpool.Pool, queue *jobs.Queue, ids id.Generator, opts Options) (*vulnParts, error) {
+func vulnModule(cfg cpconfig.Vuln, pool *pgxpool.Pool, queue *jobs.Queue, ids id.Generator, n connectors.Notifier, opts Options) (*vulnParts, error) {
 	if !cfg.Enabled {
 		return nil, nil
 	}
@@ -158,7 +166,7 @@ func vulnModule(cfg cpconfig.Vuln, pool *pgxpool.Pool, queue *jobs.Queue, ids id
 	st := vulnstore.New(pool, opts.Clock)
 	v := &vulnParts{
 		status: vulnFeeds{st, cfg.Ecosystems}, queue: queue, every: cfg.SyncInterval.D(),
-		match: match.Options{Store: st, IDs: ids, Log: opts.Log},
+		match: match.Options{Store: st, IDs: ids, Log: opts.Log, Changed: findingEvents(n, opts.Clock, ids)},
 	}
 	v.syncer = ingest.New(ingest.Options{
 		Source: src, Store: st, Ecosystems: cfg.Ecosystems, Log: opts.Log,

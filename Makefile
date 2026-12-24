@@ -43,7 +43,7 @@ export CGO_ENABLED := 0
 GOROOT_BIN := $(shell $(GO) env GOROOT)/bin
 export PATH := $(GOROOT_BIN):$(PATH)
 
-.PHONY: all build test test-integration lint fmt fmt-check vet archtest \
+.PHONY: all build test test-integration lint fmt fmt-check vet archtest webhooks \
         generate generate-check vuln licenses check tools clean help \
         up certs ctl-linux down reset ps logs requests logs-dump e2e bench demo demo-lint
 
@@ -154,6 +154,9 @@ logs: ## Follow stack logs
 
 requests: ## Follow the edge's request log (who fetched what)
 	$(COMPOSE) exec edge tail -n 20 -f /var/log/airlock/requests.jsonl
+
+webhooks: ## Print what the fixtures stack's webhook receiver got (docs/webhooks.md)
+	@$(COMPOSE_ALL) exec -T fixtureregistry wget -q -O - http://127.0.0.1:8081/webhooks/
 
 logs-dump: ## Print stack logs and exit (CI)
 	$(COMPOSE) logs --no-color --timestamps

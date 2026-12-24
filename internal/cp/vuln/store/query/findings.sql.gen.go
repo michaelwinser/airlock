@@ -87,6 +87,42 @@ func (q *Queries) AdvisorySummary(ctx context.Context, id string) (AdvisorySumma
 	return i, err
 }
 
+const findingsByIDs = `-- name: FindingsByIDs :many
+SELECT id, advisory_id, version_id, package_purl, version, source, state, first_seen_at, resolved_at, resolved_reason, updated_at FROM vuln.findings WHERE id = ANY($1::uuid[]) ORDER BY id
+`
+
+func (q *Queries) FindingsByIDs(ctx context.Context, ids []pgtype.UUID) ([]VulnFinding, error) {
+	rows, err := q.db.Query(ctx, findingsByIDs, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []VulnFinding
+	for rows.Next() {
+		var i VulnFinding
+		if err := rows.Scan(
+			&i.ID,
+			&i.AdvisoryID,
+			&i.VersionID,
+			&i.PackagePurl,
+			&i.Version,
+			&i.Source,
+			&i.State,
+			&i.FirstSeenAt,
+			&i.ResolvedAt,
+			&i.ResolvedReason,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listFindings = `-- name: ListFindings :many
 SELECT f.id, f.advisory_id, f.version_id, f.package_purl, f.version, f.state, f.first_seen_at, f.resolved_at, f.resolved_reason,
        a.summary, a.severity, a.cvss_score, a.aliases, a.withdrawn, a.doc,

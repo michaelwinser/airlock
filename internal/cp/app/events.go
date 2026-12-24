@@ -1,0 +1,79 @@
+package app
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"github.com/michaelwinser/airlock/internal/cp/api"
+	"github.com/michaelwinser/airlock/internal/cp/connectors"
+	"github.com/michaelwinser/airlock/internal/cp/connectors/webhook"
+	"github.com/michaelwinser/airlock/internal/cp/cpconfig"
+	"github.com/michaelwinser/airlock/internal/cp/jobs"
+	"github.com/michaelwinser/airlock/internal/cp/vuln"
+	"github.com/michaelwinser/airlock/internal/cp/vuln/match"
+	vulnstore "github.com/michaelwinser/airlock/internal/cp/vuln/store"
+	"github.com/michaelwinser/airlock/internal/shared/buildinfo"
+	"github.com/michaelwinser/airlock/internal/shared/clock"
+	"github.com/michaelwinser/airlock/internal/shared/id"
+)
+
+// Event types (docs/webhooks.md).
+const (
+	eventFindingCreated  = "finding.created"
+	eventFindingResolved = "finding.resolved"
+	eventPrefix          = "evt_"
+)
+
+// webhooks returns the webhook sender, or nil when webhooks.url is unset.
+func webhooks(cfg cpconfig.Webhooks, queue jobs.Enqueuer) *webhook.Sender {
+	if cfg.URL.Empty() {
+		return nil
+	}
+	// No redirects: a receiver that moved says so with an error, which
+	// retries, rather than taking the event somewhere unconfigured.
+	hc := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return webhook.New(cfg.URL.Reveal(), hc, queue, "airlock-cp/"+buildinfo.Get().Version)
+}
+
+// findingEvents tells n about the findings matching changed, in the
+// matching transaction; nil if there is nothing to tell.
+func findingEvents(n connectors.Notifier, clk clock.Clock, ids id.Generator) match.Changed {
+	if n == nil {
+		return nil
+	}
+	return func(ctx context.Context, m *vulnstore.Matching, changes []vuln.FindingChange) error {
+		fids := make([]string, len(changes))
+		for i, c := range changes {
+			fids[i] = c.ID
+		}
+		reports, err := m.Reports(ctx, fids)
+		if err != nil {
+			return err //nolint:wrapcheck // Says what failed.
+		}
+		at := clk.Now()
+		events := make([]connectors.Event, 0, len(reports))
+		for _, c := range changes {
+			for _, r := range reports {
+				if r.ID != c.ID {
+					continue
+				}
+				e, err := findingEvent(c, r, ids.New(), at)
+				if err != nil {
+					return err
+				}
+				events = append(events, e)
+			}
+		}
+		return n.Notify(ctx, m.Tx(), events)
+	}
+}
+
+func findingEvent(c vuln.FindingChange, r vuln.Report, ulid string, at time.Time) (connectors.Event, error) {
+	typ := eventFindingCreated // Reopened is, to a receiver, new again.
+	if c.Change == vuln.ChangeResolved {
+		typ = eventFindingResolved
+	}
+	body, err := api.WebhookEvent(eventPrefix+ulid, typ, at, r)
+	return connectors.Event{ID: eventPrefix + ulid, Type: typ, Body: body}, err //nolint:wrapcheck // Says what failed.
+}
