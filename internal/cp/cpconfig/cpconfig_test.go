@@ -86,3 +86,47 @@ func TestValidateReportsEverything(t *testing.T) {
 		t.Errorf("tls conflict: %v", err)
 	}
 }
+
+func TestWebhookEndpoints(t *testing.T) {
+	t.Parallel()
+	base := map[string]string{
+		"AIRLOCK_TLS_DISABLED": "true", "AIRLOCK_DATABASE_URL": "postgres://db/x", "AIRLOCK_AUTH_ADMIN_TOKEN": token,
+		"AIRLOCK_SNAPSHOT_SIGNING_KEY_FILE": "/k.pem", "AIRLOCK_WEBHOOKS_URL": "https://hooks.example/all",
+		"AIRLOCK_WEBHOOKS_SECRET": "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
+	}
+	load := func(yaml string) (cpconfig.Config, error) {
+		path := filepath.Join(t.TempDir(), "cp.yaml")
+		if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return cpconfig.Load(path, env(base))
+	}
+	c, err := load("webhooks:\n  endpoints:\n    - {name: sec, url: 'https://sec.example/h', events: [finding.*, waiver.expired]}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := c.Webhooks.All()
+	if len(all) != 2 || all[0].Name != "default" || all[0].Secret.Empty() || all[1].Name != "sec" || len(all[1].Events) != 2 {
+		t.Errorf("endpoints %+v", all)
+	}
+	_, err = load(`webhooks:
+  endpoints:
+    - {name: Bad_Name, url: 'https://x.example'}
+    - {name: default, url: 'https://x.example'}
+    - {name: ok, url: 'ftp://s3cr3t@x.example', secret: whsec_c2hvcnQ=, events: [finding, 'Finding.*']}
+`)
+	if err == nil {
+		t.Fatal("invalid endpoints accepted")
+	}
+	for _, want := range []string{
+		`endpoints[0].name "Bad_Name"`, `endpoints[1].name "default" is used twice`, "endpoints[2].url is not",
+		"endpoints[2].secret key is not 24 to 64 bytes", `endpoints[2].events: "finding"`, `endpoints[2].events: "Finding.*"`,
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not mention %q", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), "s3cr3t") || strings.Contains(err.Error(), "c2hvcnQ") {
+		t.Errorf("error %q reveals a secret", err)
+	}
+}

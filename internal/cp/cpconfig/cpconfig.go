@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"regexp"
 	"time"
 
+	"github.com/michaelwinser/airlock/internal/cp/connectors"
 	"github.com/michaelwinser/airlock/internal/cp/vuln"
 	"github.com/michaelwinser/airlock/internal/shared/config"
 	"github.com/michaelwinser/airlock/internal/shared/secret"
@@ -85,9 +87,34 @@ func (r Registries) ByType() map[string]string {
 
 // Webhooks configures outbound webhooks (docs/webhooks.md).
 type Webhooks struct {
-	// URL receives every event as a POST; empty sends none. It is a
-	// secret because receivers often put a token in it.
+	// URL receives every event as a POST: the endpoint named "default".
+	// Empty, there is no such endpoint. It is a secret because receivers
+	// often put a token in it.
 	URL secret.String `yaml:"url"`
+	// Secret signs what URL is sent (Standard Webhooks: whsec_ and a
+	// base64 key); empty sends it unsigned.
+	Secret secret.String `yaml:"secret"`
+	// Endpoints are further receivers (YAML only).
+	Endpoints []WebhookEndpoint `yaml:"endpoints"`
+}
+
+// WebhookEndpoint is one receiver of webhooks.
+type WebhookEndpoint struct {
+	Name   string        `yaml:"name"`
+	URL    secret.String `yaml:"url"`
+	Secret secret.String `yaml:"secret"`
+	// Events it wants: names such as waiver.expired, prefixes such as
+	// finding.*, or *. Empty wants every event.
+	Events []string `yaml:"events"`
+}
+
+// All lists every endpoint, webhooks.url first as "default".
+func (w Webhooks) All() []WebhookEndpoint {
+	var out []WebhookEndpoint
+	if !w.URL.Empty() {
+		out = append(out, WebhookEndpoint{Name: connectors.DefaultWebhook, URL: w.URL, Secret: w.Secret})
+	}
+	return append(out, w.Endpoints...)
 }
 
 // Vuln configures vulnerability data (DESIGN §6.8).
@@ -247,15 +274,53 @@ func (c Config) Validate() error {
 	return nil
 }
 
+var (
+	endpointName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+	eventPattern = regexp.MustCompile(`^(\*|[a-z]+\.(\*|[a-z]+))$`)
+)
+
 func (w Webhooks) validate() []error {
-	u := w.URL.Reveal()
-	if u == "" {
-		return nil
+	var errs []error
+	if w.URL.Empty() && !w.Secret.Empty() {
+		errs = append(errs, errors.New("webhooks.secret is set without webhooks.url"))
 	}
-	if p, err := url.Parse(u); err != nil || (p.Scheme != "https" && p.Scheme != "http") || p.Host == "" {
-		return []error{errors.New("webhooks.url is not an http or https URL")} // Not shown: it may hold a token.
+	seen := map[string]bool{}
+	for i, e := range w.All() {
+		at := fmt.Sprintf("webhooks.endpoints[%d]", i)
+		if !w.URL.Empty() {
+			at = fmt.Sprintf("webhooks.endpoints[%d]", i-1)
+			if i == 0 {
+				at = "webhooks"
+			}
+		}
+		if seen[e.Name] {
+			errs = append(errs, fmt.Errorf("%s.name %q is used twice (webhooks.url is %q)", at, e.Name, connectors.DefaultWebhook))
+		}
+		seen[e.Name] = true
+		errs = append(errs, e.validate(at)...)
 	}
-	return nil
+	return errs
+}
+
+func (e WebhookEndpoint) validate(at string) []error {
+	var errs []error
+	if !endpointName.MatchString(e.Name) {
+		errs = append(errs, fmt.Errorf("%s.name %q is not lower-case letters, digits and hyphens", at, e.Name))
+	}
+	if p, err := url.Parse(e.URL.Reveal()); err != nil || (p.Scheme != "https" && p.Scheme != "http") || p.Host == "" {
+		errs = append(errs, fmt.Errorf("%s.url is not an http or https URL", at)) // Not shown: it may hold a token.
+	}
+	if !e.Secret.Empty() {
+		if _, err := connectors.ParseWebhookSecret(e.Secret.Reveal()); err != nil {
+			errs = append(errs, fmt.Errorf("%s.secret %w", at, err))
+		}
+	}
+	for _, ev := range e.Events {
+		if !eventPattern.MatchString(ev) {
+			errs = append(errs, fmt.Errorf("%s.events: %q is not an event type, a prefix such as finding.*, or *", at, ev))
+		}
+	}
+	return errs
 }
 
 func (v Vuln) validate() []error {

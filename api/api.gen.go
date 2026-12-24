@@ -161,6 +161,48 @@ func (e DecisionState) Valid() bool {
 	}
 }
 
+// Defines values for DecisionChangePreviousState.
+const (
+	DecisionChangePreviousStateAllowed DecisionChangePreviousState = "allowed"
+	DecisionChangePreviousStateDenied  DecisionChangePreviousState = "denied"
+	DecisionChangePreviousStatePending DecisionChangePreviousState = "pending"
+)
+
+// Valid indicates whether the value is a known member of the DecisionChangePreviousState enum.
+func (e DecisionChangePreviousState) Valid() bool {
+	switch e {
+	case DecisionChangePreviousStateAllowed:
+		return true
+	case DecisionChangePreviousStateDenied:
+		return true
+	case DecisionChangePreviousStatePending:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionChangeState.
+const (
+	DecisionChangeStateAllowed DecisionChangeState = "allowed"
+	DecisionChangeStateDenied  DecisionChangeState = "denied"
+	DecisionChangeStatePending DecisionChangeState = "pending"
+)
+
+// Valid indicates whether the value is a known member of the DecisionChangeState enum.
+func (e DecisionChangeState) Valid() bool {
+	switch e {
+	case DecisionChangeStateAllowed:
+		return true
+	case DecisionChangeStateDenied:
+		return true
+	case DecisionChangeStatePending:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DecisionEventFromShadowState.
 const (
 	DecisionEventFromShadowStateAllowed DecisionEventFromShadowState = "allowed"
@@ -474,6 +516,7 @@ func (e WaiverState) Valid() bool {
 const (
 	ApprovalDecided   WebhookEventType = "approval.decided"
 	ApprovalRequested WebhookEventType = "approval.requested"
+	DecisionChanged   WebhookEventType = "decision.changed"
 	FindingCreated    WebhookEventType = "finding.created"
 	FindingResolved   WebhookEventType = "finding.resolved"
 	WaiverAdded       WebhookEventType = "waiver.added"
@@ -488,6 +531,8 @@ func (e WebhookEventType) Valid() bool {
 	case ApprovalDecided:
 		return true
 	case ApprovalRequested:
+		return true
+	case DecisionChanged:
 		return true
 	case FindingCreated:
 		return true
@@ -914,6 +959,28 @@ type DecisionShadowState string
 
 // DecisionState What enforce rules say: what edges enforce.
 type DecisionState string
+
+// DecisionChange A version's effective state changed: its decision's state differs from before, or its first decision is not allowed.
+type DecisionChange struct {
+	// Cause What had it decided again, as the decision's history says (such as "policy changed", "approval", "waiver w_… expired").
+	Cause string `json:"cause"`
+
+	// PreviousState Absent for a first decision.
+	PreviousState *DecisionChangePreviousState `json:"previous_state,omitempty"`
+
+	// Purl Versioned package URL.
+	Purl string `json:"purl"`
+
+	// Rules The enforce rules that made the new state, in rule order.
+	Rules []string            `json:"rules"`
+	State DecisionChangeState `json:"state"`
+}
+
+// DecisionChangePreviousState Absent for a first decision.
+type DecisionChangePreviousState string
+
+// DecisionChangeState defines model for DecisionChange.State.
+type DecisionChangeState string
 
 // DecisionDetail defines model for DecisionDetail.
 type DecisionDetail struct {
@@ -1532,9 +1599,12 @@ type WaiverRevoke struct {
 	By string `json:"by"`
 }
 
-// WebhookEvent What Airlock POSTs to webhooks.url (docs/webhooks.md). Not served by any endpoint. finding is set for finding.* events, as it stood when the event happened; a reopened finding is sent as finding.created. approval is set for approval.* events and waiver for waiver.* events (from M6). Receivers must tolerate types they do not know.
+// WebhookEvent What Airlock POSTs to webhooks.url (docs/webhooks.md). Not served by any endpoint. finding is set for finding.* events, as it stood when the event happened; a reopened finding is sent as finding.created. approval is set for approval.* events and waiver for waiver.* events (from M6), and decision for decision.changed (from M7). Receivers must tolerate types they do not know.
 type WebhookEvent struct {
 	Approval *ApprovalRequest `json:"approval,omitempty"`
+
+	// Decision A version's effective state changed: its decision's state differs from before, or its first decision is not allowed.
+	Decision *DecisionChange `json:"decision,omitempty"`
 
 	// Finding One vulnerability affecting one version. OSV often reports a vulnerability under several IDs (a GHSA and a RUSTSEC advisory that alias each other, say); Airlock shows them as one finding. advisory is the most severe of them that is still open, and also_known_as lists the other IDs. The finding is open while any of them affects the version.
 	Finding *Finding `json:"finding,omitempty"`

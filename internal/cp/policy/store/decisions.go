@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -61,25 +62,48 @@ func (s *Store) recordOnce(ctx context.Context, verdicts []policy.Verdict, ids [
 			existing[r.VersionID] = r
 		}
 		now := pgtype.Timestamptz{Time: s.clk.Now().UTC(), Valid: true}
-		for _, v := range verdicts {
-			ok, err := s.record(ctx, q, v, existing, cause, now)
-			if err != nil {
-				return err
-			}
-			if ok {
-				changed++
-			}
+		var news []policy.DecisionChange
+		changed, news, err = s.recordAll(ctx, q, verdicts, existing, cause, now)
+		if err != nil {
+			return err
 		}
 		opened, err := s.openApprovals(ctx, q, verdicts, now)
 		if err != nil {
 			return err
 		}
-		return s.tellApprovals(ctx, tx, opened)
+		if err := s.tellApprovals(ctx, tx, opened); err != nil {
+			return err
+		}
+		if s.decisionChanged == nil || len(news) == 0 {
+			return nil
+		}
+		return s.decisionChanged(ctx, tx, news)
 	})
 	if err != nil {
 		return 0, err //nolint:wrapcheck // Wrapped inside.
 	}
 	return changed, nil
+}
+
+// recordAll records each verdict, returning how many decisions changed
+// and the state changes among them.
+func (s *Store) recordAll(ctx context.Context, q *query.Queries, verdicts []policy.Verdict, existing map[int64]query.PolicyDecision, cause string, now pgtype.Timestamptz) (int, []policy.DecisionChange, error) {
+	var changed int
+	var news []policy.DecisionChange
+	for _, v := range verdicts {
+		ok, err := s.record(ctx, q, v, existing, cause, now)
+		if err != nil {
+			return 0, nil, err
+		}
+		if !ok {
+			continue
+		}
+		changed++
+		if c, ok := stateChange(v, existing, cause, now.Time); ok {
+			news = append(news, c)
+		}
+	}
+	return changed, news, nil
 }
 
 func (s *Store) record(ctx context.Context, q *query.Queries, v policy.Verdict, existing map[int64]query.PolicyDecision, cause string, now pgtype.Timestamptz) (bool, error) {
@@ -121,6 +145,25 @@ func (s *Store) record(ctx context.Context, q *query.Queries, v policy.Verdict, 
 		return false, fmt.Errorf("record decision event on %s: %w", v.PURL, err)
 	}
 	return true, nil
+}
+
+// stateChange is v as a decision.changed event, if its state is news: it
+// differs from the decision before, or it is a first decision that is
+// not allowed.
+func stateChange(v policy.Verdict, existing map[int64]query.PolicyDecision, cause string, at time.Time) (policy.DecisionChange, bool) {
+	c := policy.DecisionChange{PURL: v.PURL, To: v.Outcome.State, Cause: cause, At: at}
+	if old, ok := existing[v.VersionID]; ok {
+		c.From = old.State
+	}
+	if c.From == c.To || (c.From == "" && c.To == rules.Allowed) {
+		return policy.DecisionChange{}, false
+	}
+	for _, m := range v.Outcome.Matches {
+		if m.Mode == rules.ModeEnforce && m.Satisfied == "" && m.Error == "" {
+			c.Rules = append(c.Rules, m.Rule)
+		}
+	}
+	return c, true
 }
 
 // sameMatches compares stored matches with new ones by value, since jsonb

@@ -1210,16 +1210,29 @@ components:
         any endpoint. finding is set for finding.* events, as it stood when
         the event happened; a reopened finding is sent as finding.created.
         approval is set for approval.* events and waiver for waiver.*
-        events (from M6). Receivers must
-        tolerate types they do not know.
+        events (from M6), and decision for decision.changed (from M7).
+        Receivers must tolerate types they do not know.
       required: [id, type, occurred_at]
       properties:
         id: { type: string, description: "evt_ followed by a ULID; the same on every retry." }
-        type: { type: string, enum: [finding.created, finding.resolved, approval.requested, approval.decided, waiver.added, waiver.revoked, waiver.expiring, waiver.expired] }
+        type: { type: string, enum: [finding.created, finding.resolved, approval.requested, approval.decided, waiver.added, waiver.revoked, waiver.expiring, waiver.expired, decision.changed] }
         occurred_at: { type: string, format: date-time }
         finding: { $ref: "#/components/schemas/Finding" }
         approval: { $ref: "#/components/schemas/ApprovalRequest" }
         waiver: { $ref: "#/components/schemas/Waiver" }
+        decision: { $ref: "#/components/schemas/DecisionChange" }
+    DecisionChange:
+      type: object
+      description: >-
+        A version's effective state changed: its decision's state differs
+        from before, or its first decision is not allowed.
+      required: [purl, state, cause, rules]
+      properties:
+        purl: { type: string, description: "Versioned package URL." }
+        previous_state: { type: string, enum: [allowed, pending, denied], description: "Absent for a first decision." }
+        state: { type: string, enum: [allowed, pending, denied] }
+        cause: { type: string, description: "What had it decided again, as the decision's history says (such as \"policy changed\", \"approval\", \"waiver w_… expired\")." }
+        rules: { type: array, items: { type: string }, description: "The enforce rules that made the new state, in rule order." }
     AdvisorySummary:
       type: object
       required: [id, summary, severity, aliases]

@@ -394,7 +394,7 @@ func TestWebhooks(t *testing.T) {
 	}
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/webhooks/", nil))
-	if got := w.Body.String(); got != `[{"event":"finding.created","delivery":"evt_1","body":{"id":"evt_1"}}]` {
+	if got := w.Body.String(); got != `[{"event":"finding.created","delivery":"evt_1","body":{"id":"evt_1"},"raw":"{\"id\":\"evt_1\"}"}]` {
 		t.Errorf("list %s", got)
 	}
 }

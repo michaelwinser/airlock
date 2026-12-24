@@ -39,6 +39,8 @@ services:
       AIRLOCK_VULN_OSV_URL: http://fixtureregistry:8081/osv
       AIRLOCK_VULN_SYNC_INTERVAL: 10s
       AIRLOCK_WEBHOOKS_URL: http://fixtureregistry:8081/webhooks/
+      # A development-only signing secret; test/e2e verifies with it.
+      AIRLOCK_WEBHOOKS_SECRET: whsec_p8WGGn1U6Pc7AfMmWECrbrcMTMu0kRoWVDrwg7ZgyAc=
       # Release data from the fixture registry, read often for e2e.
       AIRLOCK_UPSTREAM_POLL_EVERY: 5s
       AIRLOCK_UPSTREAM_REGISTRIES_NPM: http://fixtureregistry:8081/npm

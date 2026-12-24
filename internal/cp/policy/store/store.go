@@ -39,6 +39,13 @@ type Store struct {
 	approvalChanged func(ctx context.Context, tx pgx.Tx, changes []policy.ApprovalChange) error
 	waiverChanged   func(ctx context.Context, tx pgx.Tx, changes []policy.WaiverChange) error
 	waiverDue       func(ctx context.Context, tx pgx.Tx, at time.Time) error
+	decisionChanged func(ctx context.Context, tx pgx.Tx, changes []policy.DecisionChange) error
+}
+
+// OnDecisionChange sets what runs in the transaction that changes
+// decisions' states: telling webhooks (decision.changed).
+func (s *Store) OnDecisionChange(f func(ctx context.Context, tx pgx.Tx, changes []policy.DecisionChange) error) {
+	s.decisionChanged = f
 }
 
 // OnChange sets what runs in the transaction of every policy apply or

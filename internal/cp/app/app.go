@@ -94,7 +94,7 @@ func Run(ctx context.Context, opts Options) error {
 	ids := id.NewULID(opts.Clock)
 	idents := identitystore.New(pool, opts.Clock, ids)
 	queue := jobs.NewQueue(opts.Clock, ids)
-	hooks := webhooks(cfg.Webhooks, queue)
+	hooks := webhooks(cfg.Webhooks, queue, opts.Clock)
 	var notifier connectors.Notifier
 	kinds := []jobs.Kind{}
 	if hooks != nil {
@@ -135,6 +135,7 @@ func Run(ctx context.Context, opts Options) error {
 	if notifier != nil {
 		policies.OnApprovalChange(approvalEvents(notifier, opts.Clock, ids))
 		policies.OnWaiverChange(waiverEvents(notifier, opts.Clock, ids))
+		policies.OnDecisionChange(decisionEvents(notifier, ids))
 	}
 	vulns.decideOnMatch(decider)
 	if err := vulns.indexAdvisories(ctx, pool, policies, opts.Log); err != nil {
