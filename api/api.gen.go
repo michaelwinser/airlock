@@ -644,6 +644,16 @@ type DecisionEventToShadowState string
 // DecisionEventToState defines model for DecisionEvent.ToState.
 type DecisionEventToState string
 
+// DeclaredComponent defines model for DeclaredComponent.
+type DeclaredComponent struct {
+	// Purl Versionless package URL, normalized as the edge classifies downloads.
+	Purl string `json:"purl"`
+
+	// Scope runtime, development, test, build or optional, when the file says.
+	Scope   *string `json:"scope,omitempty"`
+	Version string  `json:"version"`
+}
+
 // Edge defines model for Edge.
 type Edge struct {
 	CreatedAt time.Time `json:"created_at"`
@@ -1033,17 +1043,35 @@ type Usage struct {
 	Version string `json:"version"`
 }
 
-// UsageEvent One request the edge served (type usage.artifact), or admission's verdict on a version the engine fetched for the first time (type admission.notice, M4: status 200 admitted or 403 refused, cache miss, no identity). A notice puts its version in the catalog, which decides it; it is not usage, so the ledger does not count it. A control plane before M4 rejects notices per event, and the edge drops them.
+// UsageEvent One request the edge served (type usage.artifact), or admission's verdict on a version the engine fetched for the first time (type admission.notice, M4: status 200 admitted or 403 refused, cache miss, no identity). A notice puts its version in the catalog, which decides it; it is not usage, so the ledger does not count it. A control plane before M4 rejects notices per event, and the edge drops them. From M5, what a CI job told the edge about its build (ADR-0016), with kind other, status 200, cache unknown and duration 0: build.metadata (commit, branch, pipeline_url, started_at, finished_at; set fields replace earlier ones) and build.declared (one part of a declared lockfile or SBOM: file, file_sha256, part, parts and components; bytes is the file's size, ecosystem the file's). Both need an identity with a build. A control plane before M5 rejects them per event.
 type UsageEvent struct {
 	// At When the edge served the request.
-	At    time.Time `json:"at"`
-	Bytes int64     `json:"bytes"`
+	At time.Time `json:"at"`
+
+	// Branch build.metadata: the branch built.
+	Branch *string `json:"branch,omitempty"`
+	Bytes  int64   `json:"bytes"`
 
 	// Cache hit, miss or unknown: whether the engine fetched upstream.
-	Cache      string  `json:"cache"`
-	DurationMs int64   `json:"duration_ms"`
-	Ecosystem  string  `json:"ecosystem"`
+	Cache string `json:"cache"`
+
+	// Commit build.metadata: the commit built.
+	Commit *string `json:"commit,omitempty"`
+
+	// Components build.declared, at most 500 a part.
+	Components *[]DeclaredComponent `json:"components,omitempty"`
+	DurationMs int64                `json:"duration_ms"`
+	Ecosystem  string               `json:"ecosystem"`
+
+	// File build.declared: the declared file's name, such as package-lock.json.
+	File *string `json:"file,omitempty"`
+
+	// FileSha256 build.declared: the file's SHA-256, hex; with the identity, it names the upload.
+	FileSha256 *string `json:"file_sha256,omitempty"`
 	Filename   *string `json:"filename,omitempty"`
+
+	// FinishedAt build.metadata: when the build finished.
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
 
 	// Id A ULID the edge chose; the idempotency key.
 	Id string `json:"id"`
@@ -1054,6 +1082,15 @@ type UsageEvent struct {
 	// Kind artifact, metadata or other (docs/ecosystems.md).
 	Kind string `json:"kind"`
 
+	// Part build.declared: this part's number, from 1.
+	Part *int `json:"part,omitempty"`
+
+	// Parts build.declared: how many parts the file has.
+	Parts *int `json:"parts,omitempty"`
+
+	// PipelineUrl build.metadata: the CI run's page.
+	PipelineUrl *string `json:"pipeline_url,omitempty"`
+
 	// Purl Versionless package URL; absent if not classified.
 	Purl *string `json:"purl,omitempty"`
 
@@ -1063,10 +1100,13 @@ type UsageEvent struct {
 	// SourceIp The client's address.
 	SourceIp *string `json:"source_ip,omitempty"`
 
+	// StartedAt build.metadata: when the build started.
+	StartedAt *time.Time `json:"started_at,omitempty"`
+
 	// Status The HTTP status the client got.
 	Status int `json:"status"`
 
-	// Type usage.artifact or admission.notice. Other types are rejected per event.
+	// Type usage.artifact, admission.notice, build.metadata or build.declared. Other types are rejected per event.
 	Type      string  `json:"type"`
 	UserAgent *string `json:"user_agent,omitempty"`
 	Version   *string `json:"version,omitempty"`

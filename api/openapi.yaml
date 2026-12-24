@@ -1063,11 +1063,18 @@ components:
         admission.notice, M4: status 200 admitted or 403 refused, cache miss,
         no identity). A notice puts its version in the catalog, which decides
         it; it is not usage, so the ledger does not count it. A control plane
-        before M4 rejects notices per event, and the edge drops them.
+        before M4 rejects notices per event, and the edge drops them. From M5,
+        what a CI job told the edge about its build (ADR-0016), with kind
+        other, status 200, cache unknown and duration 0: build.metadata
+        (commit, branch, pipeline_url, started_at, finished_at; set fields
+        replace earlier ones) and build.declared (one part of a declared
+        lockfile or SBOM: file, file_sha256, part, parts and components; bytes
+        is the file's size, ecosystem the file's). Both need an identity with
+        a build. A control plane before M5 rejects them per event.
       required: [id, type, at, ecosystem, kind, status, cache, bytes, duration_ms]
       properties:
         id: { type: string, description: "A ULID the edge chose; the idempotency key." }
-        type: { type: string, description: "usage.artifact or admission.notice. Other types are rejected per event." }
+        type: { type: string, description: "usage.artifact, admission.notice, build.metadata or build.declared. Other types are rejected per event." }
         at: { type: string, format: date-time, description: "When the edge served the request." }
         identity:
           type: string
@@ -1084,6 +1091,26 @@ components:
         source_ip: { type: string, description: "The client's address." }
         user_agent: { type: string }
         request_id: { type: string, description: "The edge's request ID, also in its logs." }
+        commit: { type: string, description: "build.metadata: the commit built." }
+        branch: { type: string, description: "build.metadata: the branch built." }
+        pipeline_url: { type: string, description: "build.metadata: the CI run's page." }
+        started_at: { type: string, format: date-time, description: "build.metadata: when the build started." }
+        finished_at: { type: string, format: date-time, description: "build.metadata: when the build finished." }
+        file: { type: string, description: "build.declared: the declared file's name, such as package-lock.json." }
+        file_sha256: { type: string, description: "build.declared: the file's SHA-256, hex; with the identity, it names the upload." }
+        part: { type: integer, description: "build.declared: this part's number, from 1." }
+        parts: { type: integer, description: "build.declared: how many parts the file has." }
+        components:
+          type: array
+          description: build.declared, at most 500 a part.
+          items: { $ref: "#/components/schemas/DeclaredComponent" }
+    DeclaredComponent:
+      type: object
+      required: [purl, version]
+      properties:
+        purl: { type: string, description: "Versionless package URL, normalized as the edge classifies downloads." }
+        version: { type: string }
+        scope: { type: string, description: "runtime, development, test, build or optional, when the file says." }
     IngestResult:
       type: object
       required: [accepted, duplicates, rejected]

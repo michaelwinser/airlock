@@ -34,6 +34,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/michaelwinser/airlock/internal/edge/builds"
 	"github.com/michaelwinser/airlock/internal/edge/classify/builtin"
 	"github.com/michaelwinser/airlock/internal/edge/edgeconfig"
 	"github.com/michaelwinser/airlock/internal/edge/gateway"
@@ -93,9 +94,13 @@ func Run(ctx context.Context, opts Options) error {
 	if err != nil {
 		return err
 	}
+	var buildUploads gateway.BuildHandler
+	if ship != nil { // Build uploads reach the control plane only through the shipper.
+		buildUploads = builds.New(builds.Options{Ship: ship.Notice, Clock: opts.Clock, IDs: id.NewULID(opts.Clock), Log: opts.Log, Metrics: reg})
+	}
 	gw, err := gateway.New(gateway.Options{
 		Engine: engineURL, Transport: transport, AllowAnonymous: cfg.Identity.AllowAnonymous, Projects: projects,
-		HelpURL: cfg.HelpURL, Classifiers: builtin.Registry(), Requests: sinks, Log: opts.Log,
+		HelpURL: cfg.HelpURL, Classifiers: builtin.Registry(), Requests: sinks, Builds: buildUploads, Log: opts.Log,
 		Clock: opts.Clock, IDs: id.NewULID(opts.Clock), Metrics: reg,
 	})
 	if err != nil {

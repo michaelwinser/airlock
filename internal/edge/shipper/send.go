@@ -56,19 +56,46 @@ func (s *Shipper) send(ctx context.Context) {
 	}
 }
 
+// maxBatchBytes keeps a batch below the control plane's 1 MiB body
+// limit, with room for the envelope (ADR-0016).
+const maxBatchBytes = 768 << 10
+
 func (s *Shipper) ship(ctx context.Context, seg spool.Segment) error {
-	batch := gen.EventBatch{Schema: EventsSchema, BatchId: seg.Name, Events: make([]gen.UsageEvent, 0, len(seg.Records))}
+	var (
+		events []gen.UsageEvent
+		size   int
+		part   int
+	)
+	flush := func() error {
+		if len(events) == 0 {
+			return nil
+		}
+		id := seg.Name
+		if part > 0 {
+			id = fmt.Sprintf("%s.%d", seg.Name, part)
+		}
+		part++
+		err := s.sendBatch(ctx, gen.EventBatch{Schema: EventsSchema, BatchId: id, Events: events})
+		events, size = nil, 0
+		return err
+	}
 	for _, r := range seg.Records {
 		var e gen.UsageEvent
 		if err := json.Unmarshal(r, &e); err != nil {
 			s.m.events.WithLabelValues("dropped").Inc() // Not written by this shipper.
 			continue
 		}
-		batch.Events = append(batch.Events, e)
+		if len(events) > 0 && (size+len(r) > maxBatchBytes || len(events) == MaxBatch) {
+			if err := flush(); err != nil {
+				return err
+			}
+		}
+		events, size = append(events, e), size+len(r)+1
 	}
-	if len(batch.Events) == 0 {
-		return nil
-	}
+	return flush()
+}
+
+func (s *Shipper) sendBatch(ctx context.Context, batch gen.EventBatch) error {
 	res, err := s.opts.Sender.Send(ctx, batch)
 	if err != nil {
 		return fmt.Errorf("send batch: %w", err)
@@ -76,7 +103,7 @@ func (s *Shipper) ship(ctx context.Context, seg spool.Segment) error {
 	s.m.events.WithLabelValues("shipped").Add(float64(res.Accepted + res.Duplicates))
 	if len(res.Rejected) > 0 {
 		s.m.events.WithLabelValues("rejected").Add(float64(len(res.Rejected)))
-		s.opts.Log.WarnContext(ctx, "control plane rejected events", obs.KeyBatch, seg.Name,
+		s.opts.Log.WarnContext(ctx, "control plane rejected events", obs.KeyBatch, batch.BatchId,
 			"rejected", len(res.Rejected), "first_reason", res.Rejected[0].Reason)
 	}
 	return nil

@@ -84,7 +84,7 @@ refuses it on a cache miss.
 
 On `admin_listen`, labels from closed sets only (ARCH-OBS-2):
 
-- `airlock_edge_gateway_requests_total{ecosystem, outcome}`
+- `airlock_edge_gateway_requests_total{ecosystem, outcome}` (outcome `build` is a build endpoint, docs/ci.md)
 - `airlock_edge_gateway_request_duration_seconds{ecosystem}`
 - `airlock_edge_gateway_request_log_errors_total`
 - `airlock_edge_snapshot_polls_total{result}`: `updated`, `unchanged`, `stale` or `invalid` (refused), `error`
@@ -97,6 +97,7 @@ On `admin_listen`, labels from closed sets only (ARCH-OBS-2):
 - `airlock_edge_engine_config_ok`: 1 when the engine runs the file rendered from the current snapshot. Alert when 0.
 - `airlock_edge_engine_denylist_entries`: as the engine reported after the last reload
 - `airlock_edge_admissions_total{result, why}`: verdicts on cache misses; `why` is `no_policy`, `decision`, `rule`, `stale` (refused: control plane unreachable, fail closed), `stale_open`, `allowed` or `invalid`
+- `airlock_edge_build_uploads_total{kind, result}`: build metadata (`kind="metadata"`) and declared files (`declared`) CI jobs sent to the edge, `accepted` or `refused` (docs/ci.md)
 - the Go runtime and process collectors.
 
 ## airlock-cp

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -268,5 +269,39 @@ func TestWriteNeverBlocks(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Write blocked")
+	}
+}
+
+// TestBatchSize: a segment larger than the control plane's body limit
+// goes in several batches (ADR-0016).
+func TestBatchSize(t *testing.T) {
+	t.Parallel()
+	sp, err := spool.Open(spool.Options{Dir: t.TempDir(), MaxBytes: 8 << 20, MaxRecords: 3, IDs: id.NewULID(clock.Real{})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sender := &fakeSender{}
+	s := shipper.New(shipper.Options{
+		Spool: sp, Sender: sender, Clock: clock.Real{}, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		FlushEvery: 10 * time.Millisecond, SealAfter: 30 * time.Millisecond, Poll: 10 * time.Millisecond,
+		MinBackoff: 10 * time.Millisecond, MaxBackoff: 40 * time.Millisecond,
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { s.Run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	big := strings.Repeat("x", 300<<10)
+	for i := range 3 {
+		s.Notice(gen.UsageEvent{Id: fmt.Sprintf("e%d", i), Type: "build.declared", At: time.Now().UTC(), Purl: &big})
+	}
+	eventually(t, "three large events delivered", func() bool {
+		sender.mu.Lock()
+		defer sender.mu.Unlock()
+		return len(sender.events) == 3
+	})
+	sender.mu.Lock()
+	defer sender.mu.Unlock()
+	if len(sender.batches) < 2 || !strings.HasSuffix(sender.batches[1], ".1") {
+		t.Errorf("batches %v: want the segment split, the second named <segment>.1", sender.batches)
 	}
 }
