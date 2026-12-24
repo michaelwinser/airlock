@@ -120,4 +120,24 @@ type Service interface {
 	IssueEdgeToken(ctx context.Context, actor, edge string) (Token, error)
 	// AuthenticateEdge returns the edge a token belongs to.
 	AuthenticateEdge(ctx context.Context, token string) (Edge, error)
+
+	// Settings returns the org-wide identity settings.
+	Settings(ctx context.Context) (Settings, error)
+	// UpdateSettings applies the fields of u that are set, auditing the
+	// change as actor, and returns the result.
+	UpdateSettings(ctx context.Context, actor string, u SettingsUpdate) (Settings, error)
+}
+
+// Settings are the org-wide identity settings, which edges receive in the
+// snapshot (DESIGN §5).
+type Settings struct {
+	// RequireRegisteredProject has edges refuse identities whose project
+	// is not registered, which catches typos.
+	RequireRegisteredProject bool       `json:"require_registered_project"`
+	UpdatedAt                *time.Time `json:"updated_at,omitempty"` // nil if never changed
+}
+
+// SettingsUpdate names the settings to change; nil fields are kept.
+type SettingsUpdate struct {
+	RequireRegisteredProject *bool
 }

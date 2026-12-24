@@ -27,6 +27,37 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Status" }
         default: { $ref: "#/components/responses/Problem" }
+  /v1/settings:
+    get:
+      operationId: getSettings
+      summary: Org-wide settings
+      tags: [system]
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Settings" }
+        default: { $ref: "#/components/responses/Problem" }
+    patch:
+      operationId: updateSettings
+      summary: Change org-wide settings
+      description: >-
+        Changes the settings given and keeps the rest. Edges apply identity
+        settings within 60 s, from the next snapshot. Audited.
+      tags: [system]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SettingsUpdate" }
+      responses:
+        "200":
+          description: The settings after the change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Settings" }
+        default: { $ref: "#/components/responses/Problem" }
   /v1/projects:
     post:
       operationId: createProject
@@ -536,6 +567,31 @@ components:
           description: The edges (at most 50), with when each last delivered events.
           items: { $ref: "#/components/schemas/EdgeStatus" }
         ledger: { $ref: "#/components/schemas/LedgerStatus" }
+    Settings:
+      type: object
+      required: [identity]
+      properties:
+        identity: { $ref: "#/components/schemas/IdentitySettings" }
+        updated_at:
+          type: string
+          format: date-time
+          description: When the settings last changed; absent if never.
+    IdentitySettings:
+      type: object
+      required: [require_registered_project]
+      properties:
+        require_registered_project:
+          type: boolean
+          description: >-
+            Edges refuse identities whose project is not registered
+            (airlockctl project create), which catches typos. Off by default.
+    SettingsUpdate:
+      type: object
+      properties:
+        identity:
+          type: object
+          properties:
+            require_registered_project: { type: boolean }
     EdgeStatus:
       type: object
       required: [name]

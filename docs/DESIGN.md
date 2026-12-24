@@ -200,6 +200,7 @@ The client **names** itself, and the edge records that name without verifying a 
 - **Strictness options:**
   - `identity.requireRegisteredProject`: rejects names of unregistered projects, which catches typos. The snapshot carries the list of registered projects.
   - `identity.allowAnonymous`: a rollout flag that records identity-less requests as `anonymous`.
+  - *As built in M2:* `requireRegisteredProject` is an org setting in the control plane (`identity.orgs`, `PATCH /v1/settings`, `airlockctl settings set require-registered-project on`), because it must reach every edge. `allowAnonymous` is edge configuration (`identity.allow_anonymous`).
 
 **Accepted risk:** anyone who can reach the edge can claim any project. With org-wide policy (D1), this can misattribute usage but cannot obtain packages that would otherwise be refused. The mitigation is network restriction to CI runners (PRD NFR-5).
 
