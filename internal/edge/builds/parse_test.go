@@ -26,7 +26,7 @@ func TestParse(t *testing.T) {
 		}},
 		// go.mod-only lines are not modules the build downloads.
 		"go.sum":       {Ecosystem: "golang", Components: []Component{{PURL: "pkg:golang/golang.org/x/text", Version: "v0.3.7", Scope: "runtime"}}},
-		"bom.cdx.json": {Ecosystem: "sbom", Skipped: 2, Components: []Component{{PURL: "pkg:npm/lodash", Version: "4.17.21"}}},
+		"bom.cdx.json": {Ecosystem: "sbom", Skipped: 3, Components: []Component{{PURL: "pkg:npm/lodash", Version: "4.17.21"}}},
 	} {
 		b, err := os.ReadFile(filepath.Join("testdata", file))
 		if err != nil {

@@ -31,7 +31,7 @@ func TestUsage(t *testing.T) {
 		}},
 		build: ledger.BuildUsage{
 			BuildRef: ledger.BuildRef{ID: b1.BuildID, Name: "b1"}, Versions: 1, FirstAt: t0, LastAt: t0,
-			Components: []ledger.Component{{Package: "pkg:npm/lodash", Version: "4.17.21"}},
+			Components: []ledger.Component{{Package: "pkg:npm/lodash", Version: "4.17.21", Observed: true}, {Package: "pkg:npm/left-pad", Version: "1.3.0", Declared: true, Scopes: []string{"development"}}}, Declared: []ledger.DeclaredFile{{File: "package-lock.json", SHA256: "ab", Ecosystem: "npm", Parts: 1, PartsReceived: 1, DeclaredAt: t0}},
 		},
 	}
 	h := api.Handler(api.Options{
@@ -57,8 +57,13 @@ func TestUsage(t *testing.T) {
 	}
 	for _, ref := range []string{"team-a%2Fapi~b1", "bld_" + b1.BuildID} {
 		got := decode[gen.BuildDetail](t, send(t, h, http.MethodGet, "/v1/builds/"+ref, ""), 200)
-		if got.Identity != "team-a/api~b1" || len(got.Components) != 1 || got.Components[0].Purl != "pkg:npm/lodash" {
+		if got.Identity != "team-a/api~b1" || len(got.Components) != 1 || got.Components[0].Purl != "pkg:npm/lodash" ||
+			got.Components[0].Declared == nil || *got.Components[0].Declared {
 			t.Errorf("build %s: %+v", ref, got)
+		}
+		if got.DeclaredOnly == nil || len(*got.DeclaredOnly) != 1 || (*got.DeclaredOnly)[0].Purl != "pkg:npm/left-pad" ||
+			(*got.DeclaredOnly)[0].Scopes == nil || got.DeclaredFiles == nil || len(*got.DeclaredFiles) != 1 {
+			t.Errorf("build %s reconciled: declared only %+v, files %+v", ref, got.DeclaredOnly, got.DeclaredFiles)
 		}
 	}
 	want := []string{

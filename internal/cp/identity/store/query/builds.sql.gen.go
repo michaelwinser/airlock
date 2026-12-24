@@ -43,6 +43,37 @@ func (q *Queries) BuildByName(ctx context.Context, arg BuildByNameParams) (Build
 	return i, err
 }
 
+const buildMetadata = `-- name: BuildMetadata :many
+SELECT build_id, field, value FROM identity.build_metadata
+WHERE build_id = ANY($1::uuid[])
+`
+
+type BuildMetadataRow struct {
+	BuildID pgtype.UUID
+	Field   string
+	Value   string
+}
+
+func (q *Queries) BuildMetadata(ctx context.Context, ids []pgtype.UUID) ([]BuildMetadataRow, error) {
+	rows, err := q.db.Query(ctx, buildMetadata, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []BuildMetadataRow
+	for rows.Next() {
+		var i BuildMetadataRow
+		if err := rows.Scan(&i.BuildID, &i.Field, &i.Value); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const buildsByIDs = `-- name: BuildsByIDs :many
 SELECT b.id, b.external_id, b.created_at, b.project_id, p.path
 FROM identity.builds b JOIN identity.projects p ON p.id = b.project_id
@@ -83,6 +114,42 @@ func (q *Queries) BuildsByIDs(ctx context.Context, ids []pgtype.UUID) ([]BuildsB
 	return items, nil
 }
 
+const latestBuild = `-- name: LatestBuild :one
+SELECT b.id, b.external_id, b.created_at, b.project_id, p.path
+FROM identity.build_metadata m
+JOIN identity.builds b ON b.id = m.build_id
+JOIN identity.projects p ON p.id = b.project_id
+WHERE m.field = 'branch' AND m.value = $1 AND b.project_id = $2
+ORDER BY b.created_at DESC, b.id DESC
+LIMIT 1
+`
+
+type LatestBuildParams struct {
+	Branch    string
+	ProjectID pgtype.UUID
+}
+
+type LatestBuildRow struct {
+	ID         pgtype.UUID
+	ExternalID string
+	CreatedAt  pgtype.Timestamptz
+	ProjectID  pgtype.UUID
+	Path       string
+}
+
+func (q *Queries) LatestBuild(ctx context.Context, arg LatestBuildParams) (LatestBuildRow, error) {
+	row := q.db.QueryRow(ctx, latestBuild, arg.Branch, arg.ProjectID)
+	var i LatestBuildRow
+	err := row.Scan(
+		&i.ID,
+		&i.ExternalID,
+		&i.CreatedAt,
+		&i.ProjectID,
+		&i.Path,
+	)
+	return i, err
+}
+
 const observeBuild = `-- name: ObserveBuild :one
 WITH ins AS (
     INSERT INTO identity.builds (id, project_id, external_id, created_at)
@@ -114,4 +181,29 @@ func (q *Queries) ObserveBuild(ctx context.Context, arg ObserveBuildParams) (pgt
 	var id pgtype.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const setBuildMetadata = `-- name: SetBuildMetadata :exec
+INSERT INTO identity.build_metadata (build_id, field, value, at)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (build_id, field) DO UPDATE SET value = excluded.value, at = excluded.at
+WHERE identity.build_metadata.at <= excluded.at
+`
+
+type SetBuildMetadataParams struct {
+	BuildID pgtype.UUID
+	Field   string
+	Value   string
+	At      pgtype.Timestamptz
+}
+
+// Sets a field unless a newer event already did.
+func (q *Queries) SetBuildMetadata(ctx context.Context, arg SetBuildMetadataParams) error {
+	_, err := q.db.Exec(ctx, setBuildMetadata,
+		arg.BuildID,
+		arg.Field,
+		arg.Value,
+		arg.At,
+	)
+	return err
 }

@@ -17,6 +17,7 @@ import (
 	gsbom "github.com/git-pkgs/sbom"
 
 	"github.com/michaelwinser/airlock/internal/edge/classify"
+	"github.com/michaelwinser/airlock/internal/edge/classify/builtin"
 )
 
 // Limits on a declared file (ADR-0016, ARCH-SEC-5).
@@ -42,6 +43,16 @@ type Declared struct {
 	// requirements.txt line) or no package URL.
 	Skipped int
 }
+
+// served are the package URL types the edge serves: the catalog holds
+// only these, so an SBOM's other components are skipped.
+var served = func() map[string]bool {
+	m := map[string]bool{}
+	for t := range builtin.Registry() {
+		m[t] = true
+	}
+	return m
+}()
 
 // ErrNotLockfile is a manifest, which states constraints, not versions.
 var ErrNotLockfile = errors.New("not a lockfile")
@@ -132,7 +143,7 @@ func (d *Declared) addPURL(raw string) bool {
 }
 
 func (d *Declared) add(purlType, name, version, scope string) bool {
-	if name == "" || version == "" {
+	if name == "" || version == "" || !served[purlType] {
 		return false
 	}
 	pkg, err := classify.Package(purlType, name)

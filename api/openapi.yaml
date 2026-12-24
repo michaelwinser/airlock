@@ -403,7 +403,7 @@ paths:
       operationId: getBuildSbom
       summary: A build's SBOM
       description: >-
-        Every version the build fetched, as CycloneDX 1.6 or SPDX 2.3 JSON,
+        Every version the build fetched or declared, as CycloneDX 1.6 or SPDX 2.3 JSON,
         with Airlock's annotations (see getProjectSbom).
       tags: [sbom]
       parameters:
@@ -582,7 +582,7 @@ paths:
           schema: { type: string }
         - name: build
           in: query
-          description: Only versions this build fetched, by ID (bld_…) or identity (project~build).
+          description: Only versions this build fetched or declared, by ID (bld_…) or identity (project~build).
           schema: { type: string }
         - name: package
           in: query
@@ -1011,6 +1011,27 @@ components:
         versions: { type: integer, format: int64, description: "Distinct versions fetched." }
         first_at: { type: string, format: date-time, description: "First artifact fetched; absent if none was." }
         last_at: { type: string, format: date-time, description: "Last artifact fetched; absent if none was." }
+        metadata: { $ref: "#/components/schemas/BuildMetadata" }
+    BuildMetadata:
+      type: object
+      description: What the CI job said about the build (M5, docs/ci.md); fields never set are absent.
+      properties:
+        commit: { type: string }
+        branch: { type: string }
+        pipeline_url: { type: string }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+    DeclaredFile:
+      type: object
+      required: [file, sha256, ecosystem, bytes, parts, parts_received, declared_at]
+      properties:
+        file: { type: string, description: "Its name, such as package-lock.json." }
+        sha256: { type: string }
+        ecosystem: { type: string, description: "The lockfile's ecosystem, or sbom." }
+        bytes: { type: integer, format: int64 }
+        parts: { type: integer }
+        parts_received: { type: integer, description: "Complete when equal to parts; the rest are still on their way from the edge." }
+        declared_at: { type: string, format: date-time }
     BuildList:
       type: object
       required: [items]
@@ -1051,14 +1072,34 @@ components:
           properties:
             components:
               type: array
-              description: The versions the build fetched, sorted.
+              description: >-
+                The versions the build fetched, sorted. With declared files,
+                those without declared are observed but not declared: tooling
+                the build fetched, or a lockfile that is incomplete.
               items: { $ref: "#/components/schemas/Component" }
+            declared_only:
+              type: array
+              description: >-
+                Versions the build's declared files name that it did not fetch
+                through Airlock, sorted: served from a client cache, or fetched
+                around Airlock. For Go, go.sum also lists modules the build
+                never downloads (docs/ci.md).
+              items: { $ref: "#/components/schemas/Component" }
+            declared_files:
+              type: array
+              description: The lockfiles and SBOMs the build declared, oldest first; empty if none.
+              items: { $ref: "#/components/schemas/DeclaredFile" }
     Component:
       type: object
       required: [purl, version]
       properties:
         purl: { type: string }
         version: { type: string }
+        declared: { type: boolean, description: "A declared file names it; absent when the build declared nothing." }
+        scopes:
+          type: array
+          description: The scopes the declared files give it, such as runtime or development, when they say.
+          items: { type: string }
     EdgeCreate:
       type: object
       additionalProperties: false

@@ -26,7 +26,7 @@ func TestSBOM(t *testing.T) {
 	b1 := obs[shared.Identity{Project: "team-a/api", Build: "b1"}]
 	led := &fakeLedger{build: ledger.BuildUsage{
 		BuildRef: ledger.BuildRef{ID: b1.BuildID, Name: "b1"}, Versions: 1, FirstAt: t0, LastAt: t0,
-		Components: []ledger.Component{{VersionID: 7, Package: "pkg:npm/lodash", Version: "4.17.21", FirstAt: t0}},
+		Components: []ledger.Component{{VersionID: 7, Package: "pkg:npm/lodash", Version: "4.17.21", FirstAt: t0, Observed: true}},
 	}}
 	clk := clocktest.New(t0)
 	h := api.Handler(api.Options{

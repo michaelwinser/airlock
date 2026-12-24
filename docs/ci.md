@@ -119,5 +119,16 @@ Both answer `202 Accepted`; the declared file's answer says how many
 components it read and skipped, and its SHA-256. The edge ships what it
 read to the control plane with its usage, so it arrives within seconds,
 or after an outage once the control plane is back. A refusal is a 4xx
-with a JSON `error` saying why. `airlockctl ci begin` and `ci end` will
+with a JSON `error` saying why. Components of ecosystems Airlock does not
+serve (a Maven entry in an SBOM, say) are skipped and counted.
+
+`airlockctl build show <project~build>` then shows the metadata and
+reconciles the declared files against what the build fetched: versions
+declared but not fetched through Airlock were served from a client cache
+or fetched around Airlock; versions fetched but not declared are tooling
+or a sign of an incomplete lockfile. For Go, `go.sum` also lists modules
+whose packages the build never imports: Go downloads a module only when a
+build needs one of its packages, so those show as declared but not
+fetched. The build's SBOM (`airlockctl sbom build`) and vulnerability
+report (`airlockctl vulns --build`) cover both. `airlockctl ci begin` and `ci end` will
 call these for you.

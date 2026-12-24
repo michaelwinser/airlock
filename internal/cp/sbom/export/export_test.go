@@ -47,9 +47,9 @@ func (f fixedID) New() string { return string(f) }
 
 func exporter() (*Exporter, *fakeLedger) {
 	led := &fakeLedger{build: ledger.BuildUsage{Components: []ledger.Component{
-		{VersionID: 1, Package: "pkg:npm/%40scope/left-pad", Version: "1.3.0", FirstAt: t0.Add(-time.Minute)},
-		{VersionID: 2, Package: "pkg:pypi/requests", Version: "2.19.1+local", FirstAt: t0},
-		{VersionID: 3, Package: "pkg:golang/golang.org/x/text", Version: "v0.3.7"},
+		{VersionID: 1, Package: "pkg:npm/%40scope/left-pad", Version: "1.3.0", FirstAt: t0.Add(-time.Minute), Observed: true},
+		{VersionID: 2, Package: "pkg:pypi/requests", Version: "2.19.1+local", FirstAt: t0, Observed: true, Declared: true},
+		{VersionID: 3, Package: "pkg:golang/golang.org/x/text", Version: "v0.3.7", FirstAt: t0, Declared: true}, // a warm cache served it
 	}}}
 	return New(Options{
 		Ledger: led,
@@ -98,8 +98,8 @@ func TestCycloneDX(t *testing.T) {
 	}
 	want := map[string]string{
 		"@scope/left-pad 1.3.0 pkg:npm/%40scope/left-pad@1.3.0":        "airlock:observed=true airlock:declared=false airlock:first-party=false airlock:fetched-at=2026-12-24T11:59:00Z airlock:decision=allowed airlock:decision-id=d_1",
-		"requests 2.19.1+local pkg:pypi/requests@2.19.1%2Blocal":       "airlock:observed=true airlock:declared=false airlock:first-party=false airlock:fetched-at=2026-12-24T12:00:00Z airlock:decision=allowed airlock:decision-id=d_2 airlock:monitor=denied",
-		"golang.org/x/text v0.3.7 pkg:golang/golang.org/x/text@v0.3.7": "airlock:observed=true airlock:declared=false airlock:first-party=false airlock:decision=none",
+		"requests 2.19.1+local pkg:pypi/requests@2.19.1%2Blocal":       "airlock:observed=true airlock:declared=true airlock:first-party=false airlock:fetched-at=2026-12-24T12:00:00Z airlock:decision=allowed airlock:decision-id=d_2 airlock:monitor=denied",
+		"golang.org/x/text v0.3.7 pkg:golang/golang.org/x/text@v0.3.7": "airlock:observed=false airlock:declared=true airlock:first-party=false airlock:decision=none",
 	}
 	if len(bom.Components) != len(want) {
 		t.Fatalf("%d components", len(bom.Components))

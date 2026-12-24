@@ -245,13 +245,104 @@ func buildText(b *gen.BuildDetail) string {
 		}
 		fetched = fmt.Sprintf("%d %s, %s to %s", b.Versions, noun, stamp(*b.FirstAt), stamp(*b.LastAt))
 	}
-	head := fmt.Sprintf("Build    %s\nID       %s\nProject  %s (%s)\nFetched  %s\n", b.Identity, b.Id, b.Project.Path, b.Project.Id, fetched)
-	if len(b.Components) == 0 {
-		return head
+	var head strings.Builder
+	fmt.Fprintf(&head, "Build    %s\nID       %s\nProject  %s (%s)\nFetched  %s\n", b.Identity, b.Id, b.Project.Path, b.Project.Id, fetched)
+	head.WriteString(metadataText(b.Metadata))
+	files := deref(b.DeclaredFiles)
+	head.WriteString(declaredText(files))
+	only := deref(b.DeclaredOnly)
+	if len(b.Components) == 0 && len(only) == 0 {
+		return head.String()
 	}
-	rows := make([][]string, 0, len(b.Components))
+	reconciled := len(files) > 0
+	header := "PACKAGE\tVERSION"
+	if reconciled {
+		header += "\tRECONCILED"
+	}
+	rows := make([][]string, 0, len(b.Components)+len(only))
 	for _, comp := range b.Components {
-		rows = append(rows, []string{comp.Purl, comp.Version})
+		row := []string{comp.Purl, comp.Version}
+		if reconciled {
+			state := "fetched, declared"
+			if comp.Declared != nil && !*comp.Declared {
+				state = "fetched, not declared"
+			}
+			row = append(row, state)
+		}
+		rows = append(rows, row)
 	}
-	return head + "\n" + table("PACKAGE\tVERSION", rows)
+	for _, comp := range only {
+		rows = append(rows, []string{comp.Purl, comp.Version, "declared, not fetched through Airlock"})
+	}
+	out := head.String() + "\n" + table(header, rows)
+	if reconciled {
+		out += reconcileNote(b.Components, only)
+	}
+	return out
+}
+
+func declaredText(files []gen.DeclaredFile) string {
+	var b strings.Builder
+	for i, f := range files {
+		label := "Declared"
+		if i > 0 {
+			label = ""
+		}
+		incomplete := ""
+		if f.PartsReceived < f.Parts {
+			incomplete = fmt.Sprintf(", %d of %d parts received so far", f.PartsReceived, f.Parts)
+		}
+		fmt.Fprintf(&b, "%-8s %s (%s, sha256 %.12s…, %s%s)\n", label, f.File, f.Ecosystem, f.Sha256, stamp(f.DeclaredAt), incomplete)
+	}
+	return b.String()
+}
+
+func metadataText(m *gen.BuildMetadata) string {
+	if m == nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, f := range []struct{ label, v string }{
+		{"Commit", deref(m.Commit)}, {"Branch", deref(m.Branch)}, {"Pipeline", deref(m.PipelineUrl)},
+	} {
+		if f.v != "" {
+			fmt.Fprintf(&b, "%-8s %s\n", f.label, f.v)
+		}
+	}
+	switch {
+	case m.StartedAt != nil && m.FinishedAt != nil:
+		fmt.Fprintf(&b, "Ran      %s to %s\n", stamp(*m.StartedAt), stamp(*m.FinishedAt))
+	case m.StartedAt != nil:
+		fmt.Fprintf(&b, "Started  %s\n", stamp(*m.StartedAt))
+	case m.FinishedAt != nil:
+		fmt.Fprintf(&b, "Finished %s\n", stamp(*m.FinishedAt))
+	}
+	return b.String()
+}
+
+// reconcileNote explains the mismatches, if any (FR-3.5).
+func reconcileNote(fetched, only []gen.Component) string {
+	notDeclared := 0
+	for _, c := range fetched {
+		if c.Declared != nil && !*c.Declared {
+			notDeclared++
+		}
+	}
+	var b strings.Builder
+	if len(only) > 0 {
+		fmt.Fprintf(&b, "\n%d declared but not fetched through Airlock: served from a client cache, or fetched around Airlock. (A go.sum also lists modules a build never downloads.)\n", len(only))
+	}
+	if notDeclared > 0 {
+		fmt.Fprintf(&b, "\n%d fetched but not declared: tooling the build fetched, or an incomplete lockfile.\n", notDeclared)
+	}
+	return b.String()
+}
+
+// deref is *p, or the zero value for nil.
+func deref[T any](p *T) T {
+	var zero T
+	if p == nil {
+		return zero
+	}
+	return *p
 }

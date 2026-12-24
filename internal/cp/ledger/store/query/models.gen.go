@@ -29,6 +29,26 @@ type LedgerBuildManifest struct {
 	LastAt     pgtype.Timestamptz
 }
 
+type LedgerDeclaredComponent struct {
+	BuildID   pgtype.UUID
+	Sha256    string
+	VersionID int64
+	Scope     string
+}
+
+type LedgerDeclaredFile struct {
+	BuildID    pgtype.UUID
+	Sha256     string
+	ProjectID  pgtype.UUID
+	File       string
+	Ecosystem  string
+	Bytes      int64
+	Parts      int32
+	PartsSeen  []int32
+	DeclaredAt pgtype.Timestamptz
+	ReceivedAt pgtype.Timestamptz
+}
+
 type LedgerProjectNetwork struct {
 	ProjectID pgtype.UUID
 	Network   netip.Prefix

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -161,11 +162,11 @@ func versionSuffix(v string) string {
 // properties are a component's Airlock annotations (FR-6.3).
 func properties(c ledger.Component, decisions map[int64]policy.Decision) []gsbom.Property {
 	props := []gsbom.Property{
-		{Name: sbom.PropObserved, Value: "true"},
-		{Name: sbom.PropDeclared, Value: "false"},
+		{Name: sbom.PropObserved, Value: strconv.FormatBool(c.Observed)},
+		{Name: sbom.PropDeclared, Value: strconv.FormatBool(c.Declared)},
 		{Name: sbom.PropFirstParty, Value: "false"},
 	}
-	if !c.FirstAt.IsZero() {
+	if c.Observed && !c.FirstAt.IsZero() { // Declared only: never fetched.
 		props = append(props, gsbom.Property{Name: sbom.PropFetchedAt, Value: c.FirstAt.UTC().Format(time.RFC3339)})
 	}
 	d, ok := decisions[c.VersionID]
