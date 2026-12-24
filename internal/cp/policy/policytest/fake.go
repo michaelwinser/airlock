@@ -5,6 +5,7 @@ package policytest
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -125,6 +126,17 @@ func (f *Fake) DecisionFor(_ context.Context, purl string) (policy.Decision, []p
 		}
 	}
 	return policy.Decision{}, nil, fmt.Errorf("%w: no decision on %s", policy.ErrNotFound, purl)
+}
+
+// DecisionsByVersions implements policy.Service from Decisions.
+func (f *Fake) DecisionsByVersions(_ context.Context, versionIDs []int64) (map[int64]policy.Decision, error) {
+	out := map[int64]policy.Decision{}
+	for _, d := range f.Decisions {
+		if slices.Contains(versionIDs, d.VersionID) {
+			out[d.VersionID] = d.Decision
+		}
+	}
+	return out, nil
 }
 
 // Why implements policy.Service: Whys, or one with no decision.

@@ -146,6 +146,10 @@ func TestDecide(t *testing.T) {
 		{Rule: "starter/deny-malware", Mode: "enforce", Effect: "deny", Evidence: []string{"MAL-2026-1"}},
 		{Rule: "starter/deny-critical", Mode: "monitor", Effect: "deny", Evidence: []string{"MAL-2026-1"}},
 	}
+	byVersion, err := e.policies.DecisionsByVersions(ctx, []int64{evil.VersionID, -1})
+	if err != nil || len(byVersion) != 1 || byVersion[evil.VersionID].ID != evil.ID || !cmp.Equal(want, byVersion[evil.VersionID].Matches) {
+		t.Errorf("DecisionsByVersions: %+v (%v), want just %s", byVersion, err, evil.ID)
+	}
 	if evil.State != rules.Denied || evil.Shadow != rules.Denied || !cmp.Equal(want, evil.Matches) {
 		t.Errorf("malware: %+v", evil)
 	}

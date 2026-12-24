@@ -263,11 +263,58 @@ func (s *Store) Build(ctx context.Context, buildID string) (ledger.BuildUsage, e
 	}
 	out.ProjectID, out.Versions = postgres.ULID(m.ProjectID), int64(len(m.VersionIds))
 	out.FirstAt, out.LastAt = m.FirstAt.Time.UTC(), m.LastAt.Time.UTC()
-	for _, v := range versions {
-		out.Components = append(out.Components, ledger.Component{VersionID: v.ID, Package: v.Package, Version: v.Version})
+	fetches, err := query.New(s.pool).BuildFirstFetches(ctx, query.BuildFirstFetchesParams{
+		ProjectID: m.ProjectID, BuildID: bid, Since: m.FirstAt, Until: m.LastAt,
+	})
+	if err != nil {
+		return out, fmt.Errorf("read build fetches: %w", err)
 	}
-	slices.SortFunc(out.Components, func(a, b ledger.Component) int {
+	first := make(map[int64]time.Time, len(fetches))
+	for _, f := range fetches {
+		first[f.VersionID] = f.FirstAt.Time.UTC()
+	}
+	for _, v := range versions {
+		at, ok := first[v.ID]
+		if !ok {
+			at = out.FirstAt
+		}
+		out.Components = append(out.Components, ledger.Component{VersionID: v.ID, Package: v.Package, Version: v.Version, FirstAt: at})
+	}
+	sortComponents(out.Components)
+	return out, nil
+}
+
+func sortComponents(cs []ledger.Component) {
+	slices.SortFunc(cs, func(a, b ledger.Component) int {
 		return cmp.Or(cmp.Compare(a.Package, b.Package), cmp.Compare(a.Version, b.Version))
 	})
+}
+
+// ProjectComponents implements ledger.Service.
+func (s *Store) ProjectComponents(ctx context.Context, projectID string, since, until time.Time) ([]ledger.Component, error) {
+	pid, err := postgres.UUID(projectID)
+	if err != nil {
+		return nil, nil //nolint:nilerr // A malformed ID names no project: nothing fetched.
+	}
+	rows, err := query.New(s.pool).ProjectVersionsBetween(ctx, query.ProjectVersionsBetweenParams{
+		ProjectID: pid, Since: pgtype.Date{Time: since.UTC(), Valid: true}, Until: pgtype.Date{Time: until.UTC(), Valid: true},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read project versions: %w", err)
+	}
+	ids := make([]int64, len(rows))
+	first := make(map[int64]time.Time, len(rows))
+	for i, r := range rows {
+		ids[i], first[r.VersionID] = r.VersionID, r.FirstSeen.Time.UTC()
+	}
+	versions, err := s.catalog.Versions(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("read versions: %w", err)
+	}
+	out := make([]ledger.Component, 0, len(versions))
+	for _, v := range versions {
+		out = append(out, ledger.Component{VersionID: v.ID, Package: v.Package, Version: v.Version, FirstAt: first[v.ID]})
+	}
+	sortComponents(out)
 	return out, nil
 }

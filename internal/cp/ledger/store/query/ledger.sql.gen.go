@@ -130,6 +130,54 @@ func (q *Queries) Anomalies(ctx context.Context, arg AnomaliesParams) ([]LedgerA
 	return items, nil
 }
 
+const buildFirstFetches = `-- name: BuildFirstFetches :many
+SELECT version_id::bigint AS version_id, min(at)::timestamptz AS first_at
+FROM ledger.usage_events
+WHERE project_id = $1 AND build_id = $2
+  AND at >= $3::timestamptz AND at <= $4::timestamptz
+  AND kind = 'artifact' AND status BETWEEN 200 AND 299 AND version_id IS NOT NULL
+GROUP BY version_id
+`
+
+type BuildFirstFetchesParams struct {
+	ProjectID pgtype.UUID
+	BuildID   pgtype.UUID
+	Since     pgtype.Timestamptz
+	Until     pgtype.Timestamptz
+}
+
+type BuildFirstFetchesRow struct {
+	VersionID int64
+	FirstAt   pgtype.Timestamptz
+}
+
+// When the build first fetched each version, from the raw events (hot
+// tier only). The manifest's times bound the scan to the build's span.
+func (q *Queries) BuildFirstFetches(ctx context.Context, arg BuildFirstFetchesParams) ([]BuildFirstFetchesRow, error) {
+	rows, err := q.db.Query(ctx, buildFirstFetches,
+		arg.ProjectID,
+		arg.BuildID,
+		arg.Since,
+		arg.Until,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []BuildFirstFetchesRow
+	for rows.Next() {
+		var i BuildFirstFetchesRow
+		if err := rows.Scan(&i.VersionID, &i.FirstAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const buildsOfProject = `-- name: BuildsOfProject :many
 SELECT build_id, project_id, cardinality(version_ids)::bigint AS versions, first_at, last_at
 FROM ledger.build_manifests
@@ -428,6 +476,48 @@ func (q *Queries) Manifest(ctx context.Context, buildID pgtype.UUID) (LedgerBuil
 		&i.LastAt,
 	)
 	return i, err
+}
+
+const projectVersionsBetween = `-- name: ProjectVersionsBetween :many
+SELECT d.version_id, min(s.first_seen)::timestamptz AS first_seen
+FROM ledger.usage_daily d
+JOIN ledger.usage_summary s ON s.project_id = d.project_id AND s.version_id = d.version_id
+WHERE d.project_id = $1 AND d.day BETWEEN $2::date AND $3::date
+GROUP BY d.version_id
+ORDER BY d.version_id
+`
+
+type ProjectVersionsBetweenParams struct {
+	ProjectID pgtype.UUID
+	Since     pgtype.Date
+	Until     pgtype.Date
+}
+
+type ProjectVersionsBetweenRow struct {
+	VersionID int64
+	FirstSeen pgtype.Timestamptz
+}
+
+// The versions a project used on the days from since to until, with when
+// it first used each at all.
+func (q *Queries) ProjectVersionsBetween(ctx context.Context, arg ProjectVersionsBetweenParams) ([]ProjectVersionsBetweenRow, error) {
+	rows, err := q.db.Query(ctx, projectVersionsBetween, arg.ProjectID, arg.Since, arg.Until)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ProjectVersionsBetweenRow
+	for rows.Next() {
+		var i ProjectVersionsBetweenRow
+		if err := rows.Scan(&i.VersionID, &i.FirstSeen); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const upsertNetworks = `-- name: UpsertNetworks :many

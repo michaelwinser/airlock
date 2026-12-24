@@ -133,6 +133,26 @@ func (s *Store) DecisionFor(ctx context.Context, purl string) (policy.Decision, 
 	return s.withEvents(ctx, q, row, err, purl)
 }
 
+// DecisionsByVersions implements policy.Service.
+func (s *Store) DecisionsByVersions(ctx context.Context, versionIDs []int64) (map[int64]policy.Decision, error) {
+	rows, err := query.New(s.pool).DecisionsByVersions(ctx, versionIDs)
+	if err != nil {
+		return nil, fmt.Errorf("read decisions: %w", err)
+	}
+	out := make(map[int64]policy.Decision, len(rows))
+	for _, row := range rows {
+		d := policy.Decision{
+			ID: policy.DecisionPrefix + postgres.ULID(row.ID), VersionID: row.VersionID, PURL: row.Purl,
+			State: row.State, Shadow: row.ShadowState, CreatedAt: row.CreatedAt.Time.UTC(), UpdatedAt: row.UpdatedAt.Time.UTC(),
+		}
+		if err := json.Unmarshal(row.Matches, &d.Matches); err != nil {
+			return nil, fmt.Errorf("read decision on %s: %w", row.Purl, err)
+		}
+		out[row.VersionID] = d
+	}
+	return out, nil
+}
+
 func (s *Store) withEvents(ctx context.Context, q *query.Queries, row query.PolicyDecision, err error, what string) (policy.Decision, []policy.DecisionEvent, error) {
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
