@@ -324,6 +324,38 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/BuildList" }
         default: { $ref: "#/components/responses/Problem" }
+  /v1/projects/{project}/sbom:
+    get:
+      operationId: getProjectSbom
+      summary: A project's SBOM
+      description: >-
+        Every version the project fetched on the days (UTC) from since to
+        until, as CycloneDX 1.6 or SPDX 2.3 JSON, each with Airlock's
+        annotations: airlock:observed, airlock:declared, airlock:decision
+        (allowed, denied or none), airlock:decision-id, airlock:monitor,
+        airlock:first-party and airlock:fetched-at (DESIGN §6.7). SPDX
+        carries them as package annotations, "name=value".
+      tags: [sbom]
+      parameters:
+        - $ref: "#/components/parameters/ProjectRef"
+        - $ref: "#/components/parameters/SbomFormat"
+        - name: since
+          in: query
+          description: The first day, YYYY-MM-DD; default 30 days before until.
+          schema: { type: string, format: date }
+        - name: until
+          in: query
+          description: The last day, YYYY-MM-DD; default today.
+          schema: { type: string, format: date }
+      responses:
+        "200":
+          description: The SBOM.
+          content:
+            application/vnd.cyclonedx+json:
+              schema: { type: object }
+            application/spdx+json:
+              schema: { type: object }
+        default: { $ref: "#/components/responses/Problem" }
   /v1/anomalies:
     get:
       operationId: listAnomalies
@@ -365,6 +397,30 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/BuildDetail" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/builds/{build}/sbom:
+    get:
+      operationId: getBuildSbom
+      summary: A build's SBOM
+      description: >-
+        Every version the build fetched, as CycloneDX 1.6 or SPDX 2.3 JSON,
+        with Airlock's annotations (see getProjectSbom).
+      tags: [sbom]
+      parameters:
+        - name: build
+          in: path
+          required: true
+          description: The build's ID (bld_…) or its identity, project~build, with "/" written as %2F.
+          schema: { type: string }
+        - $ref: "#/components/parameters/SbomFormat"
+      responses:
+        "200":
+          description: The SBOM.
+          content:
+            application/vnd.cyclonedx+json:
+              schema: { type: object }
+            application/spdx+json:
+              schema: { type: object }
         default: { $ref: "#/components/responses/Problem" }
   /v1/edges:
     post:
@@ -576,6 +632,11 @@ paths:
         default: { $ref: "#/components/responses/Problem" }
 components:
   parameters:
+    SbomFormat:
+      name: format
+      in: query
+      description: cyclonedx (CycloneDX 1.6 JSON, the default) or spdx (SPDX 2.3 JSON).
+      schema: { type: string, enum: [cyclonedx, spdx], default: cyclonedx }
     ProjectRef:
       name: project
       in: path

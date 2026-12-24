@@ -122,6 +122,33 @@ these endpoints answer `bad-request`.
   open first, and for each the projects that used it (at most 100 each):
   "affected projects for advisory X".
 
+## SBOMs
+
+`GET /v1/builds/{build}/sbom` and `GET /v1/projects/{project}/sbom` return
+an SBOM of what was fetched through Airlock (DESIGN §6.7): `?format=cyclonedx`
+(CycloneDX 1.6 JSON, `application/vnd.cyclonedx+json`, the default) or
+`?format=spdx` (SPDX 2.3 JSON, `application/spdx+json`). A build's lists
+every version the build fetched; a project's, every version it fetched on
+the days (UTC) from `since` to `until` (`YYYY-MM-DD`; default the 30 days
+up to today). The document's component is the project (and the build's
+name as its version). Each component has a package URL and these
+annotations, CycloneDX properties or SPDX package annotations
+(`name=value`, type `OTHER`):
+
+| Annotation | Value |
+|---|---|
+| `airlock:observed` | `true`: an edge served it |
+| `airlock:declared` | `false` until declared SBOMs and lockfiles (M5) |
+| `airlock:decision` | `allowed`, `denied`, or `none` when undecided |
+| `airlock:decision-id` | the decision, when there is one (`airlockctl decision show`) |
+| `airlock:monitor` | the state with monitor rules enforced, when it differs |
+| `airlock:first-party` | `false` until first-party packages (M8) |
+| `airlock:fetched-at` | when the build (project) first fetched it; for a build whose events have left the hot tier, the build's first fetch |
+
+There is no digest annotation yet: the engine does not report the hash of
+what it served (upstream U1). `airlockctl sbom build|project` fetches
+them (`--format`, `--out`).
+
 ## Data plane
 
 `GET /v1/dataplane/snapshot` (edge tokens only) returns the signed snapshot

@@ -97,6 +97,9 @@ type Service interface {
 	// DecisionFor returns the decision on a versioned package URL, in the
 	// catalog's spelling, with its history.
 	DecisionFor(ctx context.Context, purl string) (Decision, []DecisionEvent, error)
+	// DecisionsByVersions returns the decisions on catalog versions, by
+	// version ID; versions without one are absent.
+	DecisionsByVersions(ctx context.Context, versionIDs []int64) (map[int64]Decision, error)
 	// Why reconstructs what the policy does to a versioned package URL
 	// (ARCH-POL-4).
 	Why(ctx context.Context, purl string) (Why, error)

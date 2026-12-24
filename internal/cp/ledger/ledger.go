@@ -96,11 +96,14 @@ type BuildUsage struct {
 	Components []Component
 }
 
-// Component is a version a build fetched.
+// Component is a version a build or project fetched.
 type Component struct {
 	VersionID int64 // the catalog's
 	Package   string
 	Version   string
+	// FirstAt is when the build (or project) first fetched it. For a
+	// build whose events have left the hot tier, the build's first fetch.
+	FirstAt time.Time
 }
 
 // Page asks for one page of a list: Cursor is the previous page's
@@ -127,6 +130,9 @@ type Service interface {
 	Builds(ctx context.Context, projectID string, p Page) (builds []BuildUsage, next string, err error)
 	// Build returns what a build fetched, with its components.
 	Build(ctx context.Context, buildID string) (BuildUsage, error)
+	// ProjectComponents returns the versions a project fetched on the
+	// days (UTC) from since to until, sorted by package and version.
+	ProjectComponents(ctx context.Context, projectID string, since, until time.Time) ([]Component, error)
 	// Anomalies returns flagged anomalies, newest first: one project's
 	// when projectID is not empty, otherwise every project's.
 	Anomalies(ctx context.Context, projectID string, p Page) (anomalies []Anomaly, next string, err error)

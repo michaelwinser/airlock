@@ -41,6 +41,7 @@ import (
 	"github.com/michaelwinser/airlock/internal/cp/policy/index"
 	policystore "github.com/michaelwinser/airlock/internal/cp/policy/store"
 	"github.com/michaelwinser/airlock/internal/cp/postgres"
+	sbomexport "github.com/michaelwinser/airlock/internal/cp/sbom/export"
 	"github.com/michaelwinser/airlock/internal/cp/vuln"
 	"github.com/michaelwinser/airlock/internal/cp/vuln/ingest"
 	"github.com/michaelwinser/airlock/internal/cp/vuln/match"
@@ -141,6 +142,9 @@ func Run(ctx context.Context, opts Options) error {
 		Version: buildinfo.Get().Version, AdminToken: cfg.Auth.AdminToken,
 		Database: database{pool}, Identity: idents, Ledger: ledgers,
 		Policy: policies, DryRun: dryRunner{decider, ledgers}, Catalog: catalog, Log: opts.Log,
+		SBOM: sbomexport.New(sbomexport.Options{
+			Ledger: ledgers, Decisions: policies, Clock: opts.Clock, IDs: ids, Tool: "airlock-" + buildinfo.Get().Version,
+		}),
 		Metrics: reg, Retention: retention(cfg.Ledger), Jobs: jobCounter{pool}, Vuln: vulns.feeds(), Reports: vulns.reports(),
 	}))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {

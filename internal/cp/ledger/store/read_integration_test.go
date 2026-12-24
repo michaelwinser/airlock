@@ -69,12 +69,37 @@ func TestReads(t *testing.T) {
 		}
 		b2.Components[i].VersionID = 0
 	}
-	wantComponents := []ledger.Component{{Package: "pkg:cargo/serde", Version: "1.0.0"}, {Package: "pkg:npm/lodash", Version: "4.17.21"}}
+	wantComponents := []ledger.Component{
+		{Package: "pkg:cargo/serde", Version: "1.0.0", FirstAt: t0.Add(3 * time.Minute)},
+		{Package: "pkg:npm/lodash", Version: "4.17.21", FirstAt: t0.Add(time.Minute)},
+	}
 	if err != nil || !cmp.Equal(b2.Components, wantComponents) || !b2.LastAt.Equal(t0.Add(3*time.Minute)) {
 		t.Errorf("build b2 %+v (%v)", b2, err)
 	}
+	checkProjectComponents(t, s, all[2].ProjectID)
 	if empty, err := s.Build(ctx, gen.New()); err != nil || len(empty.Components) != 0 {
 		t.Errorf("unknown build %+v (%v)", empty, err)
+	}
+}
+
+// checkProjectComponents: TestReads's team-a/api used both versions on
+// t0's day, lodash first in b1, and nothing before.
+func checkProjectComponents(t *testing.T, s *store.Store, projectID string) {
+	t.Helper()
+	ctx := t.Context()
+	cs, err := s.ProjectComponents(ctx, projectID, t0, t0)
+	for i := range cs {
+		cs[i].VersionID = 0
+	}
+	wantProject := []ledger.Component{
+		{Package: "pkg:cargo/serde", Version: "1.0.0", FirstAt: t0.Add(3 * time.Minute)},
+		{Package: "pkg:npm/lodash", Version: "4.17.21", FirstAt: t0},
+	}
+	if err != nil || !cmp.Equal(cs, wantProject) {
+		t.Errorf("team-a/api components %+v (%v)", cs, err)
+	}
+	if before, err := s.ProjectComponents(ctx, projectID, t0.AddDate(0, 0, -9), t0.AddDate(0, 0, -1)); err != nil || len(before) != 0 {
+		t.Errorf("before any use: %+v (%v)", before, err)
 	}
 }
 

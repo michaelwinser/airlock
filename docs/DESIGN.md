@@ -346,6 +346,8 @@ The choice per ecosystem is made and documented in M8 (`docs/ecosystems.md`).
 
   Reconciliation results surface in `airlockctl build show` and are exportable.
 
+In M5 so far: `GET /v1/builds/{id}/sbom` and `GET /v1/projects/{p}/sbom?since=&until=` export the observed set (module `sbom`, `internal/cp/sbom/export`, with `git-pkgs/sbom`) as CycloneDX 1.6 or SPDX 2.3; the annotations are in docs/api.md. `airlock:digest` waits for the engine to report hashes (U1). `airlock:fetched-at` is read from the hot tier's raw events (the build's first fetch once they are archived). The encoder drops properties from SPDX, so the exporter adds them as SPDX package annotations.
+
 ### 6.8 Continuous vulnerability analysis
 
 1. **Ingest:** OSV bulk per ecosystem on bootstrap, then incremental via OSV's `modified_id.csv`, every 15 minutes, using `git-pkgs/vulns` for fetching and normalisation. Withdrawn and modified advisories are upserted with history.

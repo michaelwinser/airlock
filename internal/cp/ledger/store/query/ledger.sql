@@ -149,3 +149,23 @@ WHERE (NOT sqlc.arg(any_project)::boolean OR project_id = sqlc.arg(project_id)::
   AND (sqlc.arg(first_page)::boolean OR (detected_at, id) < (sqlc.arg(after_at)::timestamptz, sqlc.arg(after_id)::uuid))
 ORDER BY detected_at DESC, id DESC
 LIMIT sqlc.arg(max_rows);
+
+-- name: BuildFirstFetches :many
+-- When the build first fetched each version, from the raw events (hot
+-- tier only). The manifest's times bound the scan to the build's span.
+SELECT version_id::bigint AS version_id, min(at)::timestamptz AS first_at
+FROM ledger.usage_events
+WHERE project_id = sqlc.arg(project_id) AND build_id = sqlc.arg(build_id)
+  AND at >= sqlc.arg(since)::timestamptz AND at <= sqlc.arg(until)::timestamptz
+  AND kind = 'artifact' AND status BETWEEN 200 AND 299 AND version_id IS NOT NULL
+GROUP BY version_id;
+
+-- name: ProjectVersionsBetween :many
+-- The versions a project used on the days from since to until, with when
+-- it first used each at all.
+SELECT d.version_id, min(s.first_seen)::timestamptz AS first_seen
+FROM ledger.usage_daily d
+JOIN ledger.usage_summary s ON s.project_id = d.project_id AND s.version_id = d.version_id
+WHERE d.project_id = sqlc.arg(project_id) AND d.day BETWEEN sqlc.arg(since)::date AND sqlc.arg(until)::date
+GROUP BY d.version_id
+ORDER BY d.version_id;

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/oapi-codegen/runtime"
+	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
 // Defines values for AdvisorySummarySeverity.
@@ -385,6 +386,42 @@ func (e WebhookEventType) Valid() bool {
 	}
 }
 
+// Defines values for SbomFormat.
+const (
+	SbomFormatCyclonedx SbomFormat = "cyclonedx"
+	SbomFormatSpdx      SbomFormat = "spdx"
+)
+
+// Valid indicates whether the value is a known member of the SbomFormat enum.
+func (e SbomFormat) Valid() bool {
+	switch e {
+	case SbomFormatCyclonedx:
+		return true
+	case SbomFormatSpdx:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GetBuildSbomParamsFormat.
+const (
+	GetBuildSbomParamsFormatCyclonedx GetBuildSbomParamsFormat = "cyclonedx"
+	GetBuildSbomParamsFormatSpdx      GetBuildSbomParamsFormat = "spdx"
+)
+
+// Valid indicates whether the value is a known member of the GetBuildSbomParamsFormat enum.
+func (e GetBuildSbomParamsFormat) Valid() bool {
+	switch e {
+	case GetBuildSbomParamsFormatCyclonedx:
+		return true
+	case GetBuildSbomParamsFormatSpdx:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListFindingsParamsSeverity.
 const (
 	ListFindingsParamsSeverityCritical ListFindingsParamsSeverity = "critical"
@@ -424,6 +461,24 @@ func (e ListFindingsParamsState) Valid() bool {
 	case ListFindingsParamsStateOpen:
 		return true
 	case ListFindingsParamsStateResolved:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GetProjectSbomParamsFormat.
+const (
+	GetProjectSbomParamsFormatCyclonedx GetProjectSbomParamsFormat = "cyclonedx"
+	GetProjectSbomParamsFormatSpdx      GetProjectSbomParamsFormat = "spdx"
+)
+
+// Valid indicates whether the value is a known member of the GetProjectSbomParamsFormat enum.
+func (e GetProjectSbomParamsFormat) Valid() bool {
+	switch e {
+	case GetProjectSbomParamsFormatCyclonedx:
+		return true
+	case GetProjectSbomParamsFormatSpdx:
 		return true
 	default:
 		return false
@@ -1185,6 +1240,9 @@ type Limit = int
 // ProjectRef defines model for ProjectRef.
 type ProjectRef = string
 
+// SbomFormat defines model for SbomFormat.
+type SbomFormat string
+
 // ListAnomaliesParams defines parameters for ListAnomalies.
 type ListAnomaliesParams struct {
 	// Project Only this project's anomalies, by ID (prj_…) or path.
@@ -1196,6 +1254,15 @@ type ListAnomaliesParams struct {
 	// Limit The most items to return.
 	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
 }
+
+// GetBuildSbomParams defines parameters for GetBuildSbom.
+type GetBuildSbomParams struct {
+	// Format cyclonedx (CycloneDX 1.6 JSON, the default) or spdx (SPDX 2.3 JSON).
+	Format *GetBuildSbomParamsFormat `form:"format,omitempty" json:"format,omitempty"`
+}
+
+// GetBuildSbomParamsFormat defines parameters for GetBuildSbom.
+type GetBuildSbomParamsFormat string
 
 // GetSnapshotParams defines parameters for GetSnapshot.
 type GetSnapshotParams struct {
@@ -1269,6 +1336,21 @@ type ListProjectBuildsParams struct {
 	// Limit The most items to return.
 	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
 }
+
+// GetProjectSbomParams defines parameters for GetProjectSbom.
+type GetProjectSbomParams struct {
+	// Format cyclonedx (CycloneDX 1.6 JSON, the default) or spdx (SPDX 2.3 JSON).
+	Format *GetProjectSbomParamsFormat `form:"format,omitempty" json:"format,omitempty"`
+
+	// Since The first day, YYYY-MM-DD; default 30 days before until.
+	Since *openapi_types.Date `form:"since,omitempty" json:"since,omitempty"`
+
+	// Until The last day, YYYY-MM-DD; default today.
+	Until *openapi_types.Date `form:"until,omitempty" json:"until,omitempty"`
+}
+
+// GetProjectSbomParamsFormat defines parameters for GetProjectSbom.
+type GetProjectSbomParamsFormat string
 
 // ListProjectUsageParams defines parameters for ListProjectUsage.
 type ListProjectUsageParams struct {
@@ -1389,6 +1471,13 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /v1/builds/{build} (the `GetBuild` operationId).
 	GetBuild(ctx context.Context, build string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetBuildSbom A build's SBOM
+	//
+	// Every version the build fetched, as CycloneDX 1.6 or SPDX 2.3 JSON, with Airlock's annotations (see getProjectSbom).
+	//
+	// Corresponds with GET /v1/builds/{build}/sbom (the `GetBuildSbom` operationId).
+	GetBuildSbom(ctx context.Context, build string, params *GetBuildSbomParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// IngestEventsWithBody Ship usage events (edges only)
 	//
@@ -1581,6 +1670,13 @@ type ClientInterface interface {
 	// Corresponds with GET /v1/projects/{project}/builds (the `ListProjectBuilds` operationId).
 	ListProjectBuilds(ctx context.Context, project ProjectRef, params *ListProjectBuildsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetProjectSbom A project's SBOM
+	//
+	// Every version the project fetched on the days (UTC) from since to until, as CycloneDX 1.6 or SPDX 2.3 JSON, each with Airlock's annotations: airlock:observed, airlock:declared, airlock:decision (allowed, denied or none), airlock:decision-id, airlock:monitor, airlock:first-party and airlock:fetched-at (DESIGN §6.7). SPDX carries them as package annotations, "name=value".
+	//
+	// Corresponds with GET /v1/projects/{project}/sbom (the `GetProjectSbom` operationId).
+	GetProjectSbom(ctx context.Context, project ProjectRef, params *GetProjectSbomParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListProjectUsage What a project used
 	//
 	// The versions a project fetched, most recently used first.
@@ -1658,6 +1754,23 @@ func (c *Client) ListAnomalies(ctx context.Context, params *ListAnomaliesParams,
 // Corresponds with GET /v1/builds/{build} (the `GetBuild` operationId).
 func (c *Client) GetBuild(ctx context.Context, build string, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetBuildRequest(c.Server, build)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetBuildSbom A build's SBOM
+//
+// Every version the build fetched, as CycloneDX 1.6 or SPDX 2.3 JSON, with Airlock's annotations (see getProjectSbom).
+//
+// Corresponds with GET /v1/builds/{build}/sbom (the `GetBuildSbom` operationId).
+func (c *Client) GetBuildSbom(ctx context.Context, build string, params *GetBuildSbomParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetBuildSbomRequest(c.Server, build, params)
 	if err != nil {
 		return nil, err
 	}
@@ -2109,6 +2222,23 @@ func (c *Client) ListProjectBuilds(ctx context.Context, project ProjectRef, para
 	return c.Client.Do(req)
 }
 
+// GetProjectSbom A project's SBOM
+//
+// Every version the project fetched on the days (UTC) from since to until, as CycloneDX 1.6 or SPDX 2.3 JSON, each with Airlock's annotations: airlock:observed, airlock:declared, airlock:decision (allowed, denied or none), airlock:decision-id, airlock:monitor, airlock:first-party and airlock:fetched-at (DESIGN §6.7). SPDX carries them as package annotations, "name=value".
+//
+// Corresponds with GET /v1/projects/{project}/sbom (the `GetProjectSbom` operationId).
+func (c *Client) GetProjectSbom(ctx context.Context, project ProjectRef, params *GetProjectSbomParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetProjectSbomRequest(c.Server, project, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListProjectUsage What a project used
 //
 // The versions a project fetched, most recently used first.
@@ -2332,6 +2462,67 @@ func NewGetBuildRequest(server string, build string) (*http.Request, error) {
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetBuildSbomRequest constructs an http.Request for the GetBuildSbom method
+func NewGetBuildSbomRequest(server string, build string, params *GetBuildSbomParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "build", build, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/builds/" + pathParam0 + "/sbom"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Format != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "format", *params.Format, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
@@ -3321,6 +3512,91 @@ func NewListProjectBuildsRequest(server string, project ProjectRef, params *List
 	return req, nil
 }
 
+// NewGetProjectSbomRequest constructs an http.Request for the GetProjectSbom method
+func NewGetProjectSbomRequest(server string, project ProjectRef, params *GetProjectSbomParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "project", project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/projects/" + pathParam0 + "/sbom"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Format != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "format", *params.Format, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Since != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "since", *params.Since, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "date"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Until != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "until", *params.Until, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "date"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewListProjectUsageRequest constructs an http.Request for the ListProjectUsage method
 func NewListProjectUsageRequest(server string, project ProjectRef, params *ListProjectUsageParams) (*http.Request, error) {
 	var err error
@@ -3557,6 +3833,15 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /v1/builds/{build} (the `GetBuild` operationId).
 	GetBuildWithResponse(ctx context.Context, build string, reqEditors ...RequestEditorFn) (*GetBuildResponse, error)
 
+	// GetBuildSbomWithResponse A build's SBOM
+	//
+	// Every version the build fetched, as CycloneDX 1.6 or SPDX 2.3 JSON, with Airlock's annotations (see getProjectSbom).
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/builds/{build}/sbom (the `GetBuildSbom` operationId).
+	GetBuildSbomWithResponse(ctx context.Context, build string, params *GetBuildSbomParams, reqEditors ...RequestEditorFn) (*GetBuildSbomResponse, error)
+
 	// IngestEventsWithBodyWithResponse Ship usage events (edges only)
 	//
 	// Records a batch of events from the authenticated edge (DESIGN §8.2). Delivery is at least once: an event already recorded counts as a duplicate and changes nothing, so an edge resends a batch until it gets a 200. An event the control plane refuses is listed in rejected; resending it cannot succeed. Takes an edge token, not the admin token. Unknown fields are ignored, so that newer edges can add optional fields (ARCH-API-4).
@@ -3778,6 +4063,15 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /v1/projects/{project}/builds (the `ListProjectBuilds` operationId).
 	ListProjectBuildsWithResponse(ctx context.Context, project ProjectRef, params *ListProjectBuildsParams, reqEditors ...RequestEditorFn) (*ListProjectBuildsResponse, error)
 
+	// GetProjectSbomWithResponse A project's SBOM
+	//
+	// Every version the project fetched on the days (UTC) from since to until, as CycloneDX 1.6 or SPDX 2.3 JSON, each with Airlock's annotations: airlock:observed, airlock:declared, airlock:decision (allowed, denied or none), airlock:decision-id, airlock:monitor, airlock:first-party and airlock:fetched-at (DESIGN §6.7). SPDX carries them as package annotations, "name=value".
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/projects/{project}/sbom (the `GetProjectSbom` operationId).
+	GetProjectSbomWithResponse(ctx context.Context, project ProjectRef, params *GetProjectSbomParams, reqEditors ...RequestEditorFn) (*GetProjectSbomResponse, error)
+
 	// ListProjectUsageWithResponse What a project used
 	//
 	// The versions a project fetched, most recently used first.
@@ -3960,6 +4254,61 @@ func (r GetBuildResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetBuildResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetBuildSbomResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// ApplicationspdxJSON200 the response for an HTTP 200 `application/spdx+json` response
+	ApplicationspdxJSON200 *map[string]any
+	// ApplicationvndCyclonedxJSON200 the response for an HTTP 200 `application/vnd.cyclonedx+json` response
+	ApplicationvndCyclonedxJSON200 *map[string]any
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetApplicationspdxJSON200 returns the response for an HTTP 200 `application/spdx+json` response
+func (r GetBuildSbomResponse) GetApplicationspdxJSON200() *map[string]any {
+	return r.ApplicationspdxJSON200
+}
+
+// GetApplicationvndCyclonedxJSON200 returns the response for an HTTP 200 `application/vnd.cyclonedx+json` response
+func (r GetBuildSbomResponse) GetApplicationvndCyclonedxJSON200() *map[string]any {
+	return r.ApplicationvndCyclonedxJSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetBuildSbomResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetBuildSbomResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetBuildSbomResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetBuildSbomResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetBuildSbomResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -4933,6 +5282,61 @@ func (r ListProjectBuildsResponse) ContentType() string {
 	return ""
 }
 
+type GetProjectSbomResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// ApplicationspdxJSON200 the response for an HTTP 200 `application/spdx+json` response
+	ApplicationspdxJSON200 *map[string]any
+	// ApplicationvndCyclonedxJSON200 the response for an HTTP 200 `application/vnd.cyclonedx+json` response
+	ApplicationvndCyclonedxJSON200 *map[string]any
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetApplicationspdxJSON200 returns the response for an HTTP 200 `application/spdx+json` response
+func (r GetProjectSbomResponse) GetApplicationspdxJSON200() *map[string]any {
+	return r.ApplicationspdxJSON200
+}
+
+// GetApplicationvndCyclonedxJSON200 returns the response for an HTTP 200 `application/vnd.cyclonedx+json` response
+func (r GetProjectSbomResponse) GetApplicationvndCyclonedxJSON200() *map[string]any {
+	return r.ApplicationvndCyclonedxJSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetProjectSbomResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetProjectSbomResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetProjectSbomResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetProjectSbomResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetProjectSbomResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListProjectUsageResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -5166,6 +5570,21 @@ func (c *ClientWithResponses) GetBuildWithResponse(ctx context.Context, build st
 		return nil, err
 	}
 	return ParseGetBuildResponse(rsp)
+}
+
+// GetBuildSbomWithResponse A build's SBOM
+//
+// Every version the build fetched, as CycloneDX 1.6 or SPDX 2.3 JSON, with Airlock's annotations (see getProjectSbom).
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/builds/{build}/sbom (the `GetBuildSbom` operationId).
+func (c *ClientWithResponses) GetBuildSbomWithResponse(ctx context.Context, build string, params *GetBuildSbomParams, reqEditors ...RequestEditorFn) (*GetBuildSbomResponse, error) {
+	rsp, err := c.GetBuildSbom(ctx, build, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetBuildSbomResponse(rsp)
 }
 
 // IngestEventsWithBodyWithResponse Ship usage events (edges only)
@@ -5539,6 +5958,21 @@ func (c *ClientWithResponses) ListProjectBuildsWithResponse(ctx context.Context,
 	return ParseListProjectBuildsResponse(rsp)
 }
 
+// GetProjectSbomWithResponse A project's SBOM
+//
+// Every version the project fetched on the days (UTC) from since to until, as CycloneDX 1.6 or SPDX 2.3 JSON, each with Airlock's annotations: airlock:observed, airlock:declared, airlock:decision (allowed, denied or none), airlock:decision-id, airlock:monitor, airlock:first-party and airlock:fetched-at (DESIGN §6.7). SPDX carries them as package annotations, "name=value".
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/projects/{project}/sbom (the `GetProjectSbom` operationId).
+func (c *ClientWithResponses) GetProjectSbomWithResponse(ctx context.Context, project ProjectRef, params *GetProjectSbomParams, reqEditors ...RequestEditorFn) (*GetProjectSbomResponse, error) {
+	rsp, err := c.GetProjectSbom(ctx, project, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetProjectSbomResponse(rsp)
+}
+
 // ListProjectUsageWithResponse What a project used
 //
 // The versions a project fetched, most recently used first.
@@ -5698,6 +6132,46 @@ func ParseGetBuildResponse(rsp *http.Response) (*GetBuildResponse, error) {
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetBuildSbomResponse parses an HTTP response from a GetBuildSbomWithResponse call
+func ParseGetBuildSbomResponse(rsp *http.Response) (*GetBuildSbomResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetBuildSbomResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.Header.Get("Content-Type") == "application/spdx+json" && rsp.StatusCode == 200:
+		var dest map[string]any
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationspdxJSON200 = &dest
+
+	case rsp.Header.Get("Content-Type") == "application/vnd.cyclonedx+json" && rsp.StatusCode == 200:
+		var dest map[string]any
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationvndCyclonedxJSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Problem
@@ -6393,6 +6867,46 @@ func ParseListProjectBuildsResponse(rsp *http.Response) (*ListProjectBuildsRespo
 	return response, nil
 }
 
+// ParseGetProjectSbomResponse parses an HTTP response from a GetProjectSbomWithResponse call
+func ParseGetProjectSbomResponse(rsp *http.Response) (*GetProjectSbomResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetProjectSbomResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.Header.Get("Content-Type") == "application/spdx+json" && rsp.StatusCode == 200:
+		var dest map[string]any
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationspdxJSON200 = &dest
+
+	case rsp.Header.Get("Content-Type") == "application/vnd.cyclonedx+json" && rsp.StatusCode == 200:
+		var dest map[string]any
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationvndCyclonedxJSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListProjectUsageResponse parses an HTTP response from a ListProjectUsageWithResponse call
 func ParseListProjectUsageResponse(rsp *http.Response) (*ListProjectUsageResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -6536,6 +7050,9 @@ type ServerInterface interface {
 	// GetBuild What a build fetched
 	// (GET /v1/builds/{build})
 	GetBuild(w http.ResponseWriter, r *http.Request, build string)
+	// GetBuildSbom A build's SBOM
+	// (GET /v1/builds/{build}/sbom)
+	GetBuildSbom(w http.ResponseWriter, r *http.Request, build string, params GetBuildSbomParams)
 	// IngestEvents Ship usage events (edges only)
 	// (POST /v1/dataplane/events)
 	IngestEvents(w http.ResponseWriter, r *http.Request)
@@ -6596,6 +7113,9 @@ type ServerInterface interface {
 	// ListProjectBuilds A project's builds
 	// (GET /v1/projects/{project}/builds)
 	ListProjectBuilds(w http.ResponseWriter, r *http.Request, project ProjectRef, params ListProjectBuildsParams)
+	// GetProjectSbom A project's SBOM
+	// (GET /v1/projects/{project}/sbom)
+	GetProjectSbom(w http.ResponseWriter, r *http.Request, project ProjectRef, params GetProjectSbomParams)
 	// ListProjectUsage What a project used
 	// (GET /v1/projects/{project}/usage)
 	ListProjectUsage(w http.ResponseWriter, r *http.Request, project ProjectRef, params ListProjectUsageParams)
@@ -6721,6 +7241,48 @@ func (siw *ServerInterfaceWrapper) GetBuild(w http.ResponseWriter, r *http.Reque
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetBuild(w, r, build)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBuildSbom operation middleware
+func (siw *ServerInterfaceWrapper) GetBuildSbom(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "build" -------------
+	var build string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "build", r.PathValue("build"), &build, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "build", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetBuildSbomParams
+
+	// ------------- Optional query parameter "format" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "format", r.URL.Query(), &params.Format, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "format"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "format", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBuildSbom(w, r, build, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -7401,6 +7963,74 @@ func (siw *ServerInterfaceWrapper) ListProjectBuilds(w http.ResponseWriter, r *h
 	handler.ServeHTTP(w, r)
 }
 
+// GetProjectSbom operation middleware
+func (siw *ServerInterfaceWrapper) GetProjectSbom(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", r.PathValue("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetProjectSbomParams
+
+	// ------------- Optional query parameter "format" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "format", r.URL.Query(), &params.Format, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "format"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "format", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "since" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "since", r.URL.Query(), &params.Since, runtime.BindQueryParameterOptions{Type: "string", Format: "date"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "since"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "since", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "until" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "until", r.URL.Query(), &params.Until, runtime.BindQueryParameterOptions{Type: "string", Format: "date"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "until"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "until", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetProjectSbom(w, r, project, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListProjectUsage operation middleware
 func (siw *ServerInterfaceWrapper) ListProjectUsage(w http.ResponseWriter, r *http.Request) {
 
@@ -7635,8 +8265,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/packages/{purl}/users", wrapper.ListPackageUsers)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects/{project}/usage", wrapper.ListProjectUsage)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects/{project}/builds", wrapper.ListProjectBuilds)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects/{project}/sbom", wrapper.GetProjectSbom)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/anomalies", wrapper.ListAnomalies)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/builds/{build}", wrapper.GetBuild)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/builds/{build}/sbom", wrapper.GetBuildSbom)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/edges", wrapper.ListEdges)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/edges", wrapper.CreateEdge)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/edges/{edge}/tokens", wrapper.IssueEdgeToken)
@@ -7757,6 +8389,60 @@ type GetBuilddefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response GetBuilddefaultApplicationProblemPlusJSONResponse) VisitGetBuildResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBuildSbomRequestObject struct {
+	Build  string `json:"build"`
+	Params GetBuildSbomParams
+}
+
+type GetBuildSbomResponseObject interface {
+	VisitGetBuildSbomResponse(w http.ResponseWriter) error
+}
+
+type GetBuildSbom200ApplicationSpdxPlusJSONResponse map[string]any
+
+func (response GetBuildSbom200ApplicationSpdxPlusJSONResponse) VisitGetBuildSbomResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/spdx+json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBuildSbom200ApplicationVndCyclonedxPlusJSONResponse map[string]any
+
+func (response GetBuildSbom200ApplicationVndCyclonedxPlusJSONResponse) VisitGetBuildSbomResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/vnd.cyclonedx+json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBuildSbomdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetBuildSbomdefaultApplicationProblemPlusJSONResponse) VisitGetBuildSbomResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -8582,6 +9268,60 @@ func (response ListProjectBuildsdefaultApplicationProblemPlusJSONResponse) Visit
 	return err
 }
 
+type GetProjectSbomRequestObject struct {
+	Project ProjectRef `json:"project"`
+	Params  GetProjectSbomParams
+}
+
+type GetProjectSbomResponseObject interface {
+	VisitGetProjectSbomResponse(w http.ResponseWriter) error
+}
+
+type GetProjectSbom200ApplicationSpdxPlusJSONResponse map[string]any
+
+func (response GetProjectSbom200ApplicationSpdxPlusJSONResponse) VisitGetProjectSbomResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/spdx+json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetProjectSbom200ApplicationVndCyclonedxPlusJSONResponse map[string]any
+
+func (response GetProjectSbom200ApplicationVndCyclonedxPlusJSONResponse) VisitGetProjectSbomResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/vnd.cyclonedx+json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetProjectSbomdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetProjectSbomdefaultApplicationProblemPlusJSONResponse) VisitGetProjectSbomResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListProjectUsageRequestObject struct {
 	Project ProjectRef `json:"project"`
 	Params  ListProjectUsageParams
@@ -8748,6 +9488,9 @@ type StrictServerInterface interface {
 	// GetBuild What a build fetched
 	// (GET /v1/builds/{build})
 	GetBuild(ctx context.Context, request GetBuildRequestObject) (GetBuildResponseObject, error)
+	// GetBuildSbom A build's SBOM
+	// (GET /v1/builds/{build}/sbom)
+	GetBuildSbom(ctx context.Context, request GetBuildSbomRequestObject) (GetBuildSbomResponseObject, error)
 	// IngestEvents Ship usage events (edges only)
 	// (POST /v1/dataplane/events)
 	IngestEvents(ctx context.Context, request IngestEventsRequestObject) (IngestEventsResponseObject, error)
@@ -8808,6 +9551,9 @@ type StrictServerInterface interface {
 	// ListProjectBuilds A project's builds
 	// (GET /v1/projects/{project}/builds)
 	ListProjectBuilds(ctx context.Context, request ListProjectBuildsRequestObject) (ListProjectBuildsResponseObject, error)
+	// GetProjectSbom A project's SBOM
+	// (GET /v1/projects/{project}/sbom)
+	GetProjectSbom(ctx context.Context, request GetProjectSbomRequestObject) (GetProjectSbomResponseObject, error)
 	// ListProjectUsage What a project used
 	// (GET /v1/projects/{project}/usage)
 	ListProjectUsage(ctx context.Context, request ListProjectUsageRequestObject) (ListProjectUsageResponseObject, error)
@@ -8935,6 +9681,33 @@ func (sh *strictHandler) GetBuild(w http.ResponseWriter, r *http.Request, build 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetBuildResponseObject); ok {
 		if err := validResponse.VisitGetBuildResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetBuildSbom operation middleware
+func (sh *strictHandler) GetBuildSbom(w http.ResponseWriter, r *http.Request, build string, params GetBuildSbomParams) {
+	var request GetBuildSbomRequestObject
+
+	request.Build = build
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetBuildSbom(ctx, request.(GetBuildSbomRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetBuildSbom")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetBuildSbomResponseObject); ok {
+		if err := validResponse.VisitGetBuildSbomResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -9482,6 +10255,33 @@ func (sh *strictHandler) ListProjectBuilds(w http.ResponseWriter, r *http.Reques
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListProjectBuildsResponseObject); ok {
 		if err := validResponse.VisitListProjectBuildsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetProjectSbom operation middleware
+func (sh *strictHandler) GetProjectSbom(w http.ResponseWriter, r *http.Request, project ProjectRef, params GetProjectSbomParams) {
+	var request GetProjectSbomRequestObject
+
+	request.Project = project
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetProjectSbom(ctx, request.(GetProjectSbomRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetProjectSbom")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetProjectSbomResponseObject); ok {
+		if err := validResponse.VisitGetProjectSbomResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

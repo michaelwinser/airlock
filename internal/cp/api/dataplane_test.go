@@ -70,6 +70,13 @@ func (f *fakeLedger) Build(_ context.Context, buildID string) (ledger.BuildUsage
 	return f.build, nil
 }
 
+func (f *fakeLedger) ProjectComponents(_ context.Context, projectID string, since, until time.Time) ([]ledger.Component, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked = append(f.asked, "components "+projectID+" "+since.Format(time.DateOnly)+" "+until.Format(time.DateOnly))
+	return f.build.Components, nil
+}
+
 func (f *fakeLedger) Ingest(_ context.Context, edgeID string, events []ledger.Event) (ledger.Result, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

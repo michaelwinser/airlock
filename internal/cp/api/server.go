@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/michaelwinser/airlock/internal/cp/catalog"
+	"github.com/michaelwinser/airlock/internal/cp/sbom"
 
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -55,6 +56,9 @@ type Options struct {
 	// Catalog records the versions admission notices name; nil rejects
 	// the notices.
 	Catalog CatalogRecorder
+	// SBOM assembles SBOMs; nil makes the SBOM endpoints say they are
+	// unavailable.
+	SBOM sbom.Service
 }
 
 // CatalogRecorder records versions in the catalog.
@@ -94,6 +98,7 @@ type server struct {
 	reports   vuln.Reports
 	dryRun    DryRunner
 	catalog   CatalogRecorder
+	sbom      sbom.Service
 }
 
 var _ gen.StrictServerInterface = (*server)(nil)
@@ -101,7 +106,7 @@ var _ gen.StrictServerInterface = (*server)(nil)
 // Handler returns the /v1 API, authenticated.
 func Handler(opts Options) http.Handler {
 	p := problems{log: opts.Log}
-	s := &server{version: opts.Version, db: opts.Database, identity: opts.Identity, ledger: opts.Ledger, policy: opts.Policy, log: opts.Log, retention: opts.Retention, jobs: opts.Jobs, vuln: opts.Vuln, reports: opts.Reports, dryRun: opts.DryRun, catalog: opts.Catalog}
+	s := &server{version: opts.Version, db: opts.Database, identity: opts.Identity, ledger: opts.Ledger, policy: opts.Policy, log: opts.Log, retention: opts.Retention, jobs: opts.Jobs, vuln: opts.Vuln, reports: opts.Reports, dryRun: opts.DryRun, catalog: opts.Catalog, sbom: opts.SBOM}
 	s.events = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "airlock_cp_events_total",
 		Help: "Usage events received from edges, by what became of them: accepted, duplicate or rejected.",
