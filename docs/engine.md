@@ -34,12 +34,13 @@ Each gap is tracked as an upstream contribution (DESIGN §11). While a gap is op
 
 | ID | Upstream change | Status | Workaround in Airlock |
 |---|---|---|---|
-| U1 | Trusted principal header, package URL, hit/miss and hash in access-log records | Not yet opened (planned M2) | `internal/edge/classify`: per-ecosystem classifiers derive the package URL, version and file name from the request path |
-| U2 | Accept inbound request ID from a trusted hop | Not yet opened (planned M2). v0.13.0 already logs an inbound `X-Request-Id` as its `request_id`, undocumented; the upstream change would make that a contract | `internal/edge/gateway` sends its request ID as `X-Request-Id` (replacing any client value); `internal/edge/shipper` joins the access log on it. `test/e2e` `TestUsageIsShipped` and the cache states in the ledger depend on it |
+| U1 | Trusted principal header, package URL, hit/miss and hash in access-log records | Not yet opened upstream; drafted and tracked in #25 (to discuss with the maintainer first) | `internal/edge/classify`: per-ecosystem classifiers derive the package URL, version and file name from the request path |
+| U2 | Accept inbound request ID from a trusted hop | Not yet opened upstream; drafted and tracked in #24. v0.13.0 already logs an inbound `X-Request-Id` as its `request_id`, undocumented; the upstream change would make that a contract | `internal/edge/gateway` sends its request ID as `X-Request-Id` (replacing any client value); `internal/edge/shipper` joins the access log on it. `test/e2e` `TestUsageIsShipped` and the cache states in the ledger depend on it |
 | U3 | Dynamic denylist source; optional allowlist mode | Not yet opened (planned M4) | — |
 | U4 | Structured event output | Not yet opened (planned M4) | — |
 | U5 | More private-route ecosystems; Cargo `auth-required` option | Not yet opened | — |
 | U6 | Denylist metadata filtering for Go and RubyGems | Not yet opened (planned M4) | — |
+| — | Per-client path prefix (`X-Forwarded-Prefix`), git-pkgs/proxy#1027 | Filed 2026-12-22. The maintainer recommends a static absolute `base_url` with credentials as Basic auth, which is Airlock's design; reply and close, tracked in #26 | Not needed: identity travels in credentials, never in the URL |
 
 ## Patches
 

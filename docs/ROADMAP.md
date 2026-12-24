@@ -100,7 +100,7 @@ Sizes are relative: S ≈ 1 week, M ≈ 2–3 weeks, L ≈ 4+ weeks. They assume
 **Goal:** a durable history of who fetched what (G3), with a real control/data plane split.
 
 **Scope**
-- `airlock-cp`: API server (OpenAPI-first), Postgres, migrations, jobs queue, audit log and admin token.
+- `airlock-cp`: API server (OpenAPI-first), Postgres, migrations, audit log and admin token. (The jobs queue moved to M3, where its first users are; owner decision, 2026-12-23.)
 - `identity`:
   - orgs and the project registry
   - builds, created automatically from `<project>~<build>`
@@ -118,7 +118,7 @@ Sizes are relative: S ≈ 1 week, M ≈ 2–3 weeks, L ≈ 4+ weeks. They assume
 - `catalog`: package, version and artifact records upserted from events.
 - CLI: `airlockctl status`, `project list|show|create`, `build list|show`, `package users <purl>` and `usage`.
 - `docs/ecosystems.md` v1, with a column per capability for each day-one ecosystem.
-- **Upstream track:** open U1 and U2 with the engine.
+- **Upstream track:** U1 and U2, drafted and tracked in #25 and #24, to be raised with the engine's maintainer (owner decision, 2026-12-23: track here, discuss before filing).
 
 **Exit criteria**
 - e2e: a build installs lodash → within 30 s, `airlockctl package users pkg:npm/lodash` lists the project, build, version and time. The same holds for one package per ecosystem.
@@ -138,6 +138,7 @@ Sizes are relative: S ≈ 1 week, M ≈ 2–3 weeks, L ≈ 4+ weeks. They assume
   - OSV bulk bootstrap plus incremental sync (`modified_id.csv`) for the five ecosystems, via `git-pkgs/vulns`
   - processing of withdrawals and modifications
 - Matching (`git-pkgs/vers`) produces findings, triggered by advisory changes and new catalog versions.
+- `jobs`: the durable Postgres-backed queue (DESIGN §4.3, ARCH-ASYNC-1..3), moved here from M2 because the OSV sync and matching are its first users. It covers retries, scheduling, idempotency keys, a one-replica scheduler (advisory-lock leader), and failed jobs in `airlockctl status`.
 - Reports cover project, build, package and org-wide views, plus "affected projects for advisory X".
 - Outbound webhook v1: `finding.created` and `finding.resolved`.
 - CLI: `airlockctl vulns [--project|--build] [--severity]` and `airlockctl advisory affected <id>`, with text, JSON and CSV output.
