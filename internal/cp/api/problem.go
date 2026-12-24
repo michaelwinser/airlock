@@ -49,7 +49,7 @@ func classify(err error) (kind, string) {
 		return kindForbidden, err.Error()
 	case errors.As(err, &bad):
 		return kindBadRequest, bad.Error()
-	case errors.Is(err, ledger.ErrTooLarge):
+	case errors.Is(err, ledger.ErrTooLarge), errors.Is(err, ledger.ErrBadCursor):
 		return kindBadRequest, err.Error()
 	case errors.Is(err, identity.ErrInvalid):
 		return kindBadRequest, err.Error()

@@ -128,6 +128,42 @@ func (q *Queries) ProjectByPath(ctx context.Context, path string) (ProjectByPath
 	return i, err
 }
 
+const projectsByIDs = `-- name: ProjectsByIDs :many
+SELECT id, path, created_at, registered_at FROM identity.projects WHERE id = ANY($1::uuid[])
+`
+
+type ProjectsByIDsRow struct {
+	ID           pgtype.UUID
+	Path         string
+	CreatedAt    pgtype.Timestamptz
+	RegisteredAt pgtype.Timestamptz
+}
+
+func (q *Queries) ProjectsByIDs(ctx context.Context, ids []pgtype.UUID) ([]ProjectsByIDsRow, error) {
+	rows, err := q.db.Query(ctx, projectsByIDs, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ProjectsByIDsRow
+	for rows.Next() {
+		var i ProjectsByIDsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Path,
+			&i.CreatedAt,
+			&i.RegisteredAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const registerProject = `-- name: RegisterProject :one
 INSERT INTO identity.projects (id, org_id, path, created_at, registered_at)
 VALUES ($1, (SELECT id FROM identity.orgs WHERE name = 'default'), $2, $3, $3)

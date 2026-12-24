@@ -12,6 +12,22 @@ Every `/v1` request needs `Authorization: Bearer <token>`. In M2 the only
 token is the admin token (`auth.admin_token`, docs/configuration.md); roles
 and per-user tokens come later (DESIGN §10).
 
+## Ledger
+
+- `GET /v1/packages/{purl}/users`: the projects that fetched a package, one
+  row per project and version, most recently used first, with build counts
+  and the last build. Escape the package URL as one path segment
+  (`pkg%3Anpm%2Flodash`); add `@version` to ask about one version. Package
+  URLs are compared as the edge writes them (docs/ecosystems.md), for
+  example with PyPI names normalized.
+- `GET /v1/projects/{project}/usage`: the versions a project fetched.
+- `GET /v1/projects/{project}/builds`: the project's builds that fetched
+  artifacts, most recent first.
+- `GET /v1/builds/{build}`: what a build fetched. `{build}` is `bld_…` or
+  `project~build`.
+
+Only artifact downloads that succeeded count (DESIGN §9, "As built in M2").
+
 ## Data plane
 
 Edges call `POST /v1/dataplane/events` with their edge token
@@ -31,7 +47,7 @@ page. `limit` is 1 to 500 (default 100). Cursors are opaque (ARCH-API-8).
 ## IDs
 
 IDs are ULIDs with a type prefix (ARCH-DATA-6): `prj_` for projects,
-`edg_` for edges and `tok_` for tokens. Wherever an endpoint takes a
+`bld_` for builds, `edg_` for edges and `tok_` for tokens. Wherever an endpoint takes a
 project, it also takes the project's path, with `/` written as `%2F`; an
 edge is named by its name.
 

@@ -133,6 +133,19 @@ func (s *Store) Versions(ctx context.Context, ids []int64) ([]catalog.Version, e
 	return out, nil
 }
 
+// VersionsOf implements catalog.Service.
+func (s *Store) VersionsOf(ctx context.Context, pkg, version string) ([]catalog.Version, error) {
+	rows, err := query.New(s.pool).VersionsOf(ctx, query.VersionsOfParams{PackagePurl: pkg, Version: version})
+	if err != nil {
+		return nil, fmt.Errorf("read versions: %w", err)
+	}
+	out := make([]catalog.Version, len(rows))
+	for i, r := range rows {
+		out[i] = catalog.Version{ID: r.ID, VersionKey: catalog.VersionKey{Package: r.PackagePurl, Version: r.Version}}
+	}
+	return out, nil
+}
+
 func compareVersions(a, b catalog.VersionKey) int {
 	return cmp.Or(cmp.Compare(a.Package, b.Package), cmp.Compare(a.Version, b.Version))
 }

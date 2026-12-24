@@ -31,3 +31,6 @@ SELECT id, path, created_at, registered_at FROM identity.projects
 WHERE path > sqlc.arg(after)::text
 ORDER BY path
 LIMIT sqlc.arg(max_rows);
+
+-- name: ProjectsByIDs :many
+SELECT id, path, created_at, registered_at FROM identity.projects WHERE id = ANY(sqlc.arg(ids)::uuid[]);

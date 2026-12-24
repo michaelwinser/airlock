@@ -78,3 +78,35 @@ UPDATE ledger.build_manifests SET
     first_at = least(first_at, sqlc.arg(first_at)::timestamptz),
     last_at = greatest(last_at, sqlc.arg(last_at)::timestamptz)
 WHERE build_id = sqlc.arg(build_id)::uuid;
+
+-- Reads use keyset pages (ARCH-API-8), newest first: the cursor is the
+-- last row's sort key.
+
+-- name: UsersOfVersions :many
+SELECT project_id, version_id, first_seen, last_seen, build_count, last_build_id
+FROM ledger.usage_summary
+WHERE version_id = ANY(sqlc.arg(version_ids)::bigint[])
+  AND (sqlc.arg(first_page)::bool OR (last_seen, project_id, version_id) <
+       (sqlc.arg(after_seen)::timestamptz, sqlc.arg(after_project)::uuid, sqlc.arg(after_version)::bigint))
+ORDER BY last_seen DESC, project_id DESC, version_id DESC
+LIMIT sqlc.arg(max_rows);
+
+-- name: UsageOfProject :many
+SELECT project_id, version_id, first_seen, last_seen, build_count, last_build_id
+FROM ledger.usage_summary
+WHERE project_id = sqlc.arg(project_id)
+  AND (sqlc.arg(first_page)::bool OR (last_seen, project_id, version_id) <
+       (sqlc.arg(after_seen)::timestamptz, sqlc.arg(after_project)::uuid, sqlc.arg(after_version)::bigint))
+ORDER BY last_seen DESC, project_id DESC, version_id DESC
+LIMIT sqlc.arg(max_rows);
+
+-- name: BuildsOfProject :many
+SELECT build_id, project_id, cardinality(version_ids)::bigint AS versions, first_at, last_at
+FROM ledger.build_manifests
+WHERE project_id = sqlc.arg(project_id)
+  AND (sqlc.arg(first_page)::bool OR (last_at, build_id) < (sqlc.arg(after_at)::timestamptz, sqlc.arg(after_build)::uuid))
+ORDER BY last_at DESC, build_id DESC
+LIMIT sqlc.arg(max_rows);
+
+-- name: Manifest :one
+SELECT build_id, project_id, version_ids, first_at, last_at FROM ledger.build_manifests WHERE build_id = $1;

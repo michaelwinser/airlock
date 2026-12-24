@@ -25,3 +25,10 @@ ON CONFLICT (version_id, filename) DO UPDATE SET first_seen_at = EXCLUDED.first_
 
 -- name: VersionsByID :many
 SELECT id, package_purl, version FROM catalog.versions WHERE id = ANY(sqlc.arg(ids)::bigint[]);
+
+-- name: VersionsOf :many
+-- A package's versions, or one version when version is not empty.
+SELECT id, package_purl, version FROM catalog.versions
+WHERE package_purl = sqlc.arg(package_purl)
+  AND (sqlc.arg(version)::text = '' OR version = sqlc.arg(version)::text)
+ORDER BY id;

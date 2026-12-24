@@ -62,8 +62,66 @@ const MaxBatch = 500
 // ErrTooLarge is a batch of more than MaxBatch events.
 var ErrTooLarge = errors.New("too many events in one batch")
 
-// Service records usage.
+// Use is one project's use of one version: a usage_summary row with its
+// names resolved.
+type Use struct {
+	ProjectID string
+	Project   string // path
+	Package   string // versionless package URL
+	Version   string
+	FirstSeen time.Time
+	LastSeen  time.Time
+	Builds    int64     // builds of the project that fetched it
+	LastBuild *BuildRef // the last build that fetched it, if any did
+}
+
+// BuildRef names a build.
+type BuildRef struct {
+	ID   string
+	Name string // the build part of the identity
+}
+
+// BuildUsage is what one build fetched.
+type BuildUsage struct {
+	BuildRef
+	ProjectID string
+	Project   string
+	Versions  int64 // distinct versions fetched
+	FirstAt   time.Time
+	LastAt    time.Time
+	// Components are the versions, sorted by package and version; only
+	// filled by Build.
+	Components []Component
+}
+
+// Component is a version a build fetched.
+type Component struct {
+	Package string
+	Version string
+}
+
+// Page asks for one page of a list: Cursor is the previous page's
+// NextCursor ("" for the first).
+type Page struct {
+	Cursor string
+	Limit  int
+}
+
+// ErrBadCursor is a cursor this ledger did not return.
+var ErrBadCursor = errors.New("cursor is not one this API returned")
+
+// Service records and answers usage.
 type Service interface {
 	// Ingest records a batch of events from the edge with ID edgeID.
 	Ingest(ctx context.Context, edgeID string, events []Event) (Result, error)
+	// PackageUsers returns the projects that used a package (all its
+	// versions, or one when version is not empty), most recent first.
+	PackageUsers(ctx context.Context, pkg, version string, p Page) (uses []Use, next string, err error)
+	// ProjectUsage returns the versions a project used, most recent first.
+	ProjectUsage(ctx context.Context, projectID string, p Page) (uses []Use, next string, err error)
+	// Builds returns a project's builds that fetched packages, most
+	// recent first.
+	Builds(ctx context.Context, projectID string, p Page) (builds []BuildUsage, next string, err error)
+	// Build returns what a build fetched, with its components.
+	Build(ctx context.Context, buildID string) (BuildUsage, error)
 }

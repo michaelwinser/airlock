@@ -38,3 +38,42 @@ func (q *Queries) VersionsByID(ctx context.Context, ids []int64) ([]VersionsByID
 	}
 	return items, nil
 }
+
+const versionsOf = `-- name: VersionsOf :many
+SELECT id, package_purl, version FROM catalog.versions
+WHERE package_purl = $1
+  AND ($2::text = '' OR version = $2::text)
+ORDER BY id
+`
+
+type VersionsOfParams struct {
+	PackagePurl string
+	Version     string
+}
+
+type VersionsOfRow struct {
+	ID          int64
+	PackagePurl string
+	Version     string
+}
+
+// A package's versions, or one version when version is not empty.
+func (q *Queries) VersionsOf(ctx context.Context, arg VersionsOfParams) ([]VersionsOfRow, error) {
+	rows, err := q.db.Query(ctx, versionsOf, arg.PackagePurl, arg.Version)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []VersionsOfRow
+	for rows.Next() {
+		var i VersionsOfRow
+		if err := rows.Scan(&i.ID, &i.PackagePurl, &i.Version); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

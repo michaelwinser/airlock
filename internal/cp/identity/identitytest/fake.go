@@ -32,23 +32,39 @@ type Fake struct {
 
 var _ identity.Service = (*Fake)(nil)
 
-// CreateProject implements identity.Service.
+// CreateProject implements identity.Service. Like the store, it
+// registers an observed project in place.
 func (f *Fake) CreateProject(_ context.Context, actor, path string) (identity.Project, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if path == "" || strings.Contains(path, "~") {
-		return identity.Project{}, fmt.Errorf("%w: bad path %q", identity.ErrInvalid, path)
+		return identity.Project{}, fmt.Errorf("%w project path %q", identity.ErrInvalid, path)
 	}
-	if f.projects == nil {
-		f.projects = map[string]identity.Project{}
-	}
-	if _, ok := f.projects[path]; ok {
+	p, ok := f.projects[path]
+	if ok && p.RegisteredAt != nil {
 		return identity.Project{}, fmt.Errorf("project %q is %w", path, identity.ErrExists)
 	}
-	p := identity.Project{ID: f.next(), Path: path, CreatedAt: f.Now}
+	if !ok {
+		p = f.observeLocked(path)
+	}
+	now := f.Now
+	p.RegisteredAt = &now
 	f.projects[path] = p
 	f.Actors = append(f.Actors, actor)
 	return p, nil
+}
+
+// observeLocked returns the project at path, creating it unregistered.
+func (f *Fake) observeLocked(path string) identity.Project {
+	if f.projects == nil {
+		f.projects = map[string]identity.Project{}
+	}
+	p, ok := f.projects[path]
+	if !ok {
+		p = identity.Project{ID: f.next(), Path: path, CreatedAt: f.Now}
+		f.projects[path] = p
+	}
+	return p
 }
 
 func (f *Fake) next() string {
@@ -95,8 +111,7 @@ func (f *Fake) Projects(_ context.Context, after string, limit int) ([]identity.
 	return out, nil
 }
 
-// Observe implements identity.Service. Observed projects are not added to
-// the registry: the fake keeps only their IDs.
+// Observe implements identity.Service.
 func (f *Fake) Observe(_ context.Context, ids []shared.Identity) (map[shared.Identity]identity.Observed, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -105,11 +120,7 @@ func (f *Fake) Observe(_ context.Context, ids []shared.Identity) (map[shared.Ide
 	}
 	out := map[shared.Identity]identity.Observed{}
 	for _, i := range ids {
-		p := shared.Identity{Project: i.Project}
-		if _, ok := f.builds[p]; !ok {
-			f.builds[p] = f.next()
-		}
-		o := identity.Observed{ProjectID: f.builds[p]}
+		o := identity.Observed{ProjectID: f.observeLocked(i.Project).ID}
 		if i.Build != "" {
 			if _, ok := f.builds[i]; !ok {
 				f.builds[i] = f.next()
@@ -185,4 +196,53 @@ func (f *Fake) AuthenticateEdge(_ context.Context, token string) (identity.Edge,
 		return identity.Edge{}, identity.ErrUnauthenticated
 	}
 	return f.edges[name], nil
+}
+
+// ProjectsByIDs implements identity.Service.
+func (f *Fake) ProjectsByIDs(_ context.Context, ids []string) (map[string]identity.Project, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	want := map[string]bool{}
+	for _, id := range ids {
+		want[id] = true
+	}
+	out := map[string]identity.Project{}
+	for _, p := range f.projects {
+		if want[p.ID] {
+			out[p.ID] = p
+		}
+	}
+	return out, nil
+}
+
+// BuildsByIDs implements identity.Service.
+func (f *Fake) BuildsByIDs(_ context.Context, ids []string) (map[string]identity.Build, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	want := map[string]bool{}
+	for _, id := range ids {
+		want[id] = true
+	}
+	out := map[string]identity.Build{}
+	for i, id := range f.builds {
+		if i.Build != "" && want[id] {
+			out[id] = f.build(i, id)
+		}
+	}
+	return out, nil
+}
+
+// BuildByName implements identity.Service.
+func (f *Fake) BuildByName(_ context.Context, i shared.Identity) (identity.Build, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	id, ok := f.builds[i]
+	if !ok || i.Build == "" {
+		return identity.Build{}, fmt.Errorf("build %w", identity.ErrNotFound)
+	}
+	return f.build(i, id), nil
+}
+
+func (f *Fake) build(i shared.Identity, id string) identity.Build {
+	return identity.Build{ID: id, ProjectID: f.projects[i.Project].ID, Project: i.Project, Name: i.Build, CreatedAt: f.Now}
 }

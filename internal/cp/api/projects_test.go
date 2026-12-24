@@ -49,7 +49,7 @@ func TestProjects(t *testing.T) {
 	h := handlerWith(ids)
 
 	p := decode[gen.Project](t, send(t, h, http.MethodPost, "/v1/projects", `{"path":"team-a/payments-api"}`), 201)
-	want := gen.Project{Id: "prj_01J00000000000000000000001", Path: "team-a/payments-api", CreatedAt: t0}
+	want := gen.Project{Id: "prj_01J00000000000000000000001", Path: "team-a/payments-api", CreatedAt: t0, RegisteredAt: &t0}
 	if diff := cmp.Diff(want, p); diff != "" {
 		t.Errorf("created (-want +got):\n%s", diff)
 	}
@@ -57,7 +57,7 @@ func TestProjects(t *testing.T) {
 		t.Errorf("audited actors (-want +got):\n%s", diff)
 	}
 	for _, path := range []string{"/v1/projects/" + p.Id, "/v1/projects/team-a%2Fpayments-api"} {
-		if got := decode[gen.Project](t, send(t, h, http.MethodGet, path, ""), 200); got != want {
+		if got := decode[gen.Project](t, send(t, h, http.MethodGet, path, ""), 200); !cmp.Equal(got, want) {
 			t.Errorf("GET %s = %+v", path, got)
 		}
 	}
@@ -68,7 +68,7 @@ func TestProjects(t *testing.T) {
 		slug, detail       string
 	}{
 		"duplicate":     {http.MethodPost, "/v1/projects", `{"path":"team-a/payments-api"}`, 409, "conflict", `project "team-a/payments-api" is already registered`},
-		"invalid path":  {http.MethodPost, "/v1/projects", `{"path":"a~b"}`, 400, "bad-request", "bad path"},
+		"invalid path":  {http.MethodPost, "/v1/projects", `{"path":"a~b"}`, 400, "bad-request", "invalid project path"},
 		"unknown field": {http.MethodPost, "/v1/projects", `{"path":"x","owner":"me"}`, 400, "bad-request", `unknown field "owner"`},
 		"not JSON":      {http.MethodPost, "/v1/projects", `{`, 400, "bad-request", "invalid JSON body"},
 		"too large":     {http.MethodPost, "/v1/projects", `{"path":"` + strings.Repeat("a", 2<<20) + `"}`, 400, "bad-request", "larger than"},

@@ -19,6 +19,72 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// Build defines model for Build.
+type Build struct {
+	// FirstAt First artifact fetched; absent if none was.
+	FirstAt *time.Time `json:"first_at,omitempty"`
+
+	// Id bld_ followed by a ULID.
+	Id string `json:"id"`
+
+	// Identity project~build, as clients assert it.
+	Identity string `json:"identity"`
+
+	// LastAt Last artifact fetched; absent if none was.
+	LastAt  *time.Time     `json:"last_at,omitempty"`
+	Name    string         `json:"name"`
+	Project ProjectRefName `json:"project"`
+
+	// Versions Distinct versions fetched.
+	Versions int64 `json:"versions"`
+}
+
+// BuildDetail defines model for BuildDetail.
+type BuildDetail struct {
+	// Components The versions the build fetched, sorted.
+	Components []Component `json:"components"`
+
+	// FirstAt First artifact fetched; absent if none was.
+	FirstAt *time.Time `json:"first_at,omitempty"`
+
+	// Id bld_ followed by a ULID.
+	Id string `json:"id"`
+
+	// Identity project~build, as clients assert it.
+	Identity string `json:"identity"`
+
+	// LastAt Last artifact fetched; absent if none was.
+	LastAt  *time.Time     `json:"last_at,omitempty"`
+	Name    string         `json:"name"`
+	Project ProjectRefName `json:"project"`
+
+	// Versions Distinct versions fetched.
+	Versions int64 `json:"versions"`
+}
+
+// BuildList defines model for BuildList.
+type BuildList struct {
+	Items []Build `json:"items"`
+
+	// NextCursor Pass as cursor for the next page; absent on the last page.
+	NextCursor *string `json:"next_cursor,omitempty"`
+}
+
+// BuildRef defines model for BuildRef.
+type BuildRef struct {
+	// Id bld_ followed by a ULID.
+	Id string `json:"id"`
+
+	// Name The build part of the identity.
+	Name string `json:"name"`
+}
+
+// Component defines model for Component.
+type Component struct {
+	Purl    string `json:"purl"`
+	Version string `json:"version"`
+}
+
 // DatabaseStatus defines model for DatabaseStatus.
 type DatabaseStatus struct {
 	// Ok The database answered.
@@ -130,6 +196,13 @@ type ProjectList struct {
 	NextCursor *string `json:"next_cursor,omitempty"`
 }
 
+// ProjectRefName defines model for ProjectRefName.
+type ProjectRefName struct {
+	// Id prj_ followed by a ULID.
+	Id   string `json:"id"`
+	Path string `json:"path"`
+}
+
 // Rejection defines model for Rejection.
 type Rejection struct {
 	Id     string `json:"id"`
@@ -141,6 +214,20 @@ type Status struct {
 	Database DatabaseStatus `json:"database"`
 
 	// Version airlock-cp build version.
+	Version string `json:"version"`
+}
+
+// Usage One project's use of one version.
+type Usage struct {
+	// BuildCount Builds of the project that fetched it.
+	BuildCount int64          `json:"build_count"`
+	FirstSeen  time.Time      `json:"first_seen"`
+	LastBuild  *BuildRef      `json:"last_build,omitempty"`
+	LastSeen   time.Time      `json:"last_seen"`
+	Project    ProjectRefName `json:"project"`
+
+	// Purl Versionless package URL.
+	Purl    string `json:"purl"`
 	Version string `json:"version"`
 }
 
@@ -183,11 +270,22 @@ type UsageEvent struct {
 	Version   *string `json:"version,omitempty"`
 }
 
+// UsageList defines model for UsageList.
+type UsageList struct {
+	Items []Usage `json:"items"`
+
+	// NextCursor Pass as cursor for the next page; absent on the last page.
+	NextCursor *string `json:"next_cursor,omitempty"`
+}
+
 // Cursor defines model for Cursor.
 type Cursor = string
 
 // Limit defines model for Limit.
 type Limit = int
+
+// ProjectRef defines model for ProjectRef.
+type ProjectRef = string
 
 // ListEdgesParams defines parameters for ListEdges.
 type ListEdgesParams struct {
@@ -198,8 +296,35 @@ type ListEdgesParams struct {
 	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// ListPackageUsersParams defines parameters for ListPackageUsers.
+type ListPackageUsersParams struct {
+	// Cursor The next_cursor of the previous page; omit for the first page.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Limit The most items to return.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
 // ListProjectsParams defines parameters for ListProjects.
 type ListProjectsParams struct {
+	// Cursor The next_cursor of the previous page; omit for the first page.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Limit The most items to return.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListProjectBuildsParams defines parameters for ListProjectBuilds.
+type ListProjectBuildsParams struct {
+	// Cursor The next_cursor of the previous page; omit for the first page.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Limit The most items to return.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListProjectUsageParams defines parameters for ListProjectUsage.
+type ListProjectUsageParams struct {
 	// Cursor The next_cursor of the previous page; omit for the first page.
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 
@@ -290,6 +415,11 @@ func WithRequestEditorFn(fn RequestEditorFn) ClientOption {
 // The interface specification for the client above.
 type ClientInterface interface {
 
+	// GetBuild What a build fetched
+	//
+	// Corresponds with GET /v1/builds/{build} (the `GetBuild` operationId).
+	GetBuild(ctx context.Context, build string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// IngestEventsWithBody Ship usage events (edges only)
 	//
 	// Records a batch of events from the authenticated edge (DESIGN §8.2). Delivery is at least once: an event already recorded counts as a duplicate and changes nothing, so an edge resends a batch until it gets a 200. An event the control plane refuses is listed in rejected; resending it cannot succeed. Takes an edge token, not the admin token. Unknown fields are ignored, so that newer edges can add optional fields (ARCH-API-4).
@@ -340,6 +470,13 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/edges/{edge}/tokens (the `IssueEdgeToken` operationId).
 	IssueEdgeToken(ctx context.Context, edge string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListPackageUsers Who used a package
+	//
+	// The projects that fetched a package, one row per project and version, most recently used first (FR-3.4). A package URL with a version (pkg:npm/lodash@4.17.21) asks about that version only.
+	//
+	// Corresponds with GET /v1/packages/{purl}/users (the `ListPackageUsers` operationId).
+	ListPackageUsers(ctx context.Context, purl string, params *ListPackageUsersParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListProjects List projects
 	//
 	// Projects in path order, one page at a time: those registered and those only named by builds (registered_at absent).
@@ -368,7 +505,21 @@ type ClientInterface interface {
 	// GetProject Show a project
 	//
 	// Corresponds with GET /v1/projects/{project} (the `GetProject` operationId).
-	GetProject(ctx context.Context, project string, reqEditors ...RequestEditorFn) (*http.Response, error)
+	GetProject(ctx context.Context, project ProjectRef, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListProjectBuilds A project's builds
+	//
+	// The project's builds that fetched packages, most recent first.
+	//
+	// Corresponds with GET /v1/projects/{project}/builds (the `ListProjectBuilds` operationId).
+	ListProjectBuilds(ctx context.Context, project ProjectRef, params *ListProjectBuildsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListProjectUsage What a project used
+	//
+	// The versions a project fetched, most recently used first.
+	//
+	// Corresponds with GET /v1/projects/{project}/usage (the `ListProjectUsage` operationId).
+	ListProjectUsage(ctx context.Context, project ProjectRef, params *ListProjectUsageParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetStatus Control-plane status
 	//
@@ -376,6 +527,21 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /v1/status (the `GetStatus` operationId).
 	GetStatus(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+}
+
+// GetBuild What a build fetched
+//
+// Corresponds with GET /v1/builds/{build} (the `GetBuild` operationId).
+func (c *Client) GetBuild(ctx context.Context, build string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetBuildRequest(c.Server, build)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
 }
 
 // IngestEventsWithBody Ship usage events (edges only)
@@ -488,6 +654,23 @@ func (c *Client) IssueEdgeToken(ctx context.Context, edge string, reqEditors ...
 	return c.Client.Do(req)
 }
 
+// ListPackageUsers Who used a package
+//
+// The projects that fetched a package, one row per project and version, most recently used first (FR-3.4). A package URL with a version (pkg:npm/lodash@4.17.21) asks about that version only.
+//
+// Corresponds with GET /v1/packages/{purl}/users (the `ListPackageUsers` operationId).
+func (c *Client) ListPackageUsers(ctx context.Context, purl string, params *ListPackageUsersParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListPackageUsersRequest(c.Server, purl, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListProjects List projects
 //
 // Projects in path order, one page at a time: those registered and those only named by builds (registered_at absent).
@@ -546,8 +729,42 @@ func (c *Client) CreateProject(ctx context.Context, body CreateProjectJSONReques
 // GetProject Show a project
 //
 // Corresponds with GET /v1/projects/{project} (the `GetProject` operationId).
-func (c *Client) GetProject(ctx context.Context, project string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) GetProject(ctx context.Context, project ProjectRef, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetProjectRequest(c.Server, project)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListProjectBuilds A project's builds
+//
+// The project's builds that fetched packages, most recent first.
+//
+// Corresponds with GET /v1/projects/{project}/builds (the `ListProjectBuilds` operationId).
+func (c *Client) ListProjectBuilds(ctx context.Context, project ProjectRef, params *ListProjectBuildsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListProjectBuildsRequest(c.Server, project, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListProjectUsage What a project used
+//
+// The versions a project fetched, most recently used first.
+//
+// Corresponds with GET /v1/projects/{project}/usage (the `ListProjectUsage` operationId).
+func (c *Client) ListProjectUsage(ctx context.Context, project ProjectRef, params *ListProjectUsageParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListProjectUsageRequest(c.Server, project, params)
 	if err != nil {
 		return nil, err
 	}
@@ -573,6 +790,40 @@ func (c *Client) GetStatus(ctx context.Context, reqEditors ...RequestEditorFn) (
 		return nil, err
 	}
 	return c.Client.Do(req)
+}
+
+// NewGetBuildRequest constructs an http.Request for the GetBuild method
+func NewGetBuildRequest(server string, build string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "build", build, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/builds/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
 }
 
 // NewIngestEventsRequest calls the generic IngestEvents builder with application/json body
@@ -755,6 +1006,79 @@ func NewIssueEdgeTokenRequest(server string, edge string) (*http.Request, error)
 	return req, nil
 }
 
+// NewListPackageUsersRequest constructs an http.Request for the ListPackageUsers method
+func NewListPackageUsersRequest(server string, purl string, params *ListPackageUsersParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "purl", purl, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/packages/" + pathParam0 + "/users"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewListProjectsRequest constructs an http.Request for the ListProjects method
 func NewListProjectsRequest(server string, params *ListProjectsParams) (*http.Request, error) {
 	var err error
@@ -862,7 +1186,7 @@ func NewCreateProjectRequestWithBody(server string, contentType string, body io.
 }
 
 // NewGetProjectRequest constructs an http.Request for the GetProject method
-func NewGetProjectRequest(server string, project string) (*http.Request, error) {
+func NewGetProjectRequest(server string, project ProjectRef) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -885,6 +1209,152 @@ func NewGetProjectRequest(server string, project string) (*http.Request, error) 
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewListProjectBuildsRequest constructs an http.Request for the ListProjectBuilds method
+func NewListProjectBuildsRequest(server string, project ProjectRef, params *ListProjectBuildsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "project", project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/projects/" + pathParam0 + "/builds"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewListProjectUsageRequest constructs an http.Request for the ListProjectUsage method
+func NewListProjectUsageRequest(server string, project ProjectRef, params *ListProjectUsageParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "project", project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/projects/" + pathParam0 + "/usage"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
@@ -966,6 +1436,13 @@ func WithBaseURL(baseURL string) ClientOption {
 // ClientWithResponsesInterface is the interface specification for the client with responses above.
 type ClientWithResponsesInterface interface {
 
+	// GetBuildWithResponse What a build fetched
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/builds/{build} (the `GetBuild` operationId).
+	GetBuildWithResponse(ctx context.Context, build string, reqEditors ...RequestEditorFn) (*GetBuildResponse, error)
+
 	// IngestEventsWithBodyWithResponse Ship usage events (edges only)
 	//
 	// Records a batch of events from the authenticated edge (DESIGN §8.2). Delivery is at least once: an event already recorded counts as a duplicate and changes nothing, so an edge resends a batch until it gets a 200. An event the control plane refuses is listed in rejected; resending it cannot succeed. Takes an edge token, not the admin token. Unknown fields are ignored, so that newer edges can add optional fields (ARCH-API-4).
@@ -1020,6 +1497,15 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/edges/{edge}/tokens (the `IssueEdgeToken` operationId).
 	IssueEdgeTokenWithResponse(ctx context.Context, edge string, reqEditors ...RequestEditorFn) (*IssueEdgeTokenResponse, error)
 
+	// ListPackageUsersWithResponse Who used a package
+	//
+	// The projects that fetched a package, one row per project and version, most recently used first (FR-3.4). A package URL with a version (pkg:npm/lodash@4.17.21) asks about that version only.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/packages/{purl}/users (the `ListPackageUsers` operationId).
+	ListPackageUsersWithResponse(ctx context.Context, purl string, params *ListPackageUsersParams, reqEditors ...RequestEditorFn) (*ListPackageUsersResponse, error)
+
 	// ListProjectsWithResponse List projects
 	//
 	// Projects in path order, one page at a time: those registered and those only named by builds (registered_at absent).
@@ -1052,7 +1538,25 @@ type ClientWithResponsesInterface interface {
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /v1/projects/{project} (the `GetProject` operationId).
-	GetProjectWithResponse(ctx context.Context, project string, reqEditors ...RequestEditorFn) (*GetProjectResponse, error)
+	GetProjectWithResponse(ctx context.Context, project ProjectRef, reqEditors ...RequestEditorFn) (*GetProjectResponse, error)
+
+	// ListProjectBuildsWithResponse A project's builds
+	//
+	// The project's builds that fetched packages, most recent first.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/projects/{project}/builds (the `ListProjectBuilds` operationId).
+	ListProjectBuildsWithResponse(ctx context.Context, project ProjectRef, params *ListProjectBuildsParams, reqEditors ...RequestEditorFn) (*ListProjectBuildsResponse, error)
+
+	// ListProjectUsageWithResponse What a project used
+	//
+	// The versions a project fetched, most recently used first.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/projects/{project}/usage (the `ListProjectUsage` operationId).
+	ListProjectUsageWithResponse(ctx context.Context, project ProjectRef, params *ListProjectUsageParams, reqEditors ...RequestEditorFn) (*ListProjectUsageResponse, error)
 
 	// GetStatusWithResponse Control-plane status
 	//
@@ -1062,6 +1566,54 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /v1/status (the `GetStatus` operationId).
 	GetStatusWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetStatusResponse, error)
+}
+
+type GetBuildResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BuildDetail
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetBuildResponse) GetJSON200() *BuildDetail {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetBuildResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetBuildResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetBuildResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetBuildResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetBuildResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
 }
 
 type IngestEventsResponse struct {
@@ -1256,6 +1808,54 @@ func (r IssueEdgeTokenResponse) ContentType() string {
 	return ""
 }
 
+type ListPackageUsersResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *UsageList
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListPackageUsersResponse) GetJSON200() *UsageList {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListPackageUsersResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListPackageUsersResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListPackageUsersResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListPackageUsersResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListPackageUsersResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListProjectsResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -1400,6 +2000,102 @@ func (r GetProjectResponse) ContentType() string {
 	return ""
 }
 
+type ListProjectBuildsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BuildList
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListProjectBuildsResponse) GetJSON200() *BuildList {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListProjectBuildsResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListProjectBuildsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListProjectBuildsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListProjectBuildsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListProjectBuildsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListProjectUsageResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *UsageList
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListProjectUsageResponse) GetJSON200() *UsageList {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListProjectUsageResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListProjectUsageResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListProjectUsageResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListProjectUsageResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListProjectUsageResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetStatusResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -1446,6 +2142,19 @@ func (r GetStatusResponse) ContentType() string {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
 	return ""
+}
+
+// GetBuildWithResponse What a build fetched
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/builds/{build} (the `GetBuild` operationId).
+func (c *ClientWithResponses) GetBuildWithResponse(ctx context.Context, build string, reqEditors ...RequestEditorFn) (*GetBuildResponse, error) {
+	rsp, err := c.GetBuild(ctx, build, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetBuildResponse(rsp)
 }
 
 // IngestEventsWithBodyWithResponse Ship usage events (edges only)
@@ -1538,6 +2247,21 @@ func (c *ClientWithResponses) IssueEdgeTokenWithResponse(ctx context.Context, ed
 	return ParseIssueEdgeTokenResponse(rsp)
 }
 
+// ListPackageUsersWithResponse Who used a package
+//
+// The projects that fetched a package, one row per project and version, most recently used first (FR-3.4). A package URL with a version (pkg:npm/lodash@4.17.21) asks about that version only.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/packages/{purl}/users (the `ListPackageUsers` operationId).
+func (c *ClientWithResponses) ListPackageUsersWithResponse(ctx context.Context, purl string, params *ListPackageUsersParams, reqEditors ...RequestEditorFn) (*ListPackageUsersResponse, error) {
+	rsp, err := c.ListPackageUsers(ctx, purl, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListPackageUsersResponse(rsp)
+}
+
 // ListProjectsWithResponse List projects
 //
 // Projects in path order, one page at a time: those registered and those only named by builds (registered_at absent).
@@ -1588,12 +2312,42 @@ func (c *ClientWithResponses) CreateProjectWithResponse(ctx context.Context, bod
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with GET /v1/projects/{project} (the `GetProject` operationId).
-func (c *ClientWithResponses) GetProjectWithResponse(ctx context.Context, project string, reqEditors ...RequestEditorFn) (*GetProjectResponse, error) {
+func (c *ClientWithResponses) GetProjectWithResponse(ctx context.Context, project ProjectRef, reqEditors ...RequestEditorFn) (*GetProjectResponse, error) {
 	rsp, err := c.GetProject(ctx, project, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
 	return ParseGetProjectResponse(rsp)
+}
+
+// ListProjectBuildsWithResponse A project's builds
+//
+// The project's builds that fetched packages, most recent first.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/projects/{project}/builds (the `ListProjectBuilds` operationId).
+func (c *ClientWithResponses) ListProjectBuildsWithResponse(ctx context.Context, project ProjectRef, params *ListProjectBuildsParams, reqEditors ...RequestEditorFn) (*ListProjectBuildsResponse, error) {
+	rsp, err := c.ListProjectBuilds(ctx, project, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListProjectBuildsResponse(rsp)
+}
+
+// ListProjectUsageWithResponse What a project used
+//
+// The versions a project fetched, most recently used first.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/projects/{project}/usage (the `ListProjectUsage` operationId).
+func (c *ClientWithResponses) ListProjectUsageWithResponse(ctx context.Context, project ProjectRef, params *ListProjectUsageParams, reqEditors ...RequestEditorFn) (*ListProjectUsageResponse, error) {
+	rsp, err := c.ListProjectUsage(ctx, project, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListProjectUsageResponse(rsp)
 }
 
 // GetStatusWithResponse Control-plane status
@@ -1609,6 +2363,39 @@ func (c *ClientWithResponses) GetStatusWithResponse(ctx context.Context, reqEdit
 		return nil, err
 	}
 	return ParseGetStatusResponse(rsp)
+}
+
+// ParseGetBuildResponse parses an HTTP response from a GetBuildWithResponse call
+func ParseGetBuildResponse(rsp *http.Response) (*GetBuildResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetBuildResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BuildDetail
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
 }
 
 // ParseIngestEventsResponse parses an HTTP response from a IngestEventsWithResponse call
@@ -1743,6 +2530,39 @@ func ParseIssueEdgeTokenResponse(rsp *http.Response) (*IssueEdgeTokenResponse, e
 	return response, nil
 }
 
+// ParseListPackageUsersResponse parses an HTTP response from a ListPackageUsersWithResponse call
+func ParseListPackageUsersResponse(rsp *http.Response) (*ListPackageUsersResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListPackageUsersResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest UsageList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListProjectsResponse parses an HTTP response from a ListProjectsWithResponse call
 func ParseListProjectsResponse(rsp *http.Response) (*ListProjectsResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -1842,6 +2662,72 @@ func ParseGetProjectResponse(rsp *http.Response) (*GetProjectResponse, error) {
 	return response, nil
 }
 
+// ParseListProjectBuildsResponse parses an HTTP response from a ListProjectBuildsWithResponse call
+func ParseListProjectBuildsResponse(rsp *http.Response) (*ListProjectBuildsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListProjectBuildsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BuildList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListProjectUsageResponse parses an HTTP response from a ListProjectUsageWithResponse call
+func ParseListProjectUsageResponse(rsp *http.Response) (*ListProjectUsageResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListProjectUsageResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest UsageList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetStatusResponse parses an HTTP response from a GetStatusWithResponse call
 func ParseGetStatusResponse(rsp *http.Response) (*GetStatusResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -1877,6 +2763,9 @@ func ParseGetStatusResponse(rsp *http.Response) (*GetStatusResponse, error) {
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// GetBuild What a build fetched
+	// (GET /v1/builds/{build})
+	GetBuild(w http.ResponseWriter, r *http.Request, build string)
 	// IngestEvents Ship usage events (edges only)
 	// (POST /v1/dataplane/events)
 	IngestEvents(w http.ResponseWriter, r *http.Request)
@@ -1889,6 +2778,9 @@ type ServerInterface interface {
 	// IssueEdgeToken Issue an edge token
 	// (POST /v1/edges/{edge}/tokens)
 	IssueEdgeToken(w http.ResponseWriter, r *http.Request, edge string)
+	// ListPackageUsers Who used a package
+	// (GET /v1/packages/{purl}/users)
+	ListPackageUsers(w http.ResponseWriter, r *http.Request, purl string, params ListPackageUsersParams)
 	// ListProjects List projects
 	// (GET /v1/projects)
 	ListProjects(w http.ResponseWriter, r *http.Request, params ListProjectsParams)
@@ -1897,7 +2789,13 @@ type ServerInterface interface {
 	CreateProject(w http.ResponseWriter, r *http.Request)
 	// GetProject Show a project
 	// (GET /v1/projects/{project})
-	GetProject(w http.ResponseWriter, r *http.Request, project string)
+	GetProject(w http.ResponseWriter, r *http.Request, project ProjectRef)
+	// ListProjectBuilds A project's builds
+	// (GET /v1/projects/{project}/builds)
+	ListProjectBuilds(w http.ResponseWriter, r *http.Request, project ProjectRef, params ListProjectBuildsParams)
+	// ListProjectUsage What a project used
+	// (GET /v1/projects/{project}/usage)
+	ListProjectUsage(w http.ResponseWriter, r *http.Request, project ProjectRef, params ListProjectUsageParams)
 	// GetStatus Control-plane status
 	// (GET /v1/status)
 	GetStatus(w http.ResponseWriter, r *http.Request)
@@ -1911,6 +2809,32 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// GetBuild operation middleware
+func (siw *ServerInterfaceWrapper) GetBuild(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "build" -------------
+	var build string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "build", r.PathValue("build"), &build, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "build", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBuild(w, r, build)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // IngestEvents operation middleware
 func (siw *ServerInterfaceWrapper) IngestEvents(w http.ResponseWriter, r *http.Request) {
@@ -2012,6 +2936,61 @@ func (siw *ServerInterfaceWrapper) IssueEdgeToken(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// ListPackageUsers operation middleware
+func (siw *ServerInterfaceWrapper) ListPackageUsers(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "purl" -------------
+	var purl string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "purl", r.PathValue("purl"), &purl, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "purl", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListPackageUsersParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListPackageUsers(w, r, purl, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListProjects operation middleware
 func (siw *ServerInterfaceWrapper) ListProjects(w http.ResponseWriter, r *http.Request) {
 
@@ -2079,7 +3058,7 @@ func (siw *ServerInterfaceWrapper) GetProject(w http.ResponseWriter, r *http.Req
 	_ = err
 
 	// ------------- Path parameter "project" -------------
-	var project string
+	var project ProjectRef
 
 	err = runtime.BindStyledParameterWithOptions("simple", "project", r.PathValue("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
@@ -2089,6 +3068,116 @@ func (siw *ServerInterfaceWrapper) GetProject(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetProject(w, r, project)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListProjectBuilds operation middleware
+func (siw *ServerInterfaceWrapper) ListProjectBuilds(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", r.PathValue("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListProjectBuildsParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListProjectBuilds(w, r, project, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListProjectUsage operation middleware
+func (siw *ServerInterfaceWrapper) ListProjectUsage(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", r.PathValue("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListProjectUsageParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListProjectUsage(w, r, project, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2236,6 +3325,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects", wrapper.ListProjects)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/projects", wrapper.CreateProject)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects/{project}", wrapper.GetProject)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/packages/{purl}/users", wrapper.ListPackageUsers)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects/{project}/usage", wrapper.ListProjectUsage)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects/{project}/builds", wrapper.ListProjectBuilds)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/builds/{build}", wrapper.GetBuild)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/edges", wrapper.ListEdges)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/edges", wrapper.CreateEdge)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/edges/{edge}/tokens", wrapper.IssueEdgeToken)
@@ -2245,6 +3338,45 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 }
 
 type ProblemApplicationProblemPlusJSONResponse Problem
+
+type GetBuildRequestObject struct {
+	Build string `json:"build"`
+}
+
+type GetBuildResponseObject interface {
+	VisitGetBuildResponse(w http.ResponseWriter) error
+}
+
+type GetBuild200JSONResponse BuildDetail
+
+func (response GetBuild200JSONResponse) VisitGetBuildResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBuilddefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetBuilddefaultApplicationProblemPlusJSONResponse) VisitGetBuildResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
 
 type IngestEventsRequestObject struct {
 	Body *IngestEventsJSONRequestBody
@@ -2402,6 +3534,46 @@ func (response IssueEdgeTokendefaultApplicationProblemPlusJSONResponse) VisitIss
 	return err
 }
 
+type ListPackageUsersRequestObject struct {
+	Purl   string `json:"purl"`
+	Params ListPackageUsersParams
+}
+
+type ListPackageUsersResponseObject interface {
+	VisitListPackageUsersResponse(w http.ResponseWriter) error
+}
+
+type ListPackageUsers200JSONResponse UsageList
+
+func (response ListPackageUsers200JSONResponse) VisitListPackageUsersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPackageUsersdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListPackageUsersdefaultApplicationProblemPlusJSONResponse) VisitListPackageUsersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListProjectsRequestObject struct {
 	Params ListProjectsParams
 }
@@ -2481,7 +3653,7 @@ func (response CreateProjectdefaultApplicationProblemPlusJSONResponse) VisitCrea
 }
 
 type GetProjectRequestObject struct {
-	Project string `json:"project"`
+	Project ProjectRef `json:"project"`
 }
 
 type GetProjectResponseObject interface {
@@ -2508,6 +3680,86 @@ type GetProjectdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response GetProjectdefaultApplicationProblemPlusJSONResponse) VisitGetProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListProjectBuildsRequestObject struct {
+	Project ProjectRef `json:"project"`
+	Params  ListProjectBuildsParams
+}
+
+type ListProjectBuildsResponseObject interface {
+	VisitListProjectBuildsResponse(w http.ResponseWriter) error
+}
+
+type ListProjectBuilds200JSONResponse BuildList
+
+func (response ListProjectBuilds200JSONResponse) VisitListProjectBuildsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListProjectBuildsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListProjectBuildsdefaultApplicationProblemPlusJSONResponse) VisitListProjectBuildsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListProjectUsageRequestObject struct {
+	Project ProjectRef `json:"project"`
+	Params  ListProjectUsageParams
+}
+
+type ListProjectUsageResponseObject interface {
+	VisitListProjectUsageResponse(w http.ResponseWriter) error
+}
+
+type ListProjectUsage200JSONResponse UsageList
+
+func (response ListProjectUsage200JSONResponse) VisitListProjectUsageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListProjectUsagedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListProjectUsagedefaultApplicationProblemPlusJSONResponse) VisitListProjectUsageResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -2559,6 +3811,9 @@ func (response GetStatusdefaultApplicationProblemPlusJSONResponse) VisitGetStatu
 
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
+	// GetBuild What a build fetched
+	// (GET /v1/builds/{build})
+	GetBuild(ctx context.Context, request GetBuildRequestObject) (GetBuildResponseObject, error)
 	// IngestEvents Ship usage events (edges only)
 	// (POST /v1/dataplane/events)
 	IngestEvents(ctx context.Context, request IngestEventsRequestObject) (IngestEventsResponseObject, error)
@@ -2571,6 +3826,9 @@ type StrictServerInterface interface {
 	// IssueEdgeToken Issue an edge token
 	// (POST /v1/edges/{edge}/tokens)
 	IssueEdgeToken(ctx context.Context, request IssueEdgeTokenRequestObject) (IssueEdgeTokenResponseObject, error)
+	// ListPackageUsers Who used a package
+	// (GET /v1/packages/{purl}/users)
+	ListPackageUsers(ctx context.Context, request ListPackageUsersRequestObject) (ListPackageUsersResponseObject, error)
 	// ListProjects List projects
 	// (GET /v1/projects)
 	ListProjects(ctx context.Context, request ListProjectsRequestObject) (ListProjectsResponseObject, error)
@@ -2580,6 +3838,12 @@ type StrictServerInterface interface {
 	// GetProject Show a project
 	// (GET /v1/projects/{project})
 	GetProject(ctx context.Context, request GetProjectRequestObject) (GetProjectResponseObject, error)
+	// ListProjectBuilds A project's builds
+	// (GET /v1/projects/{project}/builds)
+	ListProjectBuilds(ctx context.Context, request ListProjectBuildsRequestObject) (ListProjectBuildsResponseObject, error)
+	// ListProjectUsage What a project used
+	// (GET /v1/projects/{project}/usage)
+	ListProjectUsage(ctx context.Context, request ListProjectUsageRequestObject) (ListProjectUsageResponseObject, error)
 	// GetStatus Control-plane status
 	// (GET /v1/status)
 	GetStatus(ctx context.Context, request GetStatusRequestObject) (GetStatusResponseObject, error)
@@ -2625,6 +3889,32 @@ type strictHandler struct {
 	ssi         StrictServerInterface
 	middlewares []StrictMiddlewareFunc
 	options     StrictHTTPServerOptions
+}
+
+// GetBuild operation middleware
+func (sh *strictHandler) GetBuild(w http.ResponseWriter, r *http.Request, build string) {
+	var request GetBuildRequestObject
+
+	request.Build = build
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetBuild(ctx, request.(GetBuildRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetBuild")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetBuildResponseObject); ok {
+		if err := validResponse.VisitGetBuildResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
 }
 
 // IngestEvents operation middleware
@@ -2741,6 +4031,33 @@ func (sh *strictHandler) IssueEdgeToken(w http.ResponseWriter, r *http.Request, 
 	}
 }
 
+// ListPackageUsers operation middleware
+func (sh *strictHandler) ListPackageUsers(w http.ResponseWriter, r *http.Request, purl string, params ListPackageUsersParams) {
+	var request ListPackageUsersRequestObject
+
+	request.Purl = purl
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListPackageUsers(ctx, request.(ListPackageUsersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListPackageUsers")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListPackageUsersResponseObject); ok {
+		if err := validResponse.VisitListPackageUsersResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListProjects operation middleware
 func (sh *strictHandler) ListProjects(w http.ResponseWriter, r *http.Request, params ListProjectsParams) {
 	var request ListProjectsRequestObject
@@ -2799,7 +4116,7 @@ func (sh *strictHandler) CreateProject(w http.ResponseWriter, r *http.Request) {
 }
 
 // GetProject operation middleware
-func (sh *strictHandler) GetProject(w http.ResponseWriter, r *http.Request, project string) {
+func (sh *strictHandler) GetProject(w http.ResponseWriter, r *http.Request, project ProjectRef) {
 	var request GetProjectRequestObject
 
 	request.Project = project
@@ -2817,6 +4134,60 @@ func (sh *strictHandler) GetProject(w http.ResponseWriter, r *http.Request, proj
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetProjectResponseObject); ok {
 		if err := validResponse.VisitGetProjectResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListProjectBuilds operation middleware
+func (sh *strictHandler) ListProjectBuilds(w http.ResponseWriter, r *http.Request, project ProjectRef, params ListProjectBuildsParams) {
+	var request ListProjectBuildsRequestObject
+
+	request.Project = project
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListProjectBuilds(ctx, request.(ListProjectBuildsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListProjectBuilds")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListProjectBuildsResponseObject); ok {
+		if err := validResponse.VisitListProjectBuildsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListProjectUsage operation middleware
+func (sh *strictHandler) ListProjectUsage(w http.ResponseWriter, r *http.Request, project ProjectRef, params ListProjectUsageParams) {
+	var request ListProjectUsageRequestObject
+
+	request.Project = project
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListProjectUsage(ctx, request.(ListProjectUsageRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListProjectUsage")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListProjectUsageResponseObject); ok {
+		if err := validResponse.VisitListProjectUsageResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -86,7 +86,8 @@ flag is absent; [ci.md](ci.md) lists every flag and default.
 
 Commands that query the control plane (`airlockctl status`,
 `airlockctl project create|list|show`, `airlockctl edge create|list|token`,
-and more as M2 continues) take:
+`airlockctl package users`, `airlockctl usage`, `airlockctl build list|show`)
+take:
 
 | Flag | Variable | Meaning |
 |---|---|---|

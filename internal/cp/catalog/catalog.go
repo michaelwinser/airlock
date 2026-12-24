@@ -39,4 +39,7 @@ type Service interface {
 	// Versions returns the versions with the given IDs; unknown IDs are
 	// left out.
 	Versions(ctx context.Context, ids []int64) ([]Version, error)
+	// VersionsOf returns a package's versions, or only version when it is
+	// not empty.
+	VersionsOf(ctx context.Context, pkg, version string) ([]Version, error)
 }

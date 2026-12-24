@@ -21,11 +21,43 @@ import (
 )
 
 // fakeLedger records what it is given and rejects events whose version
-// is "bad".
+// is "bad". Its reads return uses and build, and record their arguments.
 type fakeLedger struct {
 	mu     sync.Mutex
 	edge   string
 	events []ledger.Event
+
+	uses  []ledger.Use
+	build ledger.BuildUsage
+	asked []string
+}
+
+func (f *fakeLedger) PackageUsers(_ context.Context, pkg, version string, p ledger.Page) ([]ledger.Use, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked = append(f.asked, "users "+pkg+" "+version+" "+p.Cursor)
+	return f.uses, "next-users", nil
+}
+
+func (f *fakeLedger) ProjectUsage(_ context.Context, projectID string, _ ledger.Page) ([]ledger.Use, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked = append(f.asked, "usage "+projectID)
+	return f.uses, "", nil
+}
+
+func (f *fakeLedger) Builds(_ context.Context, projectID string, _ ledger.Page) ([]ledger.BuildUsage, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked = append(f.asked, "builds "+projectID)
+	return []ledger.BuildUsage{f.build}, "", nil
+}
+
+func (f *fakeLedger) Build(_ context.Context, buildID string) (ledger.BuildUsage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked = append(f.asked, "build "+buildID)
+	return f.build, nil
 }
 
 func (f *fakeLedger) Ingest(_ context.Context, edgeID string, events []ledger.Event) (ledger.Result, error) {

@@ -63,7 +63,9 @@ func cases() []installCase {
 // every client installs through the edge naming its project and build;
 // every request it makes, metadata and artifact downloads alike, is
 // recorded with that identity; and a second install from an empty client
-// cache is served from the engine's cache.
+// cache is served from the engine's cache. It also carries M2's first:
+// within 30 s the control plane lists the project and both builds as
+// users of the installed version.
 func TestInstallWithIdentity(t *testing.T) {
 	logStart := len(requestLog(t))
 	run := fmt.Sprintf("run%d", time.Now().UnixNano())
@@ -77,7 +79,9 @@ func TestInstallWithIdentity(t *testing.T) {
 		}
 	})
 	if !t.Failed() {
-		checkAttribution(t, since(t, logStart), run)
+		recs := since(t, logStart)
+		checkAttribution(t, recs, run)
+		checkLedger(t, recs, run)
 	}
 }
 

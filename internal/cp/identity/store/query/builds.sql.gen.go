@@ -11,6 +11,78 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const buildByName = `-- name: BuildByName :one
+SELECT b.id, b.external_id, b.created_at, b.project_id, p.path
+FROM identity.builds b JOIN identity.projects p ON p.id = b.project_id
+WHERE p.path = $1 AND b.external_id = $2
+`
+
+type BuildByNameParams struct {
+	Path       string
+	ExternalID string
+}
+
+type BuildByNameRow struct {
+	ID         pgtype.UUID
+	ExternalID string
+	CreatedAt  pgtype.Timestamptz
+	ProjectID  pgtype.UUID
+	Path       string
+}
+
+func (q *Queries) BuildByName(ctx context.Context, arg BuildByNameParams) (BuildByNameRow, error) {
+	row := q.db.QueryRow(ctx, buildByName, arg.Path, arg.ExternalID)
+	var i BuildByNameRow
+	err := row.Scan(
+		&i.ID,
+		&i.ExternalID,
+		&i.CreatedAt,
+		&i.ProjectID,
+		&i.Path,
+	)
+	return i, err
+}
+
+const buildsByIDs = `-- name: BuildsByIDs :many
+SELECT b.id, b.external_id, b.created_at, b.project_id, p.path
+FROM identity.builds b JOIN identity.projects p ON p.id = b.project_id
+WHERE b.id = ANY($1::uuid[])
+`
+
+type BuildsByIDsRow struct {
+	ID         pgtype.UUID
+	ExternalID string
+	CreatedAt  pgtype.Timestamptz
+	ProjectID  pgtype.UUID
+	Path       string
+}
+
+func (q *Queries) BuildsByIDs(ctx context.Context, ids []pgtype.UUID) ([]BuildsByIDsRow, error) {
+	rows, err := q.db.Query(ctx, buildsByIDs, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []BuildsByIDsRow
+	for rows.Next() {
+		var i BuildsByIDsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ExternalID,
+			&i.CreatedAt,
+			&i.ProjectID,
+			&i.Path,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const observeBuild = `-- name: ObserveBuild :one
 WITH ins AS (
     INSERT INTO identity.builds (id, project_id, external_id, created_at)

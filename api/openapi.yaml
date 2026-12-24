@@ -71,17 +71,89 @@ paths:
       summary: Show a project
       tags: [identity]
       parameters:
-        - name: project
-          in: path
-          required: true
-          description: The project's ID (prj_…) or its path, with "/" written as %2F.
-          schema: { type: string }
+        - $ref: "#/components/parameters/ProjectRef"
       responses:
         "200":
           description: The project.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Project" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/packages/{purl}/users:
+    get:
+      operationId: listPackageUsers
+      summary: Who used a package
+      description: >-
+        The projects that fetched a package, one row per project and
+        version, most recently used first (FR-3.4). A package URL with a
+        version (pkg:npm/lodash@4.17.21) asks about that version only.
+      tags: [ledger]
+      parameters:
+        - name: purl
+          in: path
+          required: true
+          description: The package URL, URL-escaped as one path segment (pkg%3Anpm%2Flodash).
+          schema: { type: string }
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: A page of uses.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UsageList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/projects/{project}/usage:
+    get:
+      operationId: listProjectUsage
+      summary: What a project used
+      description: The versions a project fetched, most recently used first.
+      tags: [ledger]
+      parameters:
+        - $ref: "#/components/parameters/ProjectRef"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: A page of uses.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UsageList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/projects/{project}/builds:
+    get:
+      operationId: listProjectBuilds
+      summary: A project's builds
+      description: The project's builds that fetched packages, most recent first.
+      tags: [ledger]
+      parameters:
+        - $ref: "#/components/parameters/ProjectRef"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: A page of builds.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BuildList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/builds/{build}:
+    get:
+      operationId: getBuild
+      summary: What a build fetched
+      tags: [ledger]
+      parameters:
+        - name: build
+          in: path
+          required: true
+          description: The build's ID (bld_…) or its identity, project~build, with "/" written as %2F.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The build and the versions it fetched.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BuildDetail" }
         default: { $ref: "#/components/responses/Problem" }
   /v1/edges:
     post:
@@ -167,6 +239,12 @@ paths:
         default: { $ref: "#/components/responses/Problem" }
 components:
   parameters:
+    ProjectRef:
+      name: project
+      in: path
+      required: true
+      description: The project's ID (prj_…) or its path, with "/" written as %2F.
+      schema: { type: string }
     Cursor:
       name: cursor
       in: query
@@ -235,6 +313,77 @@ components:
         next_cursor:
           type: string
           description: Pass as cursor for the next page; absent on the last page.
+    Usage:
+      type: object
+      description: One project's use of one version.
+      required: [project, purl, version, first_seen, last_seen, build_count]
+      properties:
+        project: { $ref: "#/components/schemas/ProjectRefName" }
+        purl: { type: string, description: "Versionless package URL." }
+        version: { type: string }
+        first_seen: { type: string, format: date-time }
+        last_seen: { type: string, format: date-time }
+        build_count: { type: integer, format: int64, description: "Builds of the project that fetched it." }
+        last_build: { $ref: "#/components/schemas/BuildRef" }
+    UsageList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Usage" }
+        next_cursor:
+          type: string
+          description: Pass as cursor for the next page; absent on the last page.
+    ProjectRefName:
+      type: object
+      required: [id, path]
+      properties:
+        id: { type: string, description: "prj_ followed by a ULID." }
+        path: { type: string }
+    BuildRef:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string, description: "bld_ followed by a ULID." }
+        name: { type: string, description: "The build part of the identity." }
+    Build:
+      type: object
+      required: [id, name, identity, project, versions]
+      properties:
+        id: { type: string, description: "bld_ followed by a ULID." }
+        name: { type: string }
+        identity: { type: string, description: "project~build, as clients assert it." }
+        project: { $ref: "#/components/schemas/ProjectRefName" }
+        versions: { type: integer, format: int64, description: "Distinct versions fetched." }
+        first_at: { type: string, format: date-time, description: "First artifact fetched; absent if none was." }
+        last_at: { type: string, format: date-time, description: "Last artifact fetched; absent if none was." }
+    BuildList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Build" }
+        next_cursor:
+          type: string
+          description: Pass as cursor for the next page; absent on the last page.
+    BuildDetail:
+      allOf:
+        - $ref: "#/components/schemas/Build"
+        - type: object
+          required: [components]
+          properties:
+            components:
+              type: array
+              description: The versions the build fetched, sorted.
+              items: { $ref: "#/components/schemas/Component" }
+    Component:
+      type: object
+      required: [purl, version]
+      properties:
+        purl: { type: string }
+        version: { type: string }
     EdgeCreate:
       type: object
       additionalProperties: false

@@ -74,6 +74,63 @@ func (q *Queries) AddSummary(ctx context.Context, arg AddSummaryParams) error {
 	return err
 }
 
+const buildsOfProject = `-- name: BuildsOfProject :many
+SELECT build_id, project_id, cardinality(version_ids)::bigint AS versions, first_at, last_at
+FROM ledger.build_manifests
+WHERE project_id = $1
+  AND ($2::bool OR (last_at, build_id) < ($3::timestamptz, $4::uuid))
+ORDER BY last_at DESC, build_id DESC
+LIMIT $5
+`
+
+type BuildsOfProjectParams struct {
+	ProjectID  pgtype.UUID
+	FirstPage  bool
+	AfterAt    pgtype.Timestamptz
+	AfterBuild pgtype.UUID
+	MaxRows    int32
+}
+
+type BuildsOfProjectRow struct {
+	BuildID   pgtype.UUID
+	ProjectID pgtype.UUID
+	Versions  int64
+	FirstAt   pgtype.Timestamptz
+	LastAt    pgtype.Timestamptz
+}
+
+func (q *Queries) BuildsOfProject(ctx context.Context, arg BuildsOfProjectParams) ([]BuildsOfProjectRow, error) {
+	rows, err := q.db.Query(ctx, buildsOfProject,
+		arg.ProjectID,
+		arg.FirstPage,
+		arg.AfterAt,
+		arg.AfterBuild,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []BuildsOfProjectRow
+	for rows.Next() {
+		var i BuildsOfProjectRow
+		if err := rows.Scan(
+			&i.BuildID,
+			&i.ProjectID,
+			&i.Versions,
+			&i.FirstAt,
+			&i.LastAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const ensureManifests = `-- name: EnsureManifests :exec
 INSERT INTO ledger.build_manifests (build_id, project_id, version_ids, first_at, last_at)
 SELECT m.b, m.p, '{}', m.a, m.a
@@ -220,6 +277,132 @@ func (q *Queries) LockManifests(ctx context.Context, buildIds []pgtype.UUID) ([]
 	for rows.Next() {
 		var i LockManifestsRow
 		if err := rows.Scan(&i.BuildID, &i.VersionIds); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const manifest = `-- name: Manifest :one
+SELECT build_id, project_id, version_ids, first_at, last_at FROM ledger.build_manifests WHERE build_id = $1
+`
+
+func (q *Queries) Manifest(ctx context.Context, buildID pgtype.UUID) (LedgerBuildManifest, error) {
+	row := q.db.QueryRow(ctx, manifest, buildID)
+	var i LedgerBuildManifest
+	err := row.Scan(
+		&i.BuildID,
+		&i.ProjectID,
+		&i.VersionIds,
+		&i.FirstAt,
+		&i.LastAt,
+	)
+	return i, err
+}
+
+const usageOfProject = `-- name: UsageOfProject :many
+SELECT project_id, version_id, first_seen, last_seen, build_count, last_build_id
+FROM ledger.usage_summary
+WHERE project_id = $1
+  AND ($2::bool OR (last_seen, project_id, version_id) <
+       ($3::timestamptz, $4::uuid, $5::bigint))
+ORDER BY last_seen DESC, project_id DESC, version_id DESC
+LIMIT $6
+`
+
+type UsageOfProjectParams struct {
+	ProjectID    pgtype.UUID
+	FirstPage    bool
+	AfterSeen    pgtype.Timestamptz
+	AfterProject pgtype.UUID
+	AfterVersion int64
+	MaxRows      int32
+}
+
+func (q *Queries) UsageOfProject(ctx context.Context, arg UsageOfProjectParams) ([]LedgerUsageSummary, error) {
+	rows, err := q.db.Query(ctx, usageOfProject,
+		arg.ProjectID,
+		arg.FirstPage,
+		arg.AfterSeen,
+		arg.AfterProject,
+		arg.AfterVersion,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LedgerUsageSummary
+	for rows.Next() {
+		var i LedgerUsageSummary
+		if err := rows.Scan(
+			&i.ProjectID,
+			&i.VersionID,
+			&i.FirstSeen,
+			&i.LastSeen,
+			&i.BuildCount,
+			&i.LastBuildID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const usersOfVersions = `-- name: UsersOfVersions :many
+
+SELECT project_id, version_id, first_seen, last_seen, build_count, last_build_id
+FROM ledger.usage_summary
+WHERE version_id = ANY($1::bigint[])
+  AND ($2::bool OR (last_seen, project_id, version_id) <
+       ($3::timestamptz, $4::uuid, $5::bigint))
+ORDER BY last_seen DESC, project_id DESC, version_id DESC
+LIMIT $6
+`
+
+type UsersOfVersionsParams struct {
+	VersionIds   []int64
+	FirstPage    bool
+	AfterSeen    pgtype.Timestamptz
+	AfterProject pgtype.UUID
+	AfterVersion int64
+	MaxRows      int32
+}
+
+// Reads use keyset pages (ARCH-API-8), newest first: the cursor is the
+// last row's sort key.
+func (q *Queries) UsersOfVersions(ctx context.Context, arg UsersOfVersionsParams) ([]LedgerUsageSummary, error) {
+	rows, err := q.db.Query(ctx, usersOfVersions,
+		arg.VersionIds,
+		arg.FirstPage,
+		arg.AfterSeen,
+		arg.AfterProject,
+		arg.AfterVersion,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LedgerUsageSummary
+	for rows.Next() {
+		var i LedgerUsageSummary
+		if err := rows.Scan(
+			&i.ProjectID,
+			&i.VersionID,
+			&i.FirstSeen,
+			&i.LastSeen,
+			&i.BuildCount,
+			&i.LastBuildID,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

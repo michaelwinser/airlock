@@ -44,6 +44,19 @@ type Project struct {
 	RegisteredAt *time.Time
 }
 
+// Build is a CI run of a project, created on first sight of
+// <project>~<build>.
+type Build struct {
+	ID        string // ULID
+	ProjectID string
+	Project   string // the project's path
+	Name      string // the build part of the identity, such as "build-0123"
+	CreatedAt time.Time
+}
+
+// String is the build's identity, project~build.
+func (b Build) String() string { return shared.Identity{Project: b.Project, Build: b.Name}.String() }
+
 // Observed is the stored form of an identity a package client asserted.
 type Observed struct {
 	ProjectID string
@@ -84,6 +97,15 @@ type Service interface {
 	// Projects returns up to limit projects (at most MaxPage) whose paths
 	// sort after after, in path order.
 	Projects(ctx context.Context, after string, limit int) ([]Project, error)
+
+	// ProjectsByIDs returns the projects with the given IDs; unknown IDs
+	// are left out.
+	ProjectsByIDs(ctx context.Context, ids []string) (map[string]Project, error)
+	// BuildsByIDs returns the builds with the given IDs; unknown IDs are
+	// left out.
+	BuildsByIDs(ctx context.Context, ids []string) (map[string]Build, error)
+	// BuildByName returns the build an identity names.
+	BuildByName(ctx context.Context, id shared.Identity) (Build, error)
 
 	// Observe returns the stored project and build of each identity,
 	// creating those not yet seen. Identities must be valid.
