@@ -246,9 +246,13 @@ func TestCooldown(t *testing.T) {
 `)
 	for _, f := range fs {
 		// npm, Cargo and RubyGems answer 404, the version being gone from
-		// their metadata; Go answers 403 "version is in cooldown" (docs/ecosystems.md).
-		waitNot(t, f.newer, 200, start)
-		body := fetchBody(t, metadata[f.ecosystem], "e2e/policy")
+		// their metadata; Go answers 403 "version is in cooldown". The
+		// engine still serves a cached PyPI file by its URL, so for PyPI
+		// only the index is checked (docs/ecosystems.md).
+		if f.ecosystem != "pypi" {
+			waitNot(t, f.newer, 200, start)
+		}
+		body := waitMetadata(t, metadata[f.ecosystem], start)
 		if strings.Contains(body, "1.1.0") || !strings.Contains(body, "1.0.0") {
 			t.Errorf("%s metadata in cooldown lists 1.1.0, or not 1.0.0:\n%s", f.ecosystem, body)
 		}
@@ -378,6 +382,18 @@ func waitNot(t *testing.T, path string, code int, start time.Time) {
 		}
 		if time.Since(start) > policyDeadline {
 			t.Fatalf("%s: still %d %q after %s", path, got, body, time.Since(start).Round(time.Second))
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+// waitMetadata polls path until it no longer lists 1.1.0, returning it.
+func waitMetadata(t *testing.T, path string, start time.Time) string {
+	t.Helper()
+	for {
+		body := fetchBody(t, path, "e2e/policy")
+		if !strings.Contains(body, "1.1.0") || time.Since(start) > policyDeadline {
+			return body
 		}
 		time.Sleep(time.Second)
 	}

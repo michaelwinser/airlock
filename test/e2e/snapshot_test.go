@@ -47,7 +47,7 @@ func TestSnapshotIsSigned(t *testing.T) {
 
 	r1, s1 := fetch("")
 	etag := r1.HTTPResponse.Header.Get("ETag")
-	if r1.StatusCode() != http.StatusOK || etag != fmt.Sprintf(`"%d"`, s1.Revision) {
+	if r1.StatusCode() != http.StatusOK || etag != fmt.Sprintf(`"%d-v2"`, s1.Revision) {
 		t.Fatalf("first fetch: %d, ETag %q, revision %d", r1.StatusCode(), etag, s1.Revision)
 	}
 	if r, _ := fetch(etag); r.StatusCode() != http.StatusNotModified {
@@ -79,7 +79,7 @@ func checkV1(t *testing.T, edge *gen.ClientWithResponses, pub ed25519.PublicKey,
 		t.Fatal(err)
 	}
 	s, err := snapshot.Open(r.Body, pub)
-	if err != nil || s.Schema != snapshot.SchemaV1 || s.Revision != revision || r.HTTPResponse.Header.Get("ETag") != fmt.Sprintf(`"%d-v1"`, revision) {
+	if err != nil || s.Schema != snapshot.SchemaV1 || s.Revision != revision || r.HTTPResponse.Header.Get("ETag") != fmt.Sprintf(`"%d"`, revision) {
 		t.Errorf("v1: %v, %s revision %d ETag %s", err, s.Schema, s.Revision, r.HTTPResponse.Header.Get("ETag"))
 	}
 }

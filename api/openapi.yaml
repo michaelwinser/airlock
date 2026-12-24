@@ -450,7 +450,7 @@ paths:
           description: The snapshot.
           headers:
             ETag:
-              description: The revision, quoted, with "-v1" for the v1 form.
+              description: The revision, quoted, with "-v2" for the v2 form (v1 keeps the bare revision it had before M4).
               schema: { type: string }
           content:
             application/json:

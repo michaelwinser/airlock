@@ -37,6 +37,7 @@ make check             # everything CI runs: fmt, lint, archtest, vet, unit test
 make test              # unit tests only
 make test-integration  # tests tagged `integration`, against a throwaway PostgreSQL (needs Docker)
 make e2e               # end-to-end scenarios against `make up`
+make compat            # the previous milestone's e2e suite with either plane upgraded (N-1, ARCH-TEST-5; test/compat/PREVIOUS)
 make bench             # cache-hit latency the edge adds (M1 budget: p99 under 5 ms)
 make demo M=0          # milestone acceptance demo (starts its own clean stack)
 make generate          # regenerate code from api/ and sqlc queries

@@ -139,7 +139,8 @@ policy in force (its rules and fail mode), the denied decisions with the
 reason a client is shown, the cooldown per ecosystem, and the digest of the
 advisory index (DESIGN §7.4). Without the parameter the snapshot is v1,
 identity only, for edges from before M4. Both forms of a revision share its
-number; the v1 ETag ends in `-v1`. A new revision is also issued when a
+number; the v2 ETag ends in `-v2`, and v1's is the bare revision, as
+before M4 (edges from then send `"<revision>"` back). A new revision is also issued when a
 policy, a denied decision or the advisory index changes.
 `GET /v1/dataplane/snapshot/parts/{digest}` (edge tokens only) returns a
 part by the SHA-256 the snapshot names: gzip-compressed JSON, immutable,

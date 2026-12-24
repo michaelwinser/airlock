@@ -24,7 +24,7 @@ table); "Planned" names the milestone.
 | Unregistered project refused (`require-registered-project`) | Yes | Yes, but see "Shows the reason" | Yes | Yes | Yes, but see "Shows the reason" |
 | Denied version refused with its reason (403) | Yes | Yes | Yes | Yes | Yes |
 | Denied versions hidden in metadata, so the resolver picks the previous one | Yes | Yes | **No**: listed, and the download refused with 403 (U6) | Yes | **No**: listed, and the download refused with 403 (U6) |
-| Versions in cooldown hidden (enforce `require: {age}`), so the resolver picks an older one | Yes (tarball 404 "version not found") | Yes (left out of the simple index) | Yes (left out of `@v/list`; `@latest` names the older one; the version itself 403 "version is in cooldown: …") | Yes (download 404) | Yes (left out of `/info`; download 404) |
+| Versions in cooldown hidden (enforce `require: {age}`), so the resolver picks an older one | Yes (tarball 404 "version not found") | Yes (left out of the simple index), but a cached file is still served by its URL, so a lockfile pinning it still installs | Yes (left out of `@v/list`; `@latest` names the older one; the version itself 403 "version is in cooldown: …") | Yes (download 404) | Yes (left out of `/info`; download 404) |
 
 Checked by `TestMalwareIsRefused` (the two denied-version rows: npm,
 pip and cargo, asked for any 1.x while 1.1.0 is denied, install 1.0.0),
