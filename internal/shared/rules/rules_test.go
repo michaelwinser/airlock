@@ -39,6 +39,8 @@ func compile(t *testing.T, when string) *Compiled {
 func TestMatch(t *testing.T) {
 	mal := Advisory{ID: "MAL-2026-1", Severity: "critical"}
 	cve := Advisory{ID: "GHSA-x", Aliases: []string{"CVE-2026-1"}, Severity: "high", CVSS: 8.1}
+	cveNotAffected := cve
+	cveNotAffected.VEX = "not_affected"
 	tests := []struct {
 		when string
 		f    Facts
@@ -50,6 +52,10 @@ func TestMatch(t *testing.T) {
 		{`advisories.exists(a, a.severity == "critical")`, facts(), false},
 		{`advisories.exists(a, a.cvss >= 8.0)`, facts(cve), true},
 		{`advisories.exists(a, "CVE-2026-1" in a.aliases)`, facts(cve), true},
+		// VEX (DESIGN §7.6): a rule ignores not-affected advisories only if it says so.
+		{`advisories.exists(a, a.severity == "high")`, facts(cveNotAffected), true},
+		{`advisories.exists(a, a.severity == "high" && a.vex != "not_affected")`, facts(cveNotAffected), false},
+		{`advisories.exists(a, a.severity == "high" && a.vex != "not_affected")`, facts(cve), true},
 		{`pkg.ecosystem == "npm" && pkg.name == "left-pad" && version.version == "1.3.0"`, facts(), true},
 		{`!pkg.firstParty`, facts(), true},
 		{`version.purl.endsWith("@1.3.0")`, facts(), true},

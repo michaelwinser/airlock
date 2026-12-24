@@ -51,13 +51,13 @@ func classify(err error) (kind, string) {
 		return kindForbidden, err.Error()
 	case errors.As(err, &bad):
 		return kindBadRequest, bad.Error()
-	case errors.Is(err, ledger.ErrTooLarge), errors.Is(err, ledger.ErrBadCursor), errors.Is(err, vuln.ErrBadCursor), errors.Is(err, vuln.ErrInvalidReport):
+	case errors.Is(err, ledger.ErrTooLarge), errors.Is(err, ledger.ErrBadCursor), errors.Is(err, vuln.ErrBadCursor), errors.Is(err, vuln.ErrInvalidReport), errors.Is(err, vuln.ErrInvalidVEX):
 		return kindBadRequest, err.Error()
 	case errors.Is(err, identity.ErrInvalid):
 		return kindBadRequest, err.Error()
 	case errors.Is(err, policy.ErrInvalid), errors.Is(err, policy.ErrInvalidApproval), errors.Is(err, policy.ErrInvalidWaiver):
 		return kindBadRequest, err.Error()
-	case errors.Is(err, identity.ErrNotFound), errors.Is(err, policy.ErrNotFound):
+	case errors.Is(err, identity.ErrNotFound), errors.Is(err, policy.ErrNotFound), errors.Is(err, vuln.ErrNotFound):
 		return kindNotFound, err.Error()
 	case errors.Is(err, identity.ErrExists):
 		return kindConflict, err.Error()

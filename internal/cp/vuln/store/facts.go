@@ -4,6 +4,9 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
+
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/michaelwinser/airlock/internal/cp/vuln"
 	"github.com/michaelwinser/airlock/internal/cp/vuln/store/query"
@@ -14,11 +17,25 @@ import (
 // OpenAdvisories returns, per version, the advisories of its open
 // findings, as policy rules see them (DESIGN §7.4). Every advisory of a
 // group is there, so a rule matching any of a vulnerability's IDs or
-// aliases sees it. Versions without open findings are absent.
+// aliases sees it, with the status of the VEX statement in force for the
+// vulnerability (DESIGN §7.6). Versions without open findings are absent.
 func (s *Store) OpenAdvisories(ctx context.Context, versionIDs []int64) (map[int64][]rules.Advisory, error) {
-	rows, err := query.New(s.pool).OpenAdvisoriesOf(ctx, versionIDs)
+	q := query.New(s.pool)
+	rows, err := q.OpenAdvisoriesOf(ctx, versionIDs)
 	if err != nil {
 		return nil, fmt.Errorf("read advisories of %d versions: %w", len(versionIDs), err)
+	}
+	var pkgs []string
+	groupIDs := map[pgtype.UUID][]string{} // every ID of each group's open advisories
+	for _, r := range rows {
+		groupIDs[r.GroupID] = append(append(groupIDs[r.GroupID], r.ID), r.Aliases...)
+		if !slices.Contains(pkgs, r.PackagePurl) {
+			pkgs = append(pkgs, r.PackagePurl)
+		}
+	}
+	statements, err := activeVEX(ctx, q, pkgs)
+	if err != nil {
+		return nil, err
 	}
 	out := map[int64][]rules.Advisory{}
 	for _, r := range rows {
@@ -29,7 +46,12 @@ func (s *Store) OpenAdvisories(ctx context.Context, versionIDs []int64) (map[int
 		if r.CvssScore.Valid {
 			a.CVSS = math.Round(float64(r.CvssScore.Float32)*10) / 10 // stored as real; scores have one decimal
 		}
-		out[r.VersionID] = append(out[r.VersionID], a)
+		if st, ok := vuln.EffectiveVEX(statements, groupIDs[r.GroupID], r.PackagePurl, r.Version); ok {
+			a.VEX = st.Status
+		}
+		if !slices.ContainsFunc(out[r.VersionID], func(b rules.Advisory) bool { return b.ID == a.ID }) {
+			out[r.VersionID] = append(out[r.VersionID], a)
+		}
 	}
 	return out, nil
 }

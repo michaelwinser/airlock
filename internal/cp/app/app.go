@@ -163,7 +163,7 @@ func Run(ctx context.Context, opts Options) error {
 		SBOM: sbomexport.New(sbomexport.Options{
 			Ledger: ledgers, Decisions: policies, Clock: opts.Clock, IDs: ids, Tool: "airlock-" + buildinfo.Get().Version,
 		}),
-		Metrics: reg, Retention: retention(cfg.Ledger), Jobs: jobCounter{pool}, Vuln: vulns.feeds(), Reports: vulns.reports(), Ingest: vulns.ingester(),
+		Metrics: reg, Retention: retention(cfg.Ledger), Jobs: jobCounter{pool}, Vuln: vulns.feeds(), Reports: vulns.reports(), Ingest: vulns.ingester(), VEX: vulns.vexService(),
 		Clock: opts.Clock,
 	}))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -280,7 +280,10 @@ func (v *vulnParts) decideOnMatch(d *decide.Decider) {
 	if v == nil {
 		return
 	}
-	v.match.Considered = func(ctx context.Context, tx pgx.Tx, ids []int64) error {
+	v.match.Considered = func(ctx context.Context, tx pgx.Tx, ids []int64, why string) error {
+		if why == "vex" {
+			return d.Versions(ctx, tx, ids, decide.CauseVEX)
+		}
 		return d.Versions(ctx, tx, ids, decide.CauseFindings)
 	}
 }
@@ -306,6 +309,14 @@ func (v *vulnParts) kinds() []jobs.Kind {
 		return nil
 	}
 	return append([]jobs.Kind{v.syncer.Kind(v.every), v.indexer.Kind()}, v.matcher.Kinds()...)
+}
+
+// vexService records VEX statements; nil with vuln disabled.
+func (v *vulnParts) vexService() vuln.VEXService {
+	if v == nil {
+		return nil
+	}
+	return v.matcher
 }
 
 // ingester stores reports from other tools; nil with vuln disabled.

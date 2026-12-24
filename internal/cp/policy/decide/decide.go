@@ -42,6 +42,7 @@ const (
 	CausePolicy     = "policy changed"
 	CauseNewVersion = "new version"
 	CauseFindings   = "advisories changed"
+	CauseVEX        = "vex statement" // added or revoked
 	CauseAdmission  = "admission"
 	CauseStartup    = "control plane started"
 	CauseRelease    = "release data"

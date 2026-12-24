@@ -70,7 +70,8 @@ func (s *Store) Findings(ctx context.Context, f vuln.Filter, p vuln.Page) ([]vul
 	}
 	out := make([]vuln.Report, 0, len(rows))
 	for _, g := range groups {
-		if r, ok := merged[postgres.ULID(g)]; ok {
+		r, ok := merged[postgres.ULID(g)]
+		if ok && (f.NotAffected || r.VEX == nil || r.VEX.Status != vuln.VEXNotAffected) {
 			out = append(out, r)
 		}
 	}
@@ -159,7 +160,7 @@ func groupReports(ctx context.Context, q *query.Queries, groups []pgtype.UUID) (
 	for _, g := range order {
 		out[g] = vuln.Merge(g, members[g])
 	}
-	return out, nil
+	return out, applyVEX(ctx, q, out)
 }
 
 func has(b bool) int {

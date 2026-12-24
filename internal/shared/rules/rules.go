@@ -64,6 +64,11 @@ type Advisory struct {
 	Severity  string   `cel:"severity"` // critical, high, medium, low or unknown
 	CVSS      float64  `cel:"cvss"`     // highest base score; 0 if none is given
 	Withdrawn bool     `cel:"withdrawn"`
+	// VEX is the status of the VEX statement in force for the
+	// vulnerability in this version (not_affected, affected, fixed or
+	// under_investigation), or empty. Always empty at admission. Nothing
+	// is relaxed unless a rule tests it.
+	VEX string `cel:"vex"`
 }
 
 // Facts are everything a rule can test.

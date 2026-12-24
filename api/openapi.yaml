@@ -768,6 +768,10 @@ paths:
           in: query
           description: Only findings this source reported (osv for Airlock's own matching, or a report's source).
           schema: { type: string }
+        - name: not_affected
+          in: query
+          description: Findings a VEX statement says are not_affected are hidden; show lists them too.
+          schema: { type: string, enum: [hide, show], default: hide }
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
       responses:
@@ -816,6 +820,86 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/FindingsIngestResult" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/vex:
+    get:
+      operationId: listVEX
+      summary: VEX statements in force, or all of them
+      tags: [vuln]
+      parameters:
+        - name: all
+          in: query
+          description: List revoked and replaced statements too.
+          schema: { type: boolean, default: false }
+        - name: package
+          in: query
+          description: Only this package's, as a versionless package URL.
+          schema: { type: string }
+      responses:
+        "200":
+          description: Statements, newest first (at most 1000).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VEXList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: addVEX
+      summary: State whether a vulnerability affects some versions of a package
+      description: >-
+        Records a VEX statement (DESIGN §7.6). It names the vulnerability
+        by any of its IDs and applies to its findings in the versions it
+        covers, whichever source reported them; the newest statement that
+        applies is the one in force. Reports show it, and leave out findings
+        it says are not_affected unless asked. Policy rules see its status
+        as the advisories' vex, and are relaxed only where a rule tests it.
+        A not_affected statement must say why. The versions it covers are
+        decided again. Audited as vex.add.
+      tags: [vuln]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/VEXCreate" }
+      responses:
+        "201":
+          description: The statement.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VEXStatement" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/vex/{id}:
+    get:
+      operationId: getVEX
+      summary: A VEX statement
+      tags: [vuln]
+      parameters:
+        - { name: id, in: path, required: true, description: "vex_ and a ULID.", schema: { type: string } }
+      responses:
+        "200":
+          description: The statement.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VEXStatement" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/vex/{id}/revoke:
+    post:
+      operationId: revokeVEX
+      summary: Take a VEX statement out of force
+      description: The versions it covered are decided again. Audited as vex.revoke.
+      tags: [vuln]
+      parameters:
+        - { name: id, in: path, required: true, description: "vex_ and a ULID.", schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/VEXRevoke" }
+      responses:
+        "200":
+          description: The statement, revoked.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VEXStatement" }
         default: { $ref: "#/components/responses/Problem" }
   /v1/advisories/{advisory}:
     get:
@@ -1071,6 +1155,58 @@ components:
       required: [by]
       properties:
         by: { type: string, description: Your name, for the audit log. }
+    VEXList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/VEXStatement" }
+    VEXStatement:
+      type: object
+      required: [id, advisory, purl, versions, status, justification, detail, author, source, created_at, state]
+      properties:
+        id: { type: string, description: "vex_ and a ULID." }
+        advisory: { type: string, description: "The vulnerability, by any of its IDs." }
+        purl: { type: string, description: "Versionless package URL." }
+        versions: { type: string, description: "Empty for every version; one version; or a vers range, such as vers:npm/>=1.0.0|<2.0.0." }
+        status: { type: string, enum: [not_affected, affected, fixed, under_investigation] }
+        justification: { type: string, description: "Why, as VEX names it, such as vulnerable_code_not_in_execute_path." }
+        detail: { type: string }
+        author: { type: string, description: "Who said it: the name given, or a report's source." }
+        source: { type: string, description: "manual for statements made here; else the report's source." }
+        created_at: { type: string, format: date-time }
+        state: { type: string, enum: [active, revoked] }
+        revoked_at: { type: string, format: date-time }
+        revoked_by: { type: string, description: "Who revoked it, or the source whose newer statement replaced it." }
+    VEXCreate:
+      type: object
+      additionalProperties: false
+      required: [advisory, purl, status, by]
+      properties:
+        advisory: { type: string }
+        purl: { type: string, description: "A versionless package URL, for every version, or a versioned one for that version." }
+        versions: { type: string, description: "A vers range instead (with a versionless purl). Go versions without their v." }
+        status: { type: string, enum: [not_affected, affected, fixed, under_investigation] }
+        justification: { type: string }
+        detail: { type: string }
+        by: { type: string, description: Your name, for the audit log. }
+    VEXRevoke:
+      type: object
+      additionalProperties: false
+      required: [by]
+      properties:
+        by: { type: string, description: Your name, for the audit log. }
+    FindingVEX:
+      type: object
+      description: The VEX statement in force for a finding.
+      required: [id, status, justification, detail, author]
+      properties:
+        id: { type: string }
+        status: { type: string, enum: [not_affected, affected, fixed, under_investigation] }
+        justification: { type: string }
+        detail: { type: string }
+        author: { type: string }
     PolicyDryRunRequest:
       type: object
       required: [name, source]
@@ -1251,6 +1387,7 @@ components:
           type: array
           items: { type: string }
           description: "Who reported it, sorted (from M7): osv for Airlock's own matching, and the source of each report that did."
+        vex: { $ref: "#/components/schemas/FindingVEX" }
     FindingsIngestResult:
       type: object
       required: [source, versions, opened, resolved]

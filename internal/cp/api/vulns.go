@@ -85,6 +85,12 @@ func (s *server) findingFilter(ctx context.Context, q gen.ListFindingsParams) (v
 	if q.Source != nil {
 		f.Source = *q.Source
 	}
+	if q.NotAffected != nil {
+		if !q.NotAffected.Valid() {
+			return f, &badRequest{fmt.Errorf("not_affected %q is not hide or show", *q.NotAffected)}
+		}
+		f.NotAffected = *q.NotAffected == gen.Show
+	}
 	var err error
 	switch {
 	case q.Project != nil:
@@ -169,6 +175,7 @@ func finding(r vuln.Report) gen.Finding {
 	if len(r.Sources) > 0 {
 		g.Sources = &r.Sources
 	}
+	g.Vex = findingVEX(r.VEX)
 	if g.AlsoKnownAs == nil {
 		g.AlsoKnownAs = []string{}
 	}

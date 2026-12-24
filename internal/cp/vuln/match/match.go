@@ -71,7 +71,9 @@ type Options struct {
 	// Considered, if set, is called in the matching transaction with every
 	// version matching considered: their open advisories may have changed,
 	// so policy decides them again.
-	Considered func(ctx context.Context, tx pgx.Tx, versionIDs []int64) error
+	// why is "" when their findings changed, or "vex" when a VEX
+	// statement covering them was added or revoked.
+	Considered func(ctx context.Context, tx pgx.Tx, versionIDs []int64, why string) error
 }
 
 // Matcher runs the matching jobs.
@@ -219,7 +221,7 @@ func (m *Matcher) changed(ctx context.Context, tx *store.Matching, versions []in
 		}
 	}
 	if m.opts.Considered != nil && len(versions) > 0 {
-		if err := m.opts.Considered(ctx, tx.Tx(), versions); err != nil {
+		if err := m.opts.Considered(ctx, tx.Tx(), versions, ""); err != nil {
 			return err
 		}
 	}
@@ -240,6 +242,38 @@ func resolveReason(a vuln.Advisory) string {
 		return vuln.ReasonWithdrawn
 	}
 	return vuln.ReasonNotAffected
+}
+
+// storeStatements records a report's VEX statements, each replacing the
+// source's earlier one of the same vulnerability and version, and revokes
+// the source's statements of the versions the report names that it no
+// longer makes: like its findings, a report's statements are the whole
+// truth for those versions. One that does not check out is skipped: the
+// report's findings still count.
+func storeStatements(ctx context.Context, tx *store.Matching, source string, r external.Report) error {
+	keep := make([]string, 0, len(r.Statements))
+	for _, st := range r.Statements {
+		s := vuln.VEX{
+			Advisory: st.Advisory, Package: st.Package, Versions: st.Version.Version, Status: st.Status,
+			Justification: st.Justification, Detail: st.Detail, Author: source, Source: source,
+		}
+		if s.Status == vuln.VEXNotAffected && s.Justification == "" && s.Detail == "" {
+			s.Detail = "as " + source + " reported"
+		}
+		if s.Check() != nil {
+			continue
+		}
+		in, err := tx.ReplaceReported(ctx, s)
+		if err != nil {
+			return err //nolint:wrapcheck // Says what failed.
+		}
+		keep = append(keep, in.ID)
+	}
+	named := make([]string, len(r.Versions))
+	for i, v := range r.Versions {
+		named[i] = v.Package + "@" + v.Version
+	}
+	return tx.RevokeUnstated(ctx, source, named, keep) //nolint:wrapcheck // Says what failed.
 }
 
 // scope is the packages and catalog IDs of the versions a report names.
@@ -289,6 +323,9 @@ func (m *Matcher) Reported(ctx context.Context, from Report, r external.Report, 
 	err = m.opts.Store.Match(ctx, m.opts.IDs, pkgs, func(ctx context.Context, tx *store.Matching) error {
 		if err := tx.StoreReported(ctx, source, advisories); err != nil {
 			return err //nolint:wrapcheck // Says what failed.
+		}
+		if err := storeStatements(ctx, tx, source, r); err != nil {
+			return err
 		}
 		reason := func(string) string { return vuln.ReasonNotAffected }
 		changes, err := tx.Reconcile(ctx, store.Scope{Source: source, VersionIDs: vids}, want, reason)
@@ -349,4 +386,108 @@ func (m *Matcher) Ingest(ctx context.Context, actor, source, format string, raw 
 func ecosystemOf(pkg string) string {
 	t, _, _ := strings.Cut(strings.TrimPrefix(pkg, "pkg:"), "/")
 	return t
+}
+
+var _ vuln.VEXService = (*Matcher)(nil)
+
+// AddVEX implements vuln.VEXService: it records a statement people made,
+// and has the catalog versions it covers decided again.
+func (m *Matcher) AddVEX(ctx context.Context, actor string, s vuln.VEX) (vuln.VEX, error) {
+	s.Source = vuln.SourceManual
+	if err := s.Check(); err != nil {
+		return vuln.VEX{}, err //nolint:wrapcheck // Says what is wrong.
+	}
+	covered, err := m.covered(ctx, s)
+	if err != nil {
+		return vuln.VEX{}, err
+	}
+	var out vuln.VEX
+	err = m.opts.Store.Match(ctx, m.opts.IDs, []string{s.Package}, func(ctx context.Context, tx *store.Matching) error {
+		var err error
+		if out, err = tx.InsertVEX(ctx, s); err != nil {
+			return err //nolint:wrapcheck // Says what failed.
+		}
+		if err := audit.Write(ctx, tx.Tx(), audit.Entry{
+			ID: m.opts.IDs.New(), At: out.CreatedAt, Actor: actor, Action: "vex.add", Target: "vex:" + out.ID, After: out,
+		}); err != nil {
+			return err //nolint:wrapcheck // Says what failed.
+		}
+		return m.reconsider(ctx, tx, covered)
+	})
+	if err != nil {
+		return vuln.VEX{}, err //nolint:wrapcheck // Says what failed.
+	}
+	return out, nil
+}
+
+// RevokeVEX implements vuln.VEXService.
+func (m *Matcher) RevokeVEX(ctx context.Context, actor, id, by string) (vuln.VEX, error) {
+	if strings.TrimSpace(by) == "" {
+		return vuln.VEX{}, fmt.Errorf("%w: say who revokes it", vuln.ErrInvalidVEX)
+	}
+	s, ok, err := m.opts.Store.VEXStatement(ctx, id)
+	switch {
+	case err != nil:
+		return vuln.VEX{}, err //nolint:wrapcheck // Says what failed.
+	case !ok:
+		return vuln.VEX{}, fmt.Errorf("VEX statement %s %w", id, vuln.ErrNotFound)
+	}
+	covered, err := m.covered(ctx, s)
+	if err != nil {
+		return vuln.VEX{}, err
+	}
+	var out vuln.VEX
+	err = m.opts.Store.Match(ctx, m.opts.IDs, []string{s.Package}, func(ctx context.Context, tx *store.Matching) error {
+		var ok bool
+		var err error
+		if out, ok, err = tx.RevokeVEX(ctx, id, by); err != nil {
+			return err //nolint:wrapcheck // Says what failed.
+		} else if !ok {
+			return fmt.Errorf("%w: VEX statement %s was already revoked", vuln.ErrInvalidVEX, id)
+		}
+		if err := audit.Write(ctx, tx.Tx(), audit.Entry{
+			ID: m.opts.IDs.New(), At: out.RevokedAt, Actor: actor, Action: "vex.revoke", Target: "vex:" + out.ID, Before: s, After: out,
+		}); err != nil {
+			return err //nolint:wrapcheck // Says what failed.
+		}
+		return m.reconsider(ctx, tx, covered)
+	})
+	if err != nil {
+		return vuln.VEX{}, err //nolint:wrapcheck // Says what failed.
+	}
+	return out, nil
+}
+
+// VEXStatements implements vuln.VEXService.
+func (m *Matcher) VEXStatements(ctx context.Context, all bool, pkg string) ([]vuln.VEX, error) {
+	return m.opts.Store.VEXStatements(ctx, all, pkg) //nolint:wrapcheck // Says what failed.
+}
+
+// VEXStatement implements vuln.VEXService.
+func (m *Matcher) VEXStatement(ctx context.Context, id string) (vuln.VEX, bool, error) {
+	return m.opts.Store.VEXStatement(ctx, id) //nolint:wrapcheck // Says what failed.
+}
+
+// covered are the catalog versions a statement covers.
+func (m *Matcher) covered(ctx context.Context, s vuln.VEX) ([]int64, error) {
+	vs, err := m.opts.Catalog.VersionsOf(ctx, s.Package, "")
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Says what failed.
+	}
+	var ids []int64
+	for _, v := range vs {
+		if s.Covers(v.Version) {
+			ids = append(ids, v.ID)
+		}
+	}
+	return ids, nil
+}
+
+// reconsider has policy decide versions again, their advisories' VEX
+// having changed.
+func (m *Matcher) reconsider(ctx context.Context, tx *store.Matching, versionIDs []int64) error {
+	if m.opts.Considered == nil || len(versionIDs) == 0 {
+		return nil
+	}
+	return m.opts.Considered(ctx, tx.Tx(), versionIDs, "vex")
 }

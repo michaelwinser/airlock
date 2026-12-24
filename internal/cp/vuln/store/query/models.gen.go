@@ -58,3 +58,18 @@ type VulnFinding struct {
 	UpdatedAt      pgtype.Timestamptz
 	GroupID        pgtype.UUID
 }
+
+type VulnVexStatement struct {
+	ID            pgtype.UUID
+	Advisory      string
+	PackagePurl   string
+	Versions      string
+	Status        string
+	Justification string
+	Detail        string
+	Author        string
+	Source        string
+	CreatedAt     pgtype.Timestamptz
+	RevokedAt     pgtype.Timestamptz
+	RevokedBy     pgtype.Text
+}

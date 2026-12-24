@@ -24,6 +24,7 @@ func newVulns(env Env) *cobra.Command {
 		l                             listFlags
 		project, build, pkg, severity string
 		state, source                 string
+		notAffected                   bool
 	)
 	cmd := &cobra.Command{
 		Use:   "vulns",
@@ -31,7 +32,9 @@ func newVulns(env Env) *cobra.Command {
 		Long: "vulns lists versions that vulnerabilities affect: across the organization, or only the versions\n" +
 			"one project or one build used, or one package's. Open findings only, unless --state says otherwise.\n" +
 			"SOURCE says who reported each: osv for Airlock's own matching of OSV advisories, and the source of\n" +
-			"each report sent with airlockctl findings ingest (or by Dependency-Track).",
+			"each report sent with airlockctl findings ingest (or by Dependency-Track). A finding a VEX statement\n" +
+			"covers shows its status in STATE; those it says are not_affected are left out unless --not-affected\n" +
+			"(airlockctl vex).",
 		Example: "  airlockctl vulns\n  airlockctl vulns --project team-a/payments-api --severity high\n" +
 			"  airlockctl vulns --build team-a/payments-api~1234 -o csv\n  airlockctl vulns --source trivy",
 		Args: cobra.NoArgs,
@@ -48,6 +51,10 @@ func newVulns(env Env) *cobra.Command {
 			params := findingParams(l, project, build, pkg, severity, state)
 			if source != "" {
 				params.Source = &source
+			}
+			if notAffected {
+				show := gen.Show
+				params.NotAffected = &show
 			}
 			resp, err := c.ListFindingsWithResponse(cmd.Context(), params)
 			if err != nil {
@@ -67,6 +74,7 @@ func newVulns(env Env) *cobra.Command {
 	cmd.Flags().StringVar(&severity, "severity", "", "the lowest severity to show: critical, high, medium or low")
 	cmd.Flags().StringVar(&state, "state", "", "open (the default), resolved or all")
 	cmd.Flags().StringVar(&source, "source", "", "only findings this source reported (osv, or a report's source)")
+	cmd.Flags().BoolVar(&notAffected, "not-affected", false, "also list findings a VEX statement says are not_affected")
 	return cmd
 }
 
@@ -123,6 +131,9 @@ func findingRow(f gen.Finding, short bool) []string {
 	state := string(f.State)
 	if f.ResolvedReason != nil {
 		state += " (" + string(*f.ResolvedReason) + ")"
+	}
+	if f.Vex != nil {
+		state += " (vex: " + string(f.Vex.Status) + ")"
 	}
 	sep := " "
 	if short {

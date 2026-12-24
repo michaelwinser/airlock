@@ -260,24 +260,30 @@ func (q *Queries) LockPackages(ctx context.Context, purls []string) error {
 }
 
 const openAdvisoriesOf = `-- name: OpenAdvisoriesOf :many
-SELECT DISTINCT f.version_id, a.id, a.aliases, a.severity, a.cvss_score, (a.withdrawn IS NOT NULL)::bool AS withdrawn
+SELECT DISTINCT f.version_id, a.id, a.aliases, a.severity, a.cvss_score, (a.withdrawn IS NOT NULL)::bool AS withdrawn,
+       COALESCE(f.group_id, f.id)::uuid AS group_id, f.package_purl, f.version
 FROM vuln.findings f JOIN vuln.advisories a ON a.id = f.advisory_id
 WHERE f.version_id = ANY($1::bigint[]) AND f.state = 'open'
 ORDER BY f.version_id, a.id
 `
 
 type OpenAdvisoriesOfRow struct {
-	VersionID int64
-	ID        string
-	Aliases   []string
-	Severity  string
-	CvssScore pgtype.Float4
-	Withdrawn bool
+	VersionID   int64
+	ID          string
+	Aliases     []string
+	Severity    string
+	CvssScore   pgtype.Float4
+	Withdrawn   bool
+	GroupID     pgtype.UUID
+	PackagePurl string
+	Version     string
 }
 
 // The advisories of the versions' open findings: the facts policy rules
 // test (internal/shared/rules). Once per advisory, however many sources
 // report it.
+// With each, its finding group and the version's package and version,
+// for the VEX statements that apply (migration 0023).
 func (q *Queries) OpenAdvisoriesOf(ctx context.Context, versionIds []int64) ([]OpenAdvisoriesOfRow, error) {
 	rows, err := q.db.Query(ctx, openAdvisoriesOf, versionIds)
 	if err != nil {
@@ -294,6 +300,9 @@ func (q *Queries) OpenAdvisoriesOf(ctx context.Context, versionIds []int64) ([]O
 			&i.Severity,
 			&i.CvssScore,
 			&i.Withdrawn,
+			&i.GroupID,
+			&i.PackagePurl,
+			&i.Version,
 		); err != nil {
 			return nil, err
 		}
