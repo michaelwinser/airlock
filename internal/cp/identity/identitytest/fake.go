@@ -3,6 +3,7 @@
 package identitytest
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -24,6 +25,7 @@ type Fake struct {
 	edges    map[string]identity.Edge
 	tokens   map[string]string // secret to edge name
 	builds   map[shared.Identity]string
+	metadata map[string]identity.BuildMetadata // by build ID; last write wins
 	n        int
 	// Now is every created project's time.
 	Now time.Time
@@ -246,7 +248,54 @@ func (f *Fake) BuildByName(_ context.Context, i shared.Identity) (identity.Build
 }
 
 func (f *Fake) build(i shared.Identity, id string) identity.Build {
-	return identity.Build{ID: id, ProjectID: f.projects[i.Project].ID, Project: i.Project, Name: i.Build, CreatedAt: f.Now}
+	return identity.Build{ID: id, ProjectID: f.projects[i.Project].ID, Project: i.Project, Name: i.Build, CreatedAt: f.Now, Metadata: f.metadata[id]}
+}
+
+// LatestBuild implements identity.Service: any build of the project on
+// the branch, the one with the greatest ID.
+func (f *Fake) LatestBuild(_ context.Context, projectID, branch string) (identity.Build, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var (
+		best identity.Build
+		ok   bool
+	)
+	for i, id := range f.builds {
+		if f.projects[i.Project].ID == projectID && f.metadata[id].Branch == branch && (!ok || id > best.ID) {
+			best, ok = f.build(i, id), true
+		}
+	}
+	if !ok {
+		return identity.Build{}, fmt.Errorf("build %w", identity.ErrNotFound)
+	}
+	return best, nil
+}
+
+// SetBuildMetadata implements identity.Service, ignoring at: set fields
+// replace stored ones.
+func (f *Fake) SetBuildMetadata(ctx context.Context, i shared.Identity, m identity.BuildMetadata, _ time.Time) error {
+	obs, err := f.Observe(ctx, []shared.Identity{i})
+	if err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.metadata == nil {
+		f.metadata = map[string]identity.BuildMetadata{}
+	}
+	id := obs[i].BuildID
+	old := f.metadata[id]
+	old.Commit = cmp.Or(m.Commit, old.Commit)
+	old.Branch = cmp.Or(m.Branch, old.Branch)
+	old.PipelineURL = cmp.Or(m.PipelineURL, old.PipelineURL)
+	if m.StartedAt != nil {
+		old.StartedAt = m.StartedAt
+	}
+	if m.FinishedAt != nil {
+		old.FinishedAt = m.FinishedAt
+	}
+	f.metadata[id] = old
+	return nil
 }
 
 // Settings implements identity.Service.

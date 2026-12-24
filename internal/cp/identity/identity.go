@@ -52,7 +52,29 @@ type Build struct {
 	Project   string // the project's path
 	Name      string // the build part of the identity, such as "build-0123"
 	CreatedAt time.Time
+	// Metadata is what the CI job said about the build (M5, ADR-0016);
+	// filled by BuildsByIDs and BuildByName.
+	Metadata BuildMetadata
 }
+
+// BuildMetadata is what a CI job said about its build. Empty fields were
+// never set.
+type BuildMetadata struct {
+	Commit      string
+	Branch      string
+	PipelineURL string
+	StartedAt   *time.Time
+	FinishedAt  *time.Time
+}
+
+// Metadata fields, as stored.
+const (
+	FieldCommit      = "commit"
+	FieldBranch      = "branch"
+	FieldPipelineURL = "pipeline_url"
+	FieldStartedAt   = "started_at"
+	FieldFinishedAt  = "finished_at"
+)
 
 // String is the build's identity, project~build.
 func (b Build) String() string { return shared.Identity{Project: b.Project, Build: b.Name}.String() }
@@ -109,6 +131,14 @@ type Service interface {
 	BuildsByIDs(ctx context.Context, ids []string) (map[string]Build, error)
 	// BuildByName returns the build an identity names.
 	BuildByName(ctx context.Context, id shared.Identity) (Build, error)
+	// LatestBuild returns the newest build of a project on a branch, by
+	// the time the build was first seen.
+	LatestBuild(ctx context.Context, projectID, branch string) (Build, error)
+	// SetBuildMetadata records what a CI job said about the build id
+	// names, creating the build if it is new. A field m sets replaces the
+	// stored one only if at is not older than when that was set, so
+	// events can arrive in any order.
+	SetBuildMetadata(ctx context.Context, id shared.Identity, m BuildMetadata, at time.Time) error
 
 	// Observe returns the stored project and build of each identity,
 	// creating those not yet seen. Identities must be valid.

@@ -15,6 +15,13 @@ type IdentityBuild struct {
 	CreatedAt  pgtype.Timestamptz
 }
 
+type IdentityBuildMetadatum struct {
+	BuildID pgtype.UUID
+	Field   string
+	Value   string
+	At      pgtype.Timestamptz
+}
+
 type IdentityOrg struct {
 	ID                       pgtype.UUID
 	Name                     string

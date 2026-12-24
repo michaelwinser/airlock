@@ -97,15 +97,7 @@ func (s *server) GetBuild(ctx context.Context, req gen.GetBuildRequestObject) (g
 	if err != nil {
 		return nil, err //nolint:wrapcheck // Mapped to a problem by classify.
 	}
-	sum := build(b, usage)
-	out := gen.GetBuild200JSONResponse{
-		Id: sum.Id, Name: sum.Name, Identity: sum.Identity, Project: sum.Project, Versions: sum.Versions,
-		FirstAt: sum.FirstAt, LastAt: sum.LastAt, Components: make([]gen.Component, 0, len(usage.Components)),
-	}
-	for _, c := range usage.Components {
-		out.Components = append(out.Components, gen.Component{Purl: c.Package, Version: c.Version})
-	}
-	return out, nil
+	return buildDetail(b, usage), nil
 }
 
 // project resolves a project reference: prj_ID or path.
@@ -176,7 +168,53 @@ func build(b identity.Build, u ledger.BuildUsage) gen.Build {
 	if u.Versions > 0 {
 		g.FirstAt, g.LastAt = timePtr(u.FirstAt), timePtr(u.LastAt)
 	}
+	if m := b.Metadata; m != (identity.BuildMetadata{}) {
+		g.Metadata = &gen.BuildMetadata{
+			Commit: optString(m.Commit), Branch: optString(m.Branch), PipelineUrl: optString(m.PipelineURL),
+			StartedAt: m.StartedAt, FinishedAt: m.FinishedAt,
+		}
+	}
 	return g
+}
+
+func optString(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+// buildDetail is a build with its components, reconciled against what it
+// declared (FR-3.5).
+func buildDetail(b identity.Build, u ledger.BuildUsage) gen.GetBuild200JSONResponse {
+	sum := build(b, u)
+	out := gen.GetBuild200JSONResponse{
+		Id: sum.Id, Name: sum.Name, Identity: sum.Identity, Project: sum.Project, Versions: sum.Versions,
+		FirstAt: sum.FirstAt, LastAt: sum.LastAt, Metadata: sum.Metadata,
+		Components: []gen.Component{}, DeclaredOnly: &[]gen.Component{}, DeclaredFiles: &[]gen.DeclaredFile{},
+	}
+	reconciled := len(u.Declared) > 0
+	for _, c := range u.Components {
+		g := gen.Component{Purl: c.Package, Version: c.Version}
+		if reconciled {
+			g.Declared = &c.Declared
+		}
+		if len(c.Scopes) > 0 {
+			g.Scopes = &c.Scopes
+		}
+		if c.Observed {
+			out.Components = append(out.Components, g)
+		} else {
+			*out.DeclaredOnly = append(*out.DeclaredOnly, g)
+		}
+	}
+	for _, f := range u.Declared {
+		*out.DeclaredFiles = append(*out.DeclaredFiles, gen.DeclaredFile{
+			File: f.File, Sha256: f.SHA256, Ecosystem: f.Ecosystem, Bytes: f.Bytes,
+			Parts: f.Parts, PartsReceived: f.PartsReceived, DeclaredAt: f.DeclaredAt,
+		})
+	}
+	return out
 }
 
 func timePtr(t time.Time) *time.Time { return &t }

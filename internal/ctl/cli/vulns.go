@@ -57,7 +57,7 @@ func newVulns(env Env) *cobra.Command {
 	l.register(cmd, "findings")
 	cmd.Flags().Lookup("output").Usage = "output format: text, json (the API's JSON) or csv"
 	cmd.Flags().StringVar(&project, "project", "", "only versions this project used (path or prj_ ID)")
-	cmd.Flags().StringVar(&build, "build", "", "only versions this build fetched (project~build or bld_ ID)")
+	cmd.Flags().StringVar(&build, "build", "", "only versions this build fetched or declared (project~build or bld_ ID)")
 	cmd.Flags().StringVar(&pkg, "package", "", "only this package (versionless package URL)")
 	cmd.Flags().StringVar(&severity, "severity", "", "the lowest severity to show: critical, high, medium or low")
 	cmd.Flags().StringVar(&state, "state", "", "open (the default), resolved or all")

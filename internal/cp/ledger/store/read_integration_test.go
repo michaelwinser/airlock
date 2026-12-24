@@ -70,8 +70,8 @@ func TestReads(t *testing.T) {
 		b2.Components[i].VersionID = 0
 	}
 	wantComponents := []ledger.Component{
-		{Package: "pkg:cargo/serde", Version: "1.0.0", FirstAt: t0.Add(3 * time.Minute)},
-		{Package: "pkg:npm/lodash", Version: "4.17.21", FirstAt: t0.Add(time.Minute)},
+		{Package: "pkg:cargo/serde", Version: "1.0.0", FirstAt: t0.Add(3 * time.Minute), Observed: true},
+		{Package: "pkg:npm/lodash", Version: "4.17.21", FirstAt: t0.Add(time.Minute), Observed: true},
 	}
 	if err != nil || !cmp.Equal(b2.Components, wantComponents) || !b2.LastAt.Equal(t0.Add(3*time.Minute)) {
 		t.Errorf("build b2 %+v (%v)", b2, err)
@@ -92,8 +92,8 @@ func checkProjectComponents(t *testing.T, s *store.Store, projectID string) {
 		cs[i].VersionID = 0
 	}
 	wantProject := []ledger.Component{
-		{Package: "pkg:cargo/serde", Version: "1.0.0", FirstAt: t0.Add(3 * time.Minute)},
-		{Package: "pkg:npm/lodash", Version: "4.17.21", FirstAt: t0},
+		{Package: "pkg:cargo/serde", Version: "1.0.0", FirstAt: t0.Add(3 * time.Minute), Observed: true},
+		{Package: "pkg:npm/lodash", Version: "4.17.21", FirstAt: t0, Observed: true},
 	}
 	if err != nil || !cmp.Equal(cs, wantProject) {
 		t.Errorf("team-a/api components %+v (%v)", cs, err)

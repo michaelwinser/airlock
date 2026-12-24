@@ -78,3 +78,32 @@ func TestLedgerCommands(t *testing.T) {
 		}
 	}
 }
+
+// TestBuildShowReconciled: build show with metadata and a declared file
+// says which versions were declared, fetched, or both (FR-3.5).
+func TestBuildShowReconciled(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"bld_1","name":"b2","identity":"team-a/api~b2","project":{"id":"prj_1","path":"team-a/api"},"versions":2,
+			"first_at":"2026-12-23T12:00:00Z","last_at":"2026-12-23T13:00:00Z",
+			"metadata":{"commit":"abc123","branch":"main","started_at":"2026-12-23T11:59:00Z","finished_at":"2026-12-23T13:01:00Z"},
+			"components":[{"purl":"pkg:npm/lodash","version":"4.17.21","declared":true},{"purl":"pkg:npm/typescript","version":"5.0.0","declared":false}],
+			"declared_only":[{"purl":"pkg:npm/left-pad","version":"1.3.0","declared":true}],
+			"declared_files":[{"file":"package-lock.json","sha256":"0123456789abcdef0123","ecosystem":"npm","bytes":10,"parts":1,"parts_received":1,"declared_at":"2026-12-23T12:30:00Z"}]}`)
+	}))
+	t.Cleanup(srv.Close)
+	got := airlockctl(t, map[string]string{"AIRLOCK_SERVER": srv.URL, "AIRLOCK_TOKEN": testToken}, "build", "show", "team-a/api~b2")
+	want := "Build    team-a/api~b2\nID       bld_1\nProject  team-a/api (prj_1)\nFetched  2 versions, 2026-12-23T12:00:00Z to 2026-12-23T13:00:00Z\n" +
+		"Commit   abc123\nBranch   main\nRan      2026-12-23T11:59:00Z to 2026-12-23T13:01:00Z\n" +
+		"Declared package-lock.json (npm, sha256 0123456789ab…, 2026-12-23T12:30:00Z)\n\n" +
+		"PACKAGE             VERSION  RECONCILED\n" +
+		"pkg:npm/lodash      4.17.21  fetched, declared\n" +
+		"pkg:npm/typescript  5.0.0    fetched, not declared\n" +
+		"pkg:npm/left-pad    1.3.0    declared, not fetched through Airlock\n" +
+		"\n1 declared but not fetched through Airlock: served from a client cache, or fetched around Airlock. (A go.sum also lists modules a build never downloads.)\n" +
+		"\n1 fetched but not declared: tooling the build fetched, or an incomplete lockfile.\n"
+	if got.code != 0 || got.stdout != want {
+		t.Errorf("exit %d stderr %q\nstdout:\n%s\nwant:\n%s", got.code, got.stderr, got.stdout, want)
+	}
+}
