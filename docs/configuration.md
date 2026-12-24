@@ -123,6 +123,11 @@ On `admin_listen`, labels from closed sets only (ARCH-OBS-2):
 | `vuln.ecosystems` | `[Go, crates.io, PyPI, RubyGems, npm]` | OSV ecosystems to sync, by OSV's names. YAML only. |
 | `vuln.sync_interval` | `15m` | How often to read what changed, 5s to 24h. The fixtures stack uses `10s`. |
 | `webhooks.url` | none (off) | An http or https URL that receives every event as a POST (docs/webhooks.md). Treated as a secret, since receivers often put a token in it: never logged or shown. The fixtures stack points it at `test/fixtureregistry`. |
+| `upstream.enabled` | `true` | Read release data (DESIGN §7.5): each version's publish time (`version.published`), and new releases of packages in use, which policy decides before any build fetches them. Off, publish times are unknown and new releases are decided on first fetch. |
+| `upstream.source` | `registries` | `registries` asks each registry's API, at `upstream.registries.*`; `ecosystems` asks ecosyste.ms, a public index of the registries (ADR-0017). |
+| `upstream.poll_every` | `1h` | How often each package's releases are read, 1s to 7d. The fixtures stack uses `5s`. |
+| `upstream.window` | `30d` | Packages edges served within it are read, and releases published within it are added to the catalog, 1h to 365d. Older releases are not added, so a package's first read does not put its whole history up for decision. |
+| `upstream.registries.npm`, `.pypi`, `.cargo`, `.gem`, `.go` | the public registry | API base URLs for `upstream.source: registries` (an http or https URL without credentials): `https://registry.npmjs.org`, `https://pypi.org`, `https://crates.io`, `https://rubygems.org`, `https://proxy.golang.org`. Point them at an internal mirror if the control plane cannot reach the public registries. The fixtures stack points them at `test/fixtureregistry`. |
 | `auth.admin_token` | none (required) | Bearer token with every permission, at least 32 characters. Until roles and per-user tokens arrive it is the only API credential. Set it with `AIRLOCK_AUTH_ADMIN_TOKEN`. Never logged. |
 
 The `ledger.*` settings are recorded and shown by `airlockctl status`, but

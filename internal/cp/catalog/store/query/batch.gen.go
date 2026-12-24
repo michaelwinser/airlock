@@ -73,10 +73,13 @@ func (b *UpsertArtifactsBatchResults) Close() error {
 
 const upsertPackages = `-- name: UpsertPackages :batchexec
 
-INSERT INTO catalog.packages (purl, ecosystem, first_seen_at)
-VALUES ($1, $2, $3)
-ON CONFLICT (purl) DO UPDATE SET first_seen_at = EXCLUDED.first_seen_at
+INSERT INTO catalog.packages (purl, ecosystem, first_seen_at, last_seen_at)
+VALUES ($1, $2, $3, $3)
+ON CONFLICT (purl) DO UPDATE SET
+    first_seen_at = least(catalog.packages.first_seen_at, EXCLUDED.first_seen_at),
+    last_seen_at = greatest(catalog.packages.last_seen_at, EXCLUDED.last_seen_at)
     WHERE EXCLUDED.first_seen_at < catalog.packages.first_seen_at
+       OR EXCLUDED.last_seen_at > catalog.packages.last_seen_at + interval '1 hour'
 `
 
 type UpsertPackagesBatchResults struct {
@@ -95,6 +98,8 @@ type UpsertPackagesParams struct {
 // earliest first_seen_at, since spooled events can arrive out of order.
 // Callers sort their keys, so concurrent batches lock rows in the same
 // order and cannot deadlock.
+// last_seen_at moves forward at most once an hour, so that busy packages
+// are not rewritten on every batch.
 func (q *Queries) UpsertPackages(ctx context.Context, arg []UpsertPackagesParams) *UpsertPackagesBatchResults {
 	batch := &pgx.Batch{}
 	for _, a := range arg {

@@ -38,6 +38,15 @@ func (s *Store) Why(ctx context.Context, purl string) (policy.Why, error) {
 	if w.Cooldown, err = s.ageRules(ctx, purl); err != nil {
 		return policy.Why{}, err
 	}
+	var id int64 // No decision: no approval, but waivers may cover it.
+	if w.Decision != nil {
+		id = w.Decision.VersionID
+	}
+	ex, err := s.Exemptions(ctx, map[int64]string{id: purl})
+	if err != nil {
+		return policy.Why{}, err
+	}
+	w.Exempt = ex[id]
 	return w, nil
 }
 

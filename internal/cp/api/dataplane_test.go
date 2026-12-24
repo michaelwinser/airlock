@@ -202,8 +202,19 @@ func counter(t *testing.T, reg *prometheus.Registry, name, result string) float6
 }
 
 type fakeCatalog struct {
-	mu   sync.Mutex
-	seen []catalog.Seen
+	mu        sync.Mutex
+	seen      []catalog.Seen
+	published map[string]time.Time // by versioned package URL
+}
+
+func (f *fakeCatalog) VersionsOf(_ context.Context, pkg, version string) ([]catalog.Version, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	at, ok := f.published[pkg+"@"+version]
+	if !ok {
+		return nil, nil
+	}
+	return []catalog.Version{{ID: 1, VersionKey: catalog.VersionKey{Package: pkg, Version: version}, PublishedAt: at}}, nil
 }
 
 func (f *fakeCatalog) Record(_ context.Context, seen []catalog.Seen) (map[catalog.VersionKey]int64, error) {

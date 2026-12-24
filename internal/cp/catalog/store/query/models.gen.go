@@ -15,9 +15,11 @@ type CatalogArtifact struct {
 }
 
 type CatalogPackage struct {
-	Purl        string
-	Ecosystem   string
-	FirstSeenAt pgtype.Timestamptz
+	Purl             string
+	Ecosystem        string
+	FirstSeenAt      pgtype.Timestamptz
+	LastSeenAt       pgtype.Timestamptz
+	ReleasesPolledAt pgtype.Timestamptz
 }
 
 type CatalogVersion struct {
@@ -25,4 +27,6 @@ type CatalogVersion struct {
 	PackagePurl string
 	Version     string
 	FirstSeenAt pgtype.Timestamptz
+	PublishedAt pgtype.Timestamptz
+	Source      string
 }

@@ -63,7 +63,9 @@ match as evidence, and every change with its cause.
 the decision and its history, the first snapshot revision that carried its
 current state (edges enforce it from then on), and the age rules that apply
 to the version's ecosystem. A version the control plane has not seen
-answers 200 with no `decision`, so its cooldown still shows.
+answers 200 with no `decision`, so its cooldown still shows. From M6 it
+also gives `published_at` (from release data) and `cooldown_until`, when
+the version leaves cooldown, or `cooldown_lifted` (`approved` or `waived`).
 
 **Approvals** (DESIGN §7.5). A version an enforce approval rule matches
 is `pending`, and gets one approval request (`apr_…`): `GET /v1/approvals`

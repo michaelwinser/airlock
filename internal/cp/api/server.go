@@ -65,9 +65,11 @@ type Options struct {
 	Clock clock.Clock
 }
 
-// CatalogRecorder records versions in the catalog.
+// CatalogRecorder records versions in the catalog and reads them.
 type CatalogRecorder interface {
 	Record(ctx context.Context, seen []catalog.Seen) (map[catalog.VersionKey]int64, error)
+	// VersionsOf returns a package's versions, or only version.
+	VersionsOf(ctx context.Context, pkg, version string) ([]catalog.Version, error)
 }
 
 // DryRunner evaluates a candidate policy against the catalog.

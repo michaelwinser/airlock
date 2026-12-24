@@ -506,6 +506,24 @@ func (e WebhookEventType) Valid() bool {
 	}
 }
 
+// Defines values for WhyCooldownLifted.
+const (
+	WhyCooldownLiftedApproved WhyCooldownLifted = "approved"
+	WhyCooldownLiftedWaived   WhyCooldownLifted = "waived"
+)
+
+// Valid indicates whether the value is a known member of the WhyCooldownLifted enum.
+func (e WhyCooldownLifted) Valid() bool {
+	switch e {
+	case WhyCooldownLiftedApproved:
+		return true
+	case WhyCooldownLiftedWaived:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SbomFormat.
 const (
 	SbomFormatCyclonedx SbomFormat = "cyclonedx"
@@ -1536,11 +1554,20 @@ type Why struct {
 	// Cooldown The age rules that apply to the version's ecosystem. Enforce rules hide versions younger than their age.
 	Cooldown []AgeRule `json:"cooldown"`
 
+	// CooldownLifted Set when an approval, or a waiver of an age rule, lifts the version's cooldown.
+	CooldownLifted *WhyCooldownLifted `json:"cooldown_lifted,omitempty"`
+
+	// CooldownUntil When the version leaves cooldown: published_at plus the longest enforce age rule. Absent if no enforce age rule applies, the publish time is unknown, or cooldown_lifted is set. It may be in the past.
+	CooldownUntil *time.Time `json:"cooldown_until,omitempty"`
+
 	// Decision Absent when the control plane has not seen the version; admission decides it on its first fetch.
 	Decision *Decision `json:"decision,omitempty"`
 
 	// History Every change to the decision, oldest first.
 	History []DecisionEvent `json:"history"`
+
+	// PublishedAt When the registry published the version, from release data (M6). Absent while unknown.
+	PublishedAt *time.Time `json:"published_at,omitempty"`
 
 	// Purl The versioned package URL asked about.
 	Purl string `json:"purl"`
@@ -1548,6 +1575,9 @@ type Why struct {
 	// Snapshot The first snapshot revision that carried the decision's current state. Absent until one has.
 	Snapshot *SnapshotRef `json:"snapshot,omitempty"`
 }
+
+// WhyCooldownLifted Set when an approval, or a waiver of an age rule, lifts the version's cooldown.
+type WhyCooldownLifted string
 
 // Cursor defines model for Cursor.
 type Cursor = string

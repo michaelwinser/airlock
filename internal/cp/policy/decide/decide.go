@@ -44,6 +44,7 @@ const (
 	CauseFindings   = "advisories changed"
 	CauseAdmission  = "admission"
 	CauseStartup    = "control plane started"
+	CauseRelease    = "release data"
 	CauseApproval   = "approval" // an approver approved or denied the version
 )
 
@@ -244,6 +245,7 @@ func (d *Decider) facts(ctx context.Context, vs []catalog.Version) ([]rules.Fact
 	out := make([]rules.Facts, len(vs))
 	for i, v := range vs {
 		pkg, ver := rules.FactsOf(v.Package, v.Version)
+		ver.Published = v.PublishedAt
 		out[i] = rules.Facts{Package: pkg, Version: ver, Advisories: advisories[v.ID], Now: now}
 	}
 	return out, nil

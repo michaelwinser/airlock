@@ -261,6 +261,9 @@ type Why struct {
 	RevisionAt time.Time
 	// Cooldown lists the age rules that apply to the version's ecosystem.
 	Cooldown []AgeRule
+	// Exempt is what approvers and waivers in force say about the version:
+	// an approval, or a waiver of an age rule, lifts its cooldown.
+	Exempt rules.Exemption
 }
 
 // DryRun is what applying a candidate policy would change: every catalog

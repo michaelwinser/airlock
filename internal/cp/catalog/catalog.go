@@ -1,7 +1,8 @@
 // Package catalog is the control plane's catalog module (DESIGN §4.3):
 // the packages, versions and artifacts the edges have served. In M2 it is
-// filled from usage events; registry metadata, licenses and provenance
-// come later. This root package holds the Service interface and its types
+// filled from usage events; from M6 the releases job (catalog/upstream)
+// adds each version's publish time and new releases read from upstream.
+// Licenses and provenance come later. This root package holds the Service interface and its types
 // (ARCH-MOD-1); catalog/store implements it on PostgreSQL.
 package catalog
 
@@ -29,6 +30,27 @@ type VersionKey struct {
 type Version struct {
 	ID int64
 	VersionKey
+	PublishedAt time.Time // zero while unknown
+}
+
+// Release is a version as its registry lists it.
+type Release struct {
+	Version     string
+	PublishedAt time.Time // zero if the registry does not say
+}
+
+// Upstream reads what registries have released (ADR-0017). Its
+// implementations are in catalog/upstream.
+type Upstream interface {
+	// Releases lists a package's versions; pkg is a versionless package
+	// URL in the catalog's spelling.
+	Releases(ctx context.Context, pkg string) ([]Release, error)
+}
+
+// Recorded is what RecordReleases changed.
+type Recorded struct {
+	Added     []int64 // versions put in the catalog
+	Published []int64 // versions already there whose publish time was recorded or changed
 }
 
 // Service records and looks up packages in the catalog.
@@ -45,4 +67,13 @@ type Service interface {
 	// VersionsAfter returns up to limit versions with IDs above after, in
 	// ID order: every version, a page at a time.
 	VersionsAfter(ctx context.Context, after int64, limit int) ([]Version, error)
+	// PackagesToPoll returns up to limit packages edges served since
+	// usedSince whose releases were last read before polledBefore, or
+	// never, least recently read first.
+	PackagesToPoll(ctx context.Context, usedSince, polledBefore time.Time, limit int) ([]string, error)
+	// RecordReleases records a package's releases, read at at: the publish
+	// times of versions the catalog has, and, as new versions, those
+	// published since addSince that it does not. It marks the package
+	// read.
+	RecordReleases(ctx context.Context, pkg string, releases []Release, addSince, at time.Time) (Recorded, error)
 }

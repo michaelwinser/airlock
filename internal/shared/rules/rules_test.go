@@ -20,6 +20,13 @@ func facts(advisories ...Advisory) Facts {
 	}
 }
 
+// published is facts() for a version published at at, on 2026-12-24.
+func published(at time.Time) Facts {
+	f := facts()
+	f.Version.Published, f.Now = at, time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
+	return f
+}
+
 func compile(t *testing.T, when string) *Compiled {
 	t.Helper()
 	c, err := Compile(Rule{ID: "p/r", When: when, Effect: EffectDeny, Mode: ModeEnforce, Stages: []string{StageAdmission}})
@@ -48,6 +55,9 @@ func TestMatch(t *testing.T) {
 		{`version.purl.endsWith("@1.3.0")`, facts(), true},
 		{`now > timestamp("2026-01-01T00:00:00Z")`, facts(), true},
 		{`size(advisories) == 0`, facts(), true},
+		{`version.published == timestamp("1970-01-01T00:00:00Z")`, facts(), true}, // Unknown: CEL's zero timestamp.
+		{`now - version.published < duration("72h")`, published(time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)), true},
+		{`version.published < timestamp("2020-01-01T00:00:00Z")`, published(time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)), false},
 	}
 	for _, tt := range tests {
 		got, err := compile(t, tt.when).Match(tt.f)

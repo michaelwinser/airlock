@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -43,7 +45,7 @@ func newWhy(env Env) *cobra.Command {
 			if output == "json" {
 				return writeOut(env.Stdout, string(resp.Body))
 			}
-			return writeOut(env.Stdout, whyText(resp.JSON200))
+			return writeOut(env.Stdout, whyText(resp.JSON200, env.now()))
 		},
 	}
 	sf.register(cmd)
@@ -51,7 +53,7 @@ func newWhy(env Env) *cobra.Command {
 	return cmd
 }
 
-func whyText(w *gen.Why) string {
+func whyText(w *gen.Why, now time.Time) string {
 	var b bytes.Buffer
 	if w.Decision == nil {
 		fmt.Fprintf(&b, "%s has no decision: the control plane has not seen this version.\n"+
@@ -73,6 +75,32 @@ func whyText(w *gen.Why) string {
 		}
 		_ = tw.Flush()
 		b.WriteString("Enforce rules hide versions younger than their age from the package manager's metadata.\n")
+	}
+	b.WriteString(cooldownText(w, now))
+	return b.String()
+}
+
+// cooldownText says when the version was published and when it leaves
+// cooldown, or what lifted it.
+func cooldownText(w *gen.Why, now time.Time) string {
+	var b strings.Builder
+	if w.PublishedAt != nil {
+		fmt.Fprintf(&b, "Published %s.\n", w.PublishedAt.UTC().Format(time.RFC3339))
+	}
+	switch {
+	case w.CooldownLifted != nil && *w.CooldownLifted == gen.WhyCooldownLiftedApproved:
+		b.WriteString("Cooldown is lifted: an approver approved this version.\n")
+	case w.CooldownLifted != nil:
+		b.WriteString("Cooldown is lifted: a waiver of an age rule covers this version (airlockctl waiver list).\n")
+	case w.CooldownUntil == nil:
+		if w.PublishedAt == nil && slices.ContainsFunc(w.Cooldown, func(a gen.AgeRule) bool { return a.Mode == gen.AgeRuleModeEnforce }) {
+			b.WriteString("The publish time is not known yet; the engine reads it from the registry when it applies cooldown.\n")
+		}
+	case w.CooldownUntil.After(now):
+		fmt.Fprintf(&b, "In cooldown until %s (in %s). To use it sooner: airlockctl request %s --reason ...\n",
+			w.CooldownUntil.UTC().Format(time.RFC3339), w.CooldownUntil.Sub(now).Round(time.Minute), w.Purl)
+	default:
+		fmt.Fprintf(&b, "Out of cooldown since %s.\n", w.CooldownUntil.UTC().Format(time.RFC3339))
 	}
 	return b.String()
 }
