@@ -10,6 +10,7 @@ import (
 	gen "github.com/michaelwinser/airlock/api"
 	"github.com/michaelwinser/airlock/internal/cp/identity"
 	"github.com/michaelwinser/airlock/internal/cp/ledger"
+	"github.com/michaelwinser/airlock/internal/cp/policy"
 	"github.com/michaelwinser/airlock/internal/shared/obs"
 	"github.com/michaelwinser/airlock/internal/shared/secret"
 )
@@ -29,6 +30,7 @@ type Options struct {
 	Database   Database
 	Identity   identity.Service
 	Ledger     ledger.Service
+	Policy     policy.Service
 	Log        *slog.Logger
 	// Metrics registers the API's metrics; nil registers none.
 	Metrics prometheus.Registerer
@@ -42,6 +44,7 @@ type server struct {
 	db        Database
 	identity  identity.Service
 	ledger    ledger.Service
+	policy    policy.Service
 	log       *slog.Logger
 	events    *prometheus.CounterVec
 	anomalies *prometheus.CounterVec
@@ -53,7 +56,7 @@ var _ gen.StrictServerInterface = (*server)(nil)
 // Handler returns the /v1 API, authenticated.
 func Handler(opts Options) http.Handler {
 	p := problems{log: opts.Log}
-	s := &server{version: opts.Version, db: opts.Database, identity: opts.Identity, ledger: opts.Ledger, log: opts.Log, retention: opts.Retention}
+	s := &server{version: opts.Version, db: opts.Database, identity: opts.Identity, ledger: opts.Ledger, policy: opts.Policy, log: opts.Log, retention: opts.Retention}
 	s.events = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "airlock_cp_events_total",
 		Help: "Usage events received from edges, by what became of them: accepted, duplicate or rejected.",

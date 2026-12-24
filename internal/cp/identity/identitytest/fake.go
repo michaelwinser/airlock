@@ -5,6 +5,7 @@ package identitytest
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -265,4 +266,18 @@ func (f *Fake) UpdateSettings(_ context.Context, actor string, u identity.Settin
 		f.Actors = append(f.Actors, actor)
 	}
 	return f.settings, nil
+}
+
+// RegisteredPaths implements identity.Service.
+func (f *Fake) RegisteredPaths(context.Context) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []string{}
+	for path, p := range f.projects {
+		if p.RegisteredAt != nil {
+			out = append(out, path)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
 }

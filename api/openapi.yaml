@@ -267,6 +267,36 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/EdgeToken" }
         default: { $ref: "#/components/responses/Problem" }
+  /v1/dataplane/snapshot:
+    get:
+      operationId: getSnapshot
+      summary: The signed snapshot (edges only)
+      description: >-
+        The current snapshot in its signed envelope (DESIGN §8.2). Edges poll
+        it with If-None-Match set to the ETag they hold, and verify the
+        signature with the control plane's public key.
+      tags: [dataplane]
+      parameters:
+        - name: If-None-Match
+          in: header
+          description: The ETag of the snapshot the edge holds.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The snapshot.
+          headers:
+            ETag:
+              description: The revision, quoted.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SnapshotEnvelope" }
+        "304":
+          description: The edge holds the current revision.
+          headers:
+            ETag:
+              schema: { type: string }
+        default: { $ref: "#/components/responses/Problem" }
   /v1/dataplane/events:
     post:
       operationId: ingestEvents
@@ -592,6 +622,16 @@ components:
           type: object
           properties:
             require_registered_project: { type: boolean }
+    SnapshotEnvelope:
+      type: object
+      description: >-
+        A signed snapshot. snapshot is the airlock.snapshot/v1 document,
+        whose exact bytes the signature covers (internal/shared/snapshot).
+      required: [snapshot, key_id, signature]
+      properties:
+        snapshot: { type: object, additionalProperties: true }
+        key_id: { type: string, description: "The first 8 bytes of the signing public key's SHA-256, in hex." }
+        signature: { type: string, description: "ed25519: and the base64url signature of snapshot." }
     EdgeStatus:
       type: object
       required: [name]

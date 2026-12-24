@@ -7,6 +7,7 @@ package devcert
 
 import (
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
@@ -19,6 +20,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/michaelwinser/airlock/internal/shared/snapshot"
 )
 
 // File names written by Ensure.
@@ -69,6 +72,39 @@ func Ensure(dir string, hosts []string, now time.Time) (bool, error) {
 	// mount. Development key only.
 	if err := os.WriteFile(filepath.Join(dir, KeyFile), key, 0o644); err != nil { //nolint:gosec // G306: development-only key, read by a container user.
 		return false, fmt.Errorf("write %s: %w", KeyFile, err)
+	}
+	return true, nil
+}
+
+// Snapshot signing key files that EnsureSigningKey writes.
+const (
+	SigningKeyFile    = "snapshot-signing.key"
+	SigningPubKeyFile = "snapshot-signing.pub"
+)
+
+// EnsureSigningKey makes sure dir holds a snapshot signing key pair,
+// generating one if either half is missing. Keys do not expire; replacing
+// one makes edges refuse snapshots until they have the new public key.
+// It reports whether it generated.
+func EnsureSigningKey(dir string) (bool, error) {
+	_, errK := os.Stat(filepath.Join(dir, SigningKeyFile))
+	_, errP := os.Stat(filepath.Join(dir, SigningPubKeyFile))
+	if errK == nil && errP == nil {
+		return false, nil
+	}
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return false, fmt.Errorf("generate signing key: %w", err)
+	}
+	private, public, err := snapshot.EncodeKeys(key)
+	if err != nil {
+		return false, err //nolint:wrapcheck // Says what failed.
+	}
+	// 0644, like the TLS key: read by a container user. Development only.
+	for name, b := range map[string][]byte{SigningKeyFile: private, SigningPubKeyFile: public} {
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil { //nolint:gosec // G306: development-only key, read by a container user.
+			return false, fmt.Errorf("write %s: %w", name, err)
+		}
 	}
 	return true, nil
 }

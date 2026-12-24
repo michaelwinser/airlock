@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -66,4 +67,15 @@ func settings(require bool, updated pgtype.Timestamptz) identity.Settings {
 		out.UpdatedAt = &t
 	}
 	return out
+}
+
+// RegisteredPaths implements identity.Service. It sorts in Go: byte order
+// is what edges search, whatever the database's collation.
+func (s *Store) RegisteredPaths(ctx context.Context) ([]string, error) {
+	paths, err := query.New(s.pool).RegisteredPaths(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read registered projects: %w", err)
+	}
+	slices.Sort(paths)
+	return paths, nil
 }

@@ -31,12 +31,14 @@ import (
 	"github.com/michaelwinser/airlock/internal/cp/cpconfig"
 	identitystore "github.com/michaelwinser/airlock/internal/cp/identity/store"
 	ledgerstore "github.com/michaelwinser/airlock/internal/cp/ledger/store"
+	policystore "github.com/michaelwinser/airlock/internal/cp/policy/store"
 	"github.com/michaelwinser/airlock/internal/cp/postgres"
 	"github.com/michaelwinser/airlock/internal/shared/buildinfo"
 	"github.com/michaelwinser/airlock/internal/shared/clock"
 	"github.com/michaelwinser/airlock/internal/shared/config"
 	"github.com/michaelwinser/airlock/internal/shared/id"
 	"github.com/michaelwinser/airlock/internal/shared/obs"
+	"github.com/michaelwinser/airlock/internal/shared/snapshot"
 	"github.com/michaelwinser/airlock/migrations"
 )
 
@@ -56,6 +58,10 @@ type Options struct {
 // Run serves until ctx is done, then shuts down gracefully.
 func Run(ctx context.Context, opts Options) error {
 	cfg := opts.Config
+	signingKey, err := snapshot.LoadPrivateKey(cfg.Snapshot.SigningKeyFile)
+	if err != nil {
+		return fmt.Errorf("snapshot.signing_key_file: %w", err)
+	}
 	pool, err := postgres.Open(ctx, cfg.Database.URL, int32(cfg.Database.MaxConns)) //nolint:gosec // G115: Validate caps max_conns at 1000.
 	if err != nil {
 		return err //nolint:wrapcheck // Already says what failed.
@@ -72,7 +78,8 @@ func Run(ctx context.Context, opts Options) error {
 	mux := http.NewServeMux()
 	mux.Handle("/v1/", api.Handler(api.Options{
 		Version: buildinfo.Get().Version, AdminToken: cfg.Auth.AdminToken,
-		Database: database{pool}, Identity: idents, Ledger: ledgerstore.New(pool, opts.Clock, idents, catalogstore.New(pool)), Log: opts.Log,
+		Database: database{pool}, Identity: idents, Ledger: ledgerstore.New(pool, opts.Clock, idents, catalogstore.New(pool)),
+		Policy: policystore.New(pool, opts.Clock, idents, signingKey), Log: opts.Log,
 		Metrics: reg, Retention: retention(cfg.Ledger),
 	}))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {

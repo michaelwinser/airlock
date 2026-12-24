@@ -1,5 +1,5 @@
-// Command devcert writes the development CA and edge certificate into a
-// directory (default deploy/compose/.certs), regenerating them when missing
+// Command devcert writes the development CA, the edge certificate and
+// the snapshot signing key into a directory (default deploy/compose/.certs), regenerating them when missing
 // or near expiry. `make up` runs it.
 package main
 
@@ -22,5 +22,13 @@ func main() {
 	}
 	if made {
 		_, _ = fmt.Fprintf(os.Stderr, "devcert: wrote a new development CA and certificate to %s\n", *dir) // Informational.
+	}
+	made, err = devcert.EnsureSigningKey(*dir)
+	if err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, "devcert:", err) // Exiting anyway.
+		os.Exit(1)
+	}
+	if made {
+		_, _ = fmt.Fprintf(os.Stderr, "devcert: wrote a new snapshot signing key to %s\n", *dir) // Informational.
 	}
 }

@@ -55,6 +55,16 @@ can raise.
 
 ## Data plane
 
+`GET /v1/dataplane/snapshot` (edge tokens only) returns the signed snapshot
+(DESIGN §8.2). Its `ETag` is the quoted revision; send it back in
+`If-None-Match` and an unchanged snapshot is a 304 with no body. A new
+revision is issued only when the content changes: a project registered, a
+setting changed, or the signing key replaced. The body is
+`{"snapshot": {…}, "key_id": "…", "signature": "ed25519:…"}`, where the
+signature covers the exact bytes of `snapshot`; verify before parsing
+(`internal/shared/snapshot`). In M2 the snapshot carries the identity mode,
+`require_registered_project` and the sorted registered project paths.
+
 Edges call `POST /v1/dataplane/events` with their edge token
 (`airlockctl edge token`). The body's `schema` must be
 `airlock.events/v1`. Delivery is at least once and idempotent on each

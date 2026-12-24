@@ -34,3 +34,6 @@ LIMIT sqlc.arg(max_rows);
 
 -- name: ProjectsByIDs :many
 SELECT id, path, created_at, registered_at FROM identity.projects WHERE id = ANY(sqlc.arg(ids)::uuid[]);
+
+-- name: RegisteredPaths :many
+SELECT path FROM identity.projects WHERE registered_at IS NOT NULL;

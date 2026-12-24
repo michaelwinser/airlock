@@ -72,6 +72,7 @@ On `admin_listen`, labels from closed sets only (ARCH-OBS-2):
 | `tls.disabled` | `false` | Serve plain HTTP, for a control plane behind a TLS-terminating proxy. |
 | `database.url` | none (required) | PostgreSQL URL, such as `postgres://airlock:…@db:5432/airlock`. It holds a password: set it with `AIRLOCK_DATABASE_URL`, not in the file. Never logged. |
 | `database.max_conns` | `0` (pgx's default: the larger of 4 and the CPU count) | Connection pool size, at most 1000. |
+| `snapshot.signing_key_file` | none (required) | ed25519 private key (PEM, PKCS #8) that signs the snapshots edges pull. Create one with `openssl genpkey -algorithm ed25519 -out snapshot-signing.key` and give edges its public half (`openssl pkey -in snapshot-signing.key -pubout -out snapshot-signing.pub`). Keep it secret: anyone holding it can tell edges what to do. The dev stack's is in `deploy/compose/.certs/`, made by `make certs`. |
 | `ledger.hot` | `0` (forever) | How long raw usage events stay in PostgreSQL, such as `90d`. |
 | `ledger.archive` | `0` (forever) | How long archived raw events are kept. |
 | `ledger.daily` | `0` (forever) | How long daily rollups are kept. |

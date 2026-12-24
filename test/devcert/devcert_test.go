@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/michaelwinser/airlock/internal/shared/snapshot"
 	"github.com/michaelwinser/airlock/test/devcert"
 )
 
@@ -59,5 +60,25 @@ func TestEnsureWritesAVerifiableChainOnce(t *testing.T) {
 		if _, err := leaf.Verify(x509.VerifyOptions{DNSName: host, Roots: pool, CurrentTime: later}); err != nil {
 			t.Errorf("verify for %s: %v", host, err)
 		}
+	}
+}
+
+func TestEnsureSigningKeyOnce(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	made, err := devcert.EnsureSigningKey(dir)
+	if err != nil || !made {
+		t.Fatalf("first run: made %v, %v", made, err)
+	}
+	key, err := snapshot.LoadPrivateKey(filepath.Join(dir, devcert.SigningKeyFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, err := snapshot.LoadPublicKey(filepath.Join(dir, devcert.SigningPubKeyFile))
+	if err != nil || !pub.Equal(key.Public()) {
+		t.Fatalf("public key does not match: %v", err)
+	}
+	if made, err := devcert.EnsureSigningKey(dir); err != nil || made {
+		t.Errorf("second run: made %v, %v; want the key kept", made, err)
 	}
 }

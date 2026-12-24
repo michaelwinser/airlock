@@ -94,6 +94,9 @@ type Service interface {
 	ProjectByID(ctx context.Context, id string) (Project, error)
 	// ProjectByPath returns the project at path.
 	ProjectByPath(ctx context.Context, path string) (Project, error)
+	// RegisteredPaths returns the paths of every registered project, in
+	// byte order, for the snapshot.
+	RegisteredPaths(ctx context.Context) ([]string, error)
 	// Projects returns up to limit projects (at most MaxPage) whose paths
 	// sort after after, in path order.
 	Projects(ctx context.Context, after string, limit int) ([]Project, error)
