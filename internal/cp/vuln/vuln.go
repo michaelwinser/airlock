@@ -7,6 +7,7 @@
 package vuln
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -181,4 +182,71 @@ type FindingChange struct {
 	Finding
 	Change string // ChangeCreated, ChangeReopened or ChangeResolved
 	Reason string // for ChangeResolved: ReasonWithdrawn or ReasonNotAffected
+}
+
+// SeverityRank orders severities, unknown lowest; 0 for anything else.
+func SeverityRank(s string) int {
+	switch s {
+	case SeverityCritical:
+		return 4
+	case SeverityHigh:
+		return 3
+	case SeverityMedium:
+		return 2
+	case SeverityLow:
+		return 1
+	default:
+		return 0
+	}
+}
+
+// Report is a finding as reports show it.
+type Report struct {
+	Finding
+	State      string
+	FirstSeen  time.Time
+	ResolvedAt time.Time // zero while open
+	Reason     string    // why it was resolved
+	Advisory   AdvisorySummary
+	FixedIn    string // the lowest version that fixes it, if the advisory says
+}
+
+// AdvisorySummary is what reports show of an advisory.
+type AdvisorySummary struct {
+	ID        string
+	Summary   string
+	Severity  string
+	CVSS      *float64
+	Aliases   []string
+	Published time.Time
+	Modified  time.Time
+	Withdrawn time.Time
+}
+
+// Filter selects findings.
+type Filter struct {
+	// Scoped limits findings to VersionIDs (none, if it is empty).
+	Scoped     bool
+	VersionIDs []int64
+	Package    string   // a versionless package URL, or empty for any
+	Severity   string   // the lowest severity to include, or empty for all
+	States     []string // StateOpen, StateResolved; empty means open
+}
+
+// Page asks for one page: Cursor is the previous page's next cursor.
+type Page struct {
+	Cursor string
+	Limit  int
+}
+
+// ErrBadCursor is a cursor this module did not return.
+var ErrBadCursor = errors.New("cursor is not one this API returned")
+
+// Reports reads findings for people.
+type Reports interface {
+	// Findings returns findings, most severe first, then newest.
+	Findings(ctx context.Context, f Filter, p Page) (reports []Report, next string, err error)
+	// Advisory returns an advisory and all its findings, open first; ok
+	// is false if it is not stored.
+	Advisory(ctx context.Context, id string) (a AdvisorySummary, findings []Report, ok bool, err error)
 }

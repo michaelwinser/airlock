@@ -18,7 +18,9 @@ and per-user tokens come later (DESIGN §10).
 version), the ledger's retention settings in days (0 is forever) and up to
 50 edges, each with when its token last authenticated, to the minute. That
 is in practice when it last delivered events. Edges are left out while the
-database is unreachable.
+database is unreachable. It also lists background jobs by kind (queued, and
+dead: failed for the last time), and, unless `vuln.enabled` is off, the
+advisory count and each OSV feed's last sync and last error.
 
 ## Settings
 
@@ -53,6 +55,25 @@ Only artifact downloads that succeeded count (DESIGN §9, "As built in M2"),
 except for anomalies, which any shipped event with a project and a source
 IP can raise. In M2 edges ship package downloads only.
 
+## Vulnerabilities
+
+Findings are versions OSV advisories affect (DESIGN §6.8), kept current as
+advisories change and the catalog grows. With `vuln.enabled` off, these
+endpoints answer `bad-request`.
+
+- `GET /v1/findings`: findings, most severe first, then newest. Scope with
+  at most one of `?project=` (versions the project used), `?build=`
+  (versions the build fetched) and `?package=` (a versionless package URL);
+  none means org-wide. `?severity=` is the lowest to include (`critical`,
+  `high`, `medium`, `low`); `?state=` is `open` (the default), `resolved`
+  or `all`. Each has the advisory's summary, severity, CVSS score and
+  aliases, and `fixed_in`, the lowest version the advisory says fixes it.
+  A resolved finding says why: `withdrawn`, or `not_affected` when the
+  advisory no longer names the version.
+- `GET /v1/advisories/{advisory}`: one advisory by OSV ID, every version it
+  affects or affected, open first, and for each the projects that used it
+  (at most 100 each): "affected projects for advisory X".
+
 ## Data plane
 
 `GET /v1/dataplane/snapshot` (edge tokens only) returns the signed snapshot
@@ -82,8 +103,8 @@ page. `limit` is 1 to 500 (default 100). Cursors are opaque (ARCH-API-8).
 ## IDs
 
 IDs are ULIDs with a type prefix (ARCH-DATA-6): `prj_` for projects,
-`bld_` for builds, `edg_` for edges, `tok_` for tokens and `anm_` for
-anomalies. Wherever an endpoint takes a
+`bld_` for builds, `edg_` for edges, `tok_` for tokens, `anm_` for
+anomalies and `fnd_` for findings. Wherever an endpoint takes a
 project, it also takes the project's path, with `/` written as `%2F`; an
 edge is named by its name.
 

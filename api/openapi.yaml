@@ -322,6 +322,66 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/IngestResult" }
         default: { $ref: "#/components/responses/Problem" }
+  /v1/findings:
+    get:
+      operationId: listFindings
+      summary: Vulnerability findings
+      description: >-
+        Versions that advisories affect (FR-5.2), most severe first, then
+        newest: org-wide, or the versions one project or one build used, or
+        one package's. Open findings only unless state says otherwise.
+      tags: [vuln]
+      parameters:
+        - name: project
+          in: query
+          description: Only versions this project used, by ID (prj_…) or path.
+          schema: { type: string }
+        - name: build
+          in: query
+          description: Only versions this build fetched, by ID (bld_…) or identity (project~build).
+          schema: { type: string }
+        - name: package
+          in: query
+          description: Only this package, as a versionless package URL.
+          schema: { type: string }
+        - name: severity
+          in: query
+          description: The lowest severity to include.
+          schema: { type: string, enum: [critical, high, medium, low] }
+        - name: state
+          in: query
+          schema: { type: string, enum: [open, resolved, all], default: open }
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: A page of findings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FindingList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/advisories/{advisory}:
+    get:
+      operationId: getAdvisory
+      summary: An advisory, and who it affects
+      description: >-
+        The advisory, every version it affects or affected, and, for each
+        affected version, the projects that used it (FR-5.3): "affected
+        projects for advisory X".
+      tags: [vuln]
+      parameters:
+        - name: advisory
+          in: path
+          required: true
+          description: The advisory's OSV ID, such as GHSA-… or GO-2020-0015.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The advisory and what it affects.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdvisoryReport" }
+        default: { $ref: "#/components/responses/Problem" }
 components:
   parameters:
     ProjectRef:
@@ -398,6 +458,61 @@ components:
         next_cursor:
           type: string
           description: Pass as cursor for the next page; absent on the last page.
+    FindingList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Finding" }
+        next_cursor:
+          type: string
+          description: Pass as cursor for the next page; absent on the last page.
+    Finding:
+      type: object
+      required: [id, advisory, purl, version, state, first_seen_at]
+      properties:
+        id: { type: string, description: "fnd_ followed by a ULID." }
+        advisory: { $ref: "#/components/schemas/AdvisorySummary" }
+        purl: { type: string, description: "Versionless package URL." }
+        version: { type: string }
+        fixed_in: { type: string, description: "The lowest version the advisory says fixes it; absent if it names none." }
+        state: { type: string, enum: [open, resolved] }
+        first_seen_at: { type: string, format: date-time }
+        resolved_at: { type: string, format: date-time }
+        resolved_reason:
+          type: string
+          enum: [withdrawn, not_affected]
+          description: Why it was resolved; not_affected means the advisory no longer names the version.
+    AdvisorySummary:
+      type: object
+      required: [id, summary, severity, aliases]
+      properties:
+        id: { type: string }
+        summary: { type: string }
+        severity: { type: string, enum: [critical, high, medium, low, unknown] }
+        cvss_score: { type: number, description: "Highest CVSS base score; absent if none." }
+        aliases: { type: array, items: { type: string } }
+        published_at: { type: string, format: date-time }
+        modified_at: { type: string, format: date-time }
+        withdrawn_at: { type: string, format: date-time }
+    AdvisoryReport:
+      type: object
+      required: [advisory, affected]
+      properties:
+        advisory: { $ref: "#/components/schemas/AdvisorySummary" }
+        affected:
+          type: array
+          description: Open findings first, each with the projects that used the version (at most 100 per version).
+          items: { $ref: "#/components/schemas/AffectedVersion" }
+    AffectedVersion:
+      type: object
+      required: [finding, users]
+      properties:
+        finding: { $ref: "#/components/schemas/Finding" }
+        users:
+          type: array
+          items: { $ref: "#/components/schemas/Usage" }
     Usage:
       type: object
       description: One project's use of one version.

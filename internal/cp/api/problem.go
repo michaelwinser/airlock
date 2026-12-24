@@ -10,6 +10,7 @@ import (
 	gen "github.com/michaelwinser/airlock/api"
 	"github.com/michaelwinser/airlock/internal/cp/identity"
 	"github.com/michaelwinser/airlock/internal/cp/ledger"
+	"github.com/michaelwinser/airlock/internal/cp/vuln"
 	"github.com/michaelwinser/airlock/internal/shared/obs"
 )
 
@@ -49,7 +50,7 @@ func classify(err error) (kind, string) {
 		return kindForbidden, err.Error()
 	case errors.As(err, &bad):
 		return kindBadRequest, bad.Error()
-	case errors.Is(err, ledger.ErrTooLarge), errors.Is(err, ledger.ErrBadCursor):
+	case errors.Is(err, ledger.ErrTooLarge), errors.Is(err, ledger.ErrBadCursor), errors.Is(err, vuln.ErrBadCursor):
 		return kindBadRequest, err.Error()
 	case errors.Is(err, identity.ErrInvalid):
 		return kindBadRequest, err.Error()

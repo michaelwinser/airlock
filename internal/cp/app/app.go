@@ -104,7 +104,7 @@ func Run(ctx context.Context, opts Options) error {
 		Version: buildinfo.Get().Version, AdminToken: cfg.Auth.AdminToken,
 		Database: database{pool}, Identity: idents, Ledger: ledgerstore.New(pool, opts.Clock, idents, catalog),
 		Policy: policystore.New(pool, opts.Clock, idents, signingKey), Log: opts.Log,
-		Metrics: reg, Retention: retention(cfg.Ledger), Jobs: jobCounter{pool}, Vuln: vulns.feeds(),
+		Metrics: reg, Retention: retention(cfg.Ledger), Jobs: jobCounter{pool}, Vuln: vulns.feeds(), Reports: vulns.reports(),
 	}))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "ok\n") // Liveness only; nothing to do on a failed write.
@@ -200,6 +200,13 @@ func (v *vulnParts) kinds() []jobs.Kind {
 		return nil
 	}
 	return append([]jobs.Kind{v.syncer.Kind(v.every)}, v.matcher.Kinds()...)
+}
+
+func (v *vulnParts) reports() vuln.Reports {
+	if v == nil {
+		return nil
+	}
+	return v.match.Store
 }
 
 func (v *vulnParts) feeds() api.VulnFeeds {

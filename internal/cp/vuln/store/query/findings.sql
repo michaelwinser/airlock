@@ -34,3 +34,28 @@ RETURNING id, first_seen_at, (xmax = 0)::boolean AS created;
 UPDATE vuln.findings SET state = 'resolved', resolved_at = @now, resolved_reason = @reason, updated_at = @now
 WHERE id = @id AND state = 'open'
 RETURNING id;
+
+-- name: ListFindings :many
+-- Findings with their advisory, most severe first, then newest. Filters:
+-- scoped (only version_ids), package_purl ('' for any), min_rank (0 for
+-- any severity) and states. Keyset paging on (rank, first_seen_at, id).
+SELECT f.id, f.advisory_id, f.version_id, f.package_purl, f.version, f.state, f.first_seen_at, f.resolved_at, f.resolved_reason,
+       a.summary, a.severity, a.cvss_score, a.aliases, a.withdrawn, a.doc,
+       (CASE a.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END)::int AS rank
+FROM vuln.findings f JOIN vuln.advisories a ON a.id = f.advisory_id
+WHERE f.source = 'osv'
+  AND (NOT sqlc.arg(scoped)::boolean OR f.version_id = ANY(sqlc.arg(version_ids)::bigint[]))
+  AND (sqlc.arg(package_purl)::text = '' OR f.package_purl = sqlc.arg(package_purl)::text)
+  AND f.state = ANY(sqlc.arg(states)::text[])
+  AND (CASE a.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END) >= sqlc.arg(min_rank)::int
+  AND (sqlc.arg(first_page)::boolean OR
+       ((CASE a.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END), f.first_seen_at, f.id)
+         < (sqlc.arg(after_rank)::int, sqlc.arg(after_seen)::timestamptz, sqlc.arg(after_id)::uuid))
+ORDER BY rank DESC, f.first_seen_at DESC, f.id DESC
+LIMIT sqlc.arg(max_rows)::int;
+
+-- name: AdvisorySummary :one
+SELECT id, summary, severity, cvss_score, aliases, withdrawn, modified, published, doc FROM vuln.advisories WHERE id = @id;
+
+-- name: ResolvedFindingsByAdvisory :many
+SELECT * FROM vuln.findings WHERE advisory_id = @advisory_id AND source = @source AND state = 'resolved' ORDER BY resolved_at DESC;

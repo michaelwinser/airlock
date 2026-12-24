@@ -148,3 +148,51 @@ func TestNewVersionsAreMatched(t *testing.T) {
 	}
 	e.took("")
 }
+
+func TestReports(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	vs := e.seen("1.0.0", "1.1.0", "2.0.0")
+	e.publish("2.0.0", false)
+	if err := e.m.Versions(ctx, vs); err != nil {
+		t.Fatal(err)
+	}
+	all, next, err := e.vulns.Findings(ctx, vuln.Filter{}, vuln.Page{})
+	if err != nil || len(all) != 2 || next != "" || all[0].FixedIn != "2.0.0" || all[0].Advisory.ID != "T-1" {
+		t.Fatalf("org-wide: %+v %q %v", all, next, err)
+	}
+	first, next, err := e.vulns.Findings(ctx, vuln.Filter{}, vuln.Page{Limit: 1})
+	if err != nil || len(first) != 1 || next == "" {
+		t.Fatalf("page 1: %+v %q %v", first, next, err)
+	}
+	second, last, err := e.vulns.Findings(ctx, vuln.Filter{}, vuln.Page{Limit: 1, Cursor: next})
+	if err != nil || len(second) != 1 || last != "" || second[0].ID == first[0].ID {
+		t.Errorf("page 2: %+v %q %v", second, last, err)
+	}
+	if _, _, err := e.vulns.Findings(ctx, vuln.Filter{}, vuln.Page{Cursor: "garbage"}); err == nil {
+		t.Error("a bad cursor was accepted")
+	}
+	for name, tc := range map[string]struct {
+		f    vuln.Filter
+		want int
+	}{
+		"one version":       {vuln.Filter{Scoped: true, VersionIDs: []int64{vs[0].ID}}, 1},
+		"no versions":       {vuln.Filter{Scoped: true}, 0},
+		"package":           {vuln.Filter{Package: "pkg:npm/left-pad"}, 2},
+		"other package":     {vuln.Filter{Package: "pkg:npm/right-pad"}, 0},
+		"critical or worse": {vuln.Filter{Severity: vuln.SeverityCritical}, 0}, // T-1 has no severity: unknown.
+		"resolved only":     {vuln.Filter{States: []string{vuln.StateResolved}}, 0},
+	} {
+		got, _, err := e.vulns.Findings(ctx, tc.f, vuln.Page{})
+		if err != nil || len(got) != tc.want {
+			t.Errorf("%s: %d findings, want %d (%v)", name, len(got), tc.want, err)
+		}
+	}
+	a, findings, ok, err := e.vulns.Advisory(ctx, "T-1")
+	if err != nil || !ok || a.ID != "T-1" || len(findings) != 2 {
+		t.Errorf("advisory: %+v %d %v %v", a, len(findings), ok, err)
+	}
+	if _, _, ok, err := e.vulns.Advisory(ctx, "NOPE"); ok || err != nil {
+		t.Errorf("unknown advisory: %v %v", ok, err)
+	}
+}

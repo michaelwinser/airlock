@@ -13,7 +13,7 @@ All new code is Go. Airlock is MIT-licensed. The engine is GPL-3.0 and is used o
 
 ## Current state
 
-**M0, M1 (edge gateway with asserted identity) and M2 (control plane and usage ledger, accepted 2026-12-23) are done and accepted; M3 (native vulnerability reporting) is next.** See [docs/ROADMAP.md](docs/ROADMAP.md). Everything in "Commands" works. The stack runs the engine behind `airlock-edge` (`https://localhost:8443`, development CA in `deploy/compose/.certs/`) and `airlock-cp` (`https://localhost:8444`, API in [docs/api.md](docs/api.md); `airlockctl status`, `project`, `edge`, `package users`, `usage`, `build`, `anomaly`, `settings`). The edge ships usage events to the control plane (`internal/edge/shipper`) and decides from a signed snapshot it pulls from it (`internal/edge/snapsync`).
+**M0, M1 (edge gateway with asserted identity) and M2 (control plane and usage ledger, accepted 2026-12-23) are done and accepted; M3 (native vulnerability reporting) is next.** See [docs/ROADMAP.md](docs/ROADMAP.md). Everything in "Commands" works. The stack runs the engine behind `airlock-edge` (`https://localhost:8443`, development CA in `deploy/compose/.certs/`) and `airlock-cp` (`https://localhost:8444`, API in [docs/api.md](docs/api.md); `airlockctl status`, `project`, `edge`, `package users`, `usage`, `build`, `anomaly`, `settings`, `vulns`, `advisory`). The edge ships usage events to the control plane (`internal/edge/shipper`) and decides from a signed snapshot it pulls from it (`internal/edge/snapsync`).
 
 ## Read before you change anything
 
