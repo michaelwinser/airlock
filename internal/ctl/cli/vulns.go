@@ -110,7 +110,7 @@ func findingRow(f gen.Finding, short bool) []string {
 	if f.FixedIn != nil {
 		fixed = *f.FixedIn
 	}
-	summary := f.Advisory.Summary
+	summary := f.Summary
 	if short && len(summary) > 60 {
 		summary = summary[:57] + "..."
 	}

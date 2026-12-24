@@ -108,6 +108,17 @@ func TestMerge(t *testing.T) {
 		t.Errorf("all withdrawn: reason %q", got.Reason)
 	}
 
+	// The summary of the vulnerability: another member's own, where the
+	// advisory shown has only one made from its details.
+	pysec := lower
+	pysec.Advisory.ID, pysec.Advisory.Severity, pysec.Advisory.Summary, pysec.Advisory.Untitled = "PYSEC-1", vuln.SeverityCritical, "X is a library.", true
+	if got := vuln.Merge("g1", []vuln.Report{pysec, lower}); got.Advisory.ID != "PYSEC-1" || got.Summary != "Buffer overflow in SmallVec::insert_many" {
+		t.Errorf("untitled: Merge shows %s, summary %q", got.Advisory.ID, got.Summary)
+	}
+	if got := vuln.Merge("g1", []vuln.Report{pysec}); got.Summary != "X is a library." {
+		t.Errorf("untitled alone: summary %q", got.Summary)
+	}
+
 	// One member: as it was, with its aliases.
 	if got := vuln.Merge("f1", []vuln.Report{rustsec}); got.Advisory.ID != "RUSTSEC-2021-0003" || !slices.Equal(got.AlsoKnownAs, []string{"CVE-2021-25900", "GHSA-43w2-9j62-hq99"}) {
 		t.Errorf("single: Merge = %+v", got)
@@ -119,6 +130,7 @@ func TestCompareAdvisories(t *testing.T) {
 	score := 5.0
 	in := []vuln.AdvisorySummary{
 		{ID: "PYSEC-1", Severity: vuln.SeverityHigh},
+		{ID: "PYSEC-0", Severity: vuln.SeverityHigh, Summary: "from details", Untitled: true},
 		{ID: "GHSA-2", Severity: vuln.SeverityHigh, Summary: "s"},
 		{ID: "GHSA-3", Severity: vuln.SeverityHigh, Summary: "s", CVSS: &score},
 		{ID: "GHSA-1", Severity: vuln.SeverityHigh, Summary: "s"},
@@ -129,7 +141,7 @@ func TestCompareAdvisories(t *testing.T) {
 	for _, a := range in {
 		got = append(got, a.ID)
 	}
-	if want := []string{"GO-1", "GHSA-3", "GHSA-1", "GHSA-2", "PYSEC-1"}; !slices.Equal(got, want) {
+	if want := []string{"GO-1", "GHSA-3", "GHSA-1", "GHSA-2", "PYSEC-0", "PYSEC-1"}; !slices.Equal(got, want) {
 		t.Errorf("order %v, want %v", got, want)
 	}
 }

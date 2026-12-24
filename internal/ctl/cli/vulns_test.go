@@ -8,7 +8,7 @@ import (
 )
 
 const finding = `{"id":"fnd_1","advisory":{"id":"GO-2020-0015","summary":"Infinite loop when decoding some inputs in golang.org/x/text","severity":"high","aliases":["CVE-2020-14040"]},
-	"also_known_as":["CVE-2020-14040","GHSA-5rcv-m4m3-hfh7"],"purl":"pkg:golang/golang.org/x/text","version":"v0.0.0-20170915032832-14c0d48ead0c","fixed_in":"v0.3.3","state":"open","first_seen_at":"2026-12-23T12:00:00Z"}`
+	"summary":"Infinite loop when decoding some inputs in golang.org/x/text","also_known_as":["CVE-2020-14040","GHSA-5rcv-m4m3-hfh7"],"purl":"pkg:golang/golang.org/x/text","version":"v0.0.0-20170915032832-14c0d48ead0c","fixed_in":"v0.3.3","state":"open","first_seen_at":"2026-12-23T12:00:00Z"}`
 
 func TestVulnsCommands(t *testing.T) {
 	t.Parallel()

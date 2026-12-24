@@ -481,10 +481,16 @@ components:
         is the most severe of them that is still open, and also_known_as
         lists the other IDs. The finding is open while any of them affects
         the version.
-      required: [id, advisory, also_known_as, purl, version, state, first_seen_at]
+      required: [id, advisory, summary, also_known_as, purl, version, state, first_seen_at]
       properties:
         id: { type: string, description: "fnd_ followed by a ULID." }
         advisory: { $ref: "#/components/schemas/AdvisorySummary" }
+        summary:
+          type: string
+          description: >-
+            What the vulnerability is: advisory's own summary or, where it has
+            none, that of another advisory of the same vulnerability; failing
+            both, advisory.summary (made from its details).
         also_known_as:
           type: array
           items: { type: string }
@@ -516,7 +522,11 @@ components:
       required: [id, summary, severity, aliases]
       properties:
         id: { type: string }
-        summary: { type: string }
+        summary:
+          type: string
+          description: >-
+            The advisory's summary or, if it has none, the first sentence of
+            its details (at most 160 characters); empty if it has neither.
         severity: { type: string, enum: [critical, high, medium, low, unknown] }
         cvss_score: { type: number, description: "Highest CVSS base score; absent if none." }
         aliases: { type: array, items: { type: string } }

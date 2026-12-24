@@ -57,7 +57,8 @@ func Group(members []Member) map[string]string {
 // version. The primary advisory, whose summary and severity the report
 // shows, is the best of the open members (all members, if none is open):
 // the most severe, then one with a summary, then one with a CVSS score,
-// then the lowest ID. AlsoKnownAs lists every other ID the members name.
+// then the lowest ID. Summary is its own summary or, if it has none,
+// another member's. AlsoKnownAs lists every other ID the members name.
 // The group is open if any member is; resolved, it was withdrawn only if
 // every member was.
 func Merge(groupID string, members []Report) Report {
@@ -70,6 +71,15 @@ func Merge(groupID string, members []Report) Report {
 	})
 	r := ms[0]
 	r.ID = groupID
+	r.Summary = r.Advisory.Summary
+	if r.Advisory.Untitled || r.Summary == "" {
+		for _, m := range ms {
+			if !m.Advisory.Untitled && m.Advisory.Summary != "" {
+				r.Summary = m.Advisory.Summary
+				break
+			}
+		}
+	}
 	ids := map[string]bool{}
 	withdrawn := true
 	for _, m := range ms {
@@ -102,15 +112,28 @@ func Merge(groupID string, members []Report) Report {
 }
 
 // CompareAdvisories orders advisories best first, for choosing the one a
-// group shows: the most severe, then one with a summary, then one with a
-// CVSS score, then the lowest ID.
+// group shows: the most severe, then one with a summary of its own (over one
+// made from its details), then one with a CVSS score, then the lowest ID.
 func CompareAdvisories(a, b AdvisorySummary) int {
 	return cmp.Or(
 		-cmp.Compare(SeverityRank(a.Severity), SeverityRank(b.Severity)),
-		-cmp.Compare(has(a.Summary != ""), has(b.Summary != "")),
+		-cmp.Compare(titled(a), titled(b)),
 		-cmp.Compare(has(a.CVSS != nil), has(b.CVSS != nil)),
 		cmp.Compare(a.ID, b.ID),
 	)
+}
+
+// titled ranks an advisory's own summary over one made from its details,
+// and that over none.
+func titled(a AdvisorySummary) int {
+	switch {
+	case a.Summary == "":
+		return 0
+	case a.Untitled:
+		return 1
+	default:
+		return 2
+	}
 }
 
 func rankState(s string) int { return has(s == StateOpen) }

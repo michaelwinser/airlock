@@ -178,8 +178,10 @@ type AdvisorySummary struct {
 	ModifiedAt  *time.Time              `json:"modified_at,omitempty"`
 	PublishedAt *time.Time              `json:"published_at,omitempty"`
 	Severity    AdvisorySummarySeverity `json:"severity"`
-	Summary     string                  `json:"summary"`
-	WithdrawnAt *time.Time              `json:"withdrawn_at,omitempty"`
+
+	// Summary The advisory's summary or, if it has none, the first sentence of its details (at most 160 characters); empty if it has neither.
+	Summary     string     `json:"summary"`
+	WithdrawnAt *time.Time `json:"withdrawn_at,omitempty"`
 }
 
 // AdvisorySummarySeverity defines model for AdvisorySummary.Severity.
@@ -377,7 +379,10 @@ type Finding struct {
 	// ResolvedReason Why it was resolved; not_affected means the advisory no longer names the version.
 	ResolvedReason *FindingResolvedReason `json:"resolved_reason,omitempty"`
 	State          FindingState           `json:"state"`
-	Version        string                 `json:"version"`
+
+	// Summary What the vulnerability is: advisory's own summary or, where it has none, that of another advisory of the same vulnerability; failing both, advisory.summary (made from its details).
+	Summary string `json:"summary"`
+	Version string `json:"version"`
 }
 
 // FindingResolvedReason Why it was resolved; not_affected means the advisory no longer names the version.

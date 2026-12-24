@@ -175,12 +175,7 @@ func report(fid pgtype.UUID, versionID int64, pkg, version, state string, first,
 	}
 }
 
-func summary(a vuln.Advisory) vuln.AdvisorySummary {
-	return vuln.AdvisorySummary{
-		ID: a.ID, Summary: a.Summary, Severity: a.Severity, CVSS: a.CVSS, Aliases: a.Aliases,
-		Published: a.Published, Modified: a.Modified, Withdrawn: a.Withdrawn,
-	}
-}
+func summary(a vuln.Advisory) vuln.AdvisorySummary { return a.Summarize() }
 
 func encodeCursor(rank int32, seen time.Time, fid pgtype.UUID) string {
 	raw := strconv.Itoa(int(rank)) + "|" + strconv.FormatInt(seen.UnixNano(), 10) + "|" + postgres.ULID(fid)

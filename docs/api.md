@@ -70,7 +70,10 @@ these endpoints answer `bad-request`.
   (versions the build fetched) and `?package=` (a versionless package URL);
   none means org-wide. `?severity=` is the lowest to include (`critical`,
   `high`, `medium`, `low`); `?state=` is `open` (the default), `resolved`
-  or `all`. Each has the advisory's summary, severity, CVSS score and
+  or `all`. Each has a `summary` of the vulnerability (the advisory's own;
+  where it has none, as some PyPI advisories do, another advisory's of the
+  same vulnerability, or else the first sentence of its details), and the
+  advisory's summary, severity, CVSS score and
   aliases, and `fixed_in`, the lowest version the advisory says fixes it.
   A resolved finding says why: `withdrawn`, or `not_affected` when the
   advisory no longer names the version.
