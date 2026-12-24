@@ -154,3 +154,33 @@ func TestWhy(t *testing.T) {
 		t.Errorf("unseen: %d\n%s", got.code, got.stdout)
 	}
 }
+
+func TestPolicyDryRun(t *testing.T) {
+	t.Parallel()
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"policy":"starter","versions":12,"total":2,"truncated":false,"changes":[
+		  {"purl":"pkg:npm/evil@1.0.0","before":{"state":"allowed","shadow_state":"allowed","matches":[]},
+		   "after":{"state":"denied","shadow_state":"denied","matches":[{"rule":"starter/deny-malware","mode":"enforce","effect":"deny","evidence":["MAL-1"]}]},
+		   "projects":["team-a/api","team-b/web"]},
+		  {"purl":"pkg:pypi/crit@2.0","before":{"state":"allowed","shadow_state":"allowed","matches":[]},
+		   "after":{"state":"allowed","shadow_state":"denied","matches":[{"rule":"starter/deny-critical","mode":"monitor","effect":"deny","evidence":["GHSA-1"]}]},
+		   "projects":[]}]}`)
+	}))
+	t.Cleanup(srv.Close)
+	path := filepath.Join(t.TempDir(), "p.yaml")
+	if err := os.WriteFile(path, []byte("apiVersion: airlock/v1\nkind: Policy\nmetadata:\n  name: starter\nspec:\n  rules: []\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := airlockctl(t, map[string]string{"AIRLOCK_SERVER": srv.URL, "AIRLOCK_TOKEN": testToken}, "policy", "dry-run", path)
+	want := "policy starter would change 2 of 12 catalog versions\n\n" +
+		"VERSION             NOW      AFTER                      RULES                            PROJECTS (30 DAYS)\n" +
+		"pkg:npm/evil@1.0.0  allowed  denied                     starter/deny-malware (enforce)   team-a/api, team-b/web\n" +
+		"pkg:pypi/crit@2.0   allowed  allowed (monitor: denied)  starter/deny-critical (monitor)  -\n"
+	if got.code != 0 || got.stdout != want || !strings.Contains(body, `"name":"starter"`) {
+		t.Errorf("dry-run: exit %d\n%s\nwant\n%s\nbody %s", got.code, got.stdout, want, body)
+	}
+}

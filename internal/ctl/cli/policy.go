@@ -24,7 +24,7 @@ func newPolicy(env Env) *cobra.Command {
 		Long: "policy manages the org-wide policy documents edges enforce (DESIGN §7.4). A document is YAML;\n" +
 			"deploy/examples/policy/starter.yaml is a starting point. Every document applied is in force.",
 	}
-	cmd.AddCommand(newPolicyApply(env), newPolicyList(env), newPolicyGet(env), newPolicyDelete(env), newPolicyDiff(env))
+	cmd.AddCommand(newPolicyApply(env), newPolicyList(env), newPolicyGet(env), newPolicyDelete(env), newPolicyDiff(env), newPolicyDryRun(env))
 	return cmd
 }
 

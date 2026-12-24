@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -114,4 +115,30 @@ func TestWhy(t *testing.T) {
 	if unseen.Decision != nil || unseen.Snapshot != nil || unseen.History == nil || unseen.Cooldown == nil {
 		t.Errorf("unseen: %+v", unseen)
 	}
+}
+
+type fakeDryRun struct{ got policy.Document }
+
+func (f *fakeDryRun) DryRun(_ context.Context, doc policy.Document) (policy.DryRun, error) {
+	f.got = doc
+	return policy.DryRun{Policy: doc.Name, Versions: 3, Total: 1, Changes: []policy.Change{{
+		PURL: "pkg:npm/evil@1.0.0", Before: rules.Outcome{State: "allowed", Shadow: "allowed"},
+		After: rules.Outcome{State: "denied", Shadow: "denied", Matches: []rules.Match{{Rule: "p/x", Mode: "enforce", Effect: "deny", Evidence: []string{"MAL-1"}}}},
+	}}}, nil
+}
+
+func TestDryRunPolicy(t *testing.T) {
+	t.Parallel()
+	dr := &fakeDryRun{}
+	h := api.Handler(api.Options{
+		Version: "v-test", AdminToken: secret.New(token), Database: fakeDB{version: 14}, Identity: &identitytest.Fake{},
+		Policy: &policytest.Fake{}, DryRun: dr, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	src := `{"name":"cand","source":"apiVersion: airlock/v1\nkind: Policy\nspec:\n  rules:\n    - {name: x, when: 'true', effect: deny, mode: enforce}\n"}`
+	got := decode[gen.PolicyDryRun](t, send(t, h, http.MethodPost, "/v1/policies:dryRun", src), 200)
+	if got.Policy != "cand" || got.Total != 1 || len(got.Changes) != 1 || got.Changes[0].After.State != "denied" || got.Changes[0].Projects == nil || dr.got.Name != "cand" {
+		t.Errorf("dry run: %+v", got)
+	}
+	bad := `{"name":"cand","source":"apiVersion: airlock/v1\nkind: Policy\nspec:\n  rules:\n    - {name: x, when: 'nope(', effect: deny}\n"}`
+	decode[gen.Problem](t, send(t, h, http.MethodPost, "/v1/policies:dryRun", bad), 400)
 }

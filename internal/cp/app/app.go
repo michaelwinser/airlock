@@ -36,6 +36,7 @@ import (
 	identitystore "github.com/michaelwinser/airlock/internal/cp/identity/store"
 	"github.com/michaelwinser/airlock/internal/cp/jobs"
 	ledgerstore "github.com/michaelwinser/airlock/internal/cp/ledger/store"
+	"github.com/michaelwinser/airlock/internal/cp/policy"
 	"github.com/michaelwinser/airlock/internal/cp/policy/decide"
 	"github.com/michaelwinser/airlock/internal/cp/policy/index"
 	policystore "github.com/michaelwinser/airlock/internal/cp/policy/store"
@@ -134,11 +135,12 @@ func Run(ctx context.Context, opts Options) error {
 	if err != nil {
 		return fmt.Errorf("jobs: %w", err)
 	}
+	ledgers := ledgerstore.New(pool, opts.Clock, idents, catalog)
 	mux := http.NewServeMux()
 	mux.Handle("/v1/", api.Handler(api.Options{
 		Version: buildinfo.Get().Version, AdminToken: cfg.Auth.AdminToken,
-		Database: database{pool}, Identity: idents, Ledger: ledgerstore.New(pool, opts.Clock, idents, catalog),
-		Policy: policies, Log: opts.Log,
+		Database: database{pool}, Identity: idents, Ledger: ledgers,
+		Policy: policies, DryRun: dryRunner{decider, ledgers}, Log: opts.Log,
 		Metrics: reg, Retention: retention(cfg.Ledger), Jobs: jobCounter{pool}, Vuln: vulns.feeds(), Reports: vulns.reports(),
 	}))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -413,4 +415,15 @@ func retention(r cpconfig.Ledger) gen.Retention {
 		HotDays: days(r.Hot), ArchiveDays: days(r.Archive), DailyDays: days(r.Daily),
 		BuildsDays: days(r.Builds), SummaryDays: days(r.Summary),
 	}
+}
+
+// dryRunner evaluates candidate policies with the decider and the
+// ledger's users.
+type dryRunner struct {
+	decider *decide.Decider
+	users   decide.Users
+}
+
+func (d dryRunner) DryRun(ctx context.Context, candidate policy.Document) (policy.DryRun, error) {
+	return d.decider.DryRun(ctx, candidate, d.users) //nolint:wrapcheck // Says what failed.
 }

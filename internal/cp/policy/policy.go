@@ -115,6 +115,35 @@ type Why struct {
 	Cooldown []AgeRule
 }
 
+// DryRun is what applying a candidate policy would change: every catalog
+// version whose state or shadow state would differ (DESIGN §7.4).
+type DryRun struct {
+	Policy    string // the candidate's name
+	Versions  int    // catalog versions evaluated
+	Changes   []Change
+	Truncated bool // more changed than MaxDryRunChanges; Total counts them all
+	Total     int
+}
+
+// MaxDryRunChanges caps the changes a dry run lists.
+const MaxDryRunChanges = 1000
+
+// Change is one version a candidate policy would decide differently.
+type Change struct {
+	VersionID     int64
+	Package       string // versionless package URL
+	Version       string
+	PURL          string // versioned
+	Before, After rules.Outcome
+	// Projects used the version in the last 30 days (UsageWindow), most
+	// recent first.
+	Projects []string
+}
+
+// UsageWindow is how far back a dry run looks for projects that used a
+// version.
+const UsageWindow = 30 * 24 * time.Hour
+
 // AgeRule is a require: {age} rule that applies to a version.
 type AgeRule struct {
 	Rule string
