@@ -509,3 +509,37 @@ func count(t *testing.T, reg *prometheus.Registry, eco string, o gateway.Outcome
 	t.Fatalf("no series ecosystem=%q outcome=%q", eco, o)
 	return 0
 }
+
+// registered is a ProjectCheck that refuses every project but its own.
+type registered map[string]bool
+
+func (r registered) Unregistered(project string) bool { return !r[project] }
+
+func TestUnregisteredProjectIsRefused(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, func(o *gateway.Options) {
+		o.Projects = registered{"team-a/api": true}
+		o.AllowAnonymous = true
+	})
+	if resp, _ := h.do(t, http.MethodGet, "/npm/left-pad", basic("team-a/api~b1")); resp.StatusCode != 200 {
+		t.Errorf("registered project: status %d, want 200", resp.StatusCode)
+	}
+	resp, body := h.do(t, http.MethodGet, "/pypi/simple/six/", basic("team-a/apu~b1"))
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("typo: status %d, want 403", resp.StatusCode)
+	}
+	checkContains(t, body, []string{`project "team-a/apu" is not registered`, "airlockctl project create team-a/apu", "request req-", helpURL})
+	if len(h.engine.requests()) != 1 {
+		t.Errorf("the refused request reached the engine")
+	}
+	if recs := h.log.recs; recs[1].Outcome != gateway.OutcomeUnregistered || recs[1].Project != "team-a/apu" || recs[1].Status != 403 {
+		t.Errorf("refusal record %+v", recs[1])
+	}
+	// npm shows the JSON error field of a 403, as for other refusals.
+	_, npm := h.do(t, http.MethodGet, "/npm/left-pad", auth("Bearer typo/api"))
+	checkContains(t, npm, []string{`"error":"airlock: project \"typo/api\" is not registered`})
+	// Anonymous requests have no project to check.
+	if resp, _ := h.do(t, http.MethodGet, "/npm/left-pad", nil); resp.StatusCode != 200 {
+		t.Errorf("anonymous: status %d, want 200", resp.StatusCode)
+	}
+}

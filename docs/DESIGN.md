@@ -147,6 +147,7 @@ The edge runs as a sidecar to the engine, in the same pod or host. Its subsystem
 - Verifies the ed25519 signature. Rejects snapshots that are older or unsigned.
 - Renders the engine config, validates it with the engine's own `--check` or config compare, writes it atomically, and runs `proxy reload`.
 - Keeps the last good snapshot on disk, so it can start with the control plane down (NFR-2).
+- *As built in M2* (`internal/edge/snapsync`, not `sync`, which would shadow the standard library): polls every 10 s (`snapshot.interval`) with `If-None-Match`, verifies, refuses older revisions and same-revision changes, and keeps the envelope atomically at `snapshot.path`. There is nothing to render into the engine yet. Before the edge has ever had a snapshot, nothing in it applies: `requireRegisteredProject` is off by default, and no edge has been told otherwise. The gateway refuses an unregistered project with 403 `unregistered_project`, naming the project and `airlockctl project create`.
 
 **shipper**
 

@@ -33,8 +33,8 @@ const (
 	HeaderEngineRequest = "X-Request-Id"
 )
 
-// Options configures a Gateway. All fields except AllowAnonymous are
-// required.
+// Options configures a Gateway. All fields except AllowAnonymous and
+// Projects are required.
 type Options struct {
 	Engine    *url.URL          // the engine's internal base URL
 	Transport http.RoundTripper // toward the engine, with timeouts set
@@ -43,6 +43,9 @@ type Options struct {
 	// (ARCH-CFG-2). Invalid credentials are refused either way.
 	AllowAnonymous bool
 	HelpURL        string // linked from every refusal
+	// Projects, if set, says which projects to refuse because they are not
+	// registered (identity.requireRegisteredProject, from the snapshot).
+	Projects ProjectCheck
 	// Classifiers say what each request fetched, for the request log
 	// (classify/builtin.Registry).
 	Classifiers classify.Registry
@@ -53,10 +56,18 @@ type Options struct {
 	Metrics     prometheus.Registerer
 }
 
+// ProjectCheck says whether a project must be refused as unregistered. It
+// answers from local state: the request path never waits on the control
+// plane (ARCH-PLANE-1).
+type ProjectCheck interface {
+	Unregistered(project string) bool
+}
+
 // Gateway is the edge's http.Handler for package clients.
 type Gateway struct {
 	proxy          *httputil.ReverseProxy
 	allowAnonymous bool
+	projects       ProjectCheck
 	helpURL        string
 	classifiers    classify.Registry
 	requests       RecordSink
@@ -71,7 +82,7 @@ func New(opts Options) (*Gateway, error) {
 	switch {
 	case opts.Engine == nil, opts.Transport == nil, opts.Requests == nil, opts.Log == nil,
 		opts.Clock == nil, opts.IDs == nil, opts.Metrics == nil, opts.HelpURL == "", opts.Classifiers == nil:
-		return nil, errors.New("gateway: every option except AllowAnonymous is required")
+		return nil, errors.New("gateway: every option except AllowAnonymous and Projects is required")
 	}
 	m, err := newMetrics(opts.Metrics)
 	if err != nil {
@@ -79,6 +90,7 @@ func New(opts Options) (*Gateway, error) {
 	}
 	g := &Gateway{
 		allowAnonymous: opts.AllowAnonymous,
+		projects:       opts.Projects,
 		helpURL:        opts.HelpURL,
 		classifiers:    opts.Classifiers,
 		requests:       opts.Requests,
@@ -180,6 +192,11 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, st *reqState) (i
 		}
 		g.refuse(w, st.outcome, st.id, st.eco, err.Error())
 		return identity.Identity{}, false
+	}
+	if !anonymous && g.projects != nil && g.projects.Unregistered(who.Project) {
+		st.outcome = OutcomeUnregistered
+		g.refuse(w, st.outcome, st.id, st.eco, who.Project)
+		return who, false
 	}
 
 	out := r.Clone(context.WithValue(r.Context(), ctxKey{}, st))

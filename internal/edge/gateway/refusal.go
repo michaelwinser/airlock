@@ -13,10 +13,11 @@ type Outcome string
 
 // Outcomes.
 const (
-	OutcomeForwarded       Outcome = "forwarded"        // sent to the engine
-	OutcomeNoIdentity      Outcome = "no_identity"      // 401: no credential
-	OutcomeInvalidIdentity Outcome = "invalid_identity" // 401: credential present but not a valid identity
-	OutcomeNotFound        Outcome = "not_found"        // 404: path outside the allowlist
+	OutcomeForwarded       Outcome = "forwarded"            // sent to the engine
+	OutcomeNoIdentity      Outcome = "no_identity"          // 401: no credential
+	OutcomeInvalidIdentity Outcome = "invalid_identity"     // 401: credential present but not a valid identity
+	OutcomeUnregistered    Outcome = "unregistered_project" // 403: project not registered, and registration is required
+	OutcomeNotFound        Outcome = "not_found"            // 404: path outside the allowlist
 	OutcomeMethod          Outcome = "method_not_allowed"
 	OutcomeUpstreamError   Outcome = "upstream_error" // 502: engine unreachable or malformed
 	OutcomeClientClosed    Outcome = "client_closed"  // client went away; nothing written
@@ -50,6 +51,11 @@ var refusals = map[Outcome]refusal{
 		status: http.StatusUnauthorized,
 		reason: "the identity in this request's credentials is not valid: {detail}",
 		next:   "use <project> or <project>~<build>, for example payments-api~build-123. Print the configuration with: airlockctl setup {ecosystem} --project <project>",
+	},
+	OutcomeUnregistered: {
+		status: http.StatusForbidden,
+		reason: "project \"{detail}\" is not registered, and this airlock accepts only registered projects",
+		next:   "check the project name in the client's credentials for a typo. If it is a new project, register it with: airlockctl project create {detail}",
 	},
 	OutcomeNotFound: {
 		status: http.StatusNotFound,
@@ -86,9 +92,9 @@ func (g *Gateway) refuse(w http.ResponseWriter, outcome Outcome, requestID, eco,
 	if eco == "" {
 		eco = "<ecosystem>"
 	}
+	next := strings.ReplaceAll(strings.ReplaceAll(rf.next, "{ecosystem}", eco), "{detail}", detail)
 	msg := fmt.Sprintf("airlock: %s (request %s). Next: %s. Help: %s",
-		strings.ReplaceAll(rf.reason, "{detail}", detail), requestID,
-		strings.ReplaceAll(rf.next, "{ecosystem}", eco), g.helpURL)
+		strings.ReplaceAll(rf.reason, "{detail}", detail), requestID, next, g.helpURL)
 
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")

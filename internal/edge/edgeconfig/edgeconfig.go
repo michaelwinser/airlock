@@ -28,6 +28,7 @@ type Config struct {
 	// nothing: requests are only in the request log.
 	ControlPlane ControlPlane `yaml:"control_plane"`
 	Spool        Spool        `yaml:"spool"`
+	Snapshot     Snapshot     `yaml:"snapshot"`
 	// HelpURL is linked from every refusal a client sees.
 	HelpURL string `yaml:"help_url"`
 }
@@ -63,6 +64,19 @@ type ControlPlane struct {
 	// CAFile adds a CA to the system roots for the control plane's
 	// certificate.
 	CAFile string `yaml:"ca_file"`
+	// SnapshotPublicKeyFile is the control plane's snapshot signing public
+	// key (PEM). Snapshots it does not verify are refused.
+	SnapshotPublicKeyFile string `yaml:"snapshot_public_key_file"`
+}
+
+// Snapshot is how the edge keeps the control plane's snapshot.
+type Snapshot struct {
+	// Path keeps the last good snapshot, so the edge starts with the
+	// control plane down.
+	Path string `yaml:"path"`
+	// Interval is the time between polls. Settings reach the edge within
+	// about this long.
+	Interval config.Duration `yaml:"interval"`
 }
 
 // Spool is the edge's durable outbox for usage events.
@@ -96,6 +110,7 @@ func Default() Config {
 		},
 		RequestLog: RequestLog{Path: "-"},
 		Spool:      Spool{Dir: "/var/lib/airlock/spool", MaxBytes: 1 << 30},
+		Snapshot:   Snapshot{Path: "/var/lib/airlock/snapshot.json", Interval: config.Duration(10 * time.Second)},
 		HelpURL:    "https://github.com/michaelwinser/airlock/blob/main/docs/ecosystems.md",
 	}
 }
@@ -170,8 +185,8 @@ const minSpool = 1 << 20
 func (c Config) validateControlPlane(bad reporter) {
 	cp := c.ControlPlane
 	if cp.URL == "" {
-		if cp.TokenFile != "" || cp.CAFile != "" {
-			bad("control_plane.token_file or ca_file is set without control_plane.url")
+		if cp.TokenFile != "" || cp.CAFile != "" || cp.SnapshotPublicKeyFile != "" {
+			bad("control_plane.token_file, ca_file or snapshot_public_key_file is set without control_plane.url")
 		}
 		return
 	}
@@ -184,6 +199,15 @@ func (c Config) validateControlPlane(bad reporter) {
 	}
 	if cp.TokenFile == "" {
 		bad("control_plane.token_file is required with control_plane.url (airlockctl edge token --out)")
+	}
+	if cp.SnapshotPublicKeyFile == "" {
+		bad("control_plane.snapshot_public_key_file is required with control_plane.url: the control plane's snapshot signing public key")
+	}
+	if c.Snapshot.Path == "" {
+		bad("snapshot.path is empty")
+	}
+	if iv := time.Duration(c.Snapshot.Interval); iv < time.Second || iv > 5*time.Minute {
+		bad("snapshot.interval %s is out of range (1s to 5m)", iv)
 	}
 	if c.Spool.Dir == "" {
 		bad("spool.dir is empty")

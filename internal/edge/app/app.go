@@ -38,11 +38,13 @@ import (
 	"github.com/michaelwinser/airlock/internal/edge/edgeconfig"
 	"github.com/michaelwinser/airlock/internal/edge/gateway"
 	"github.com/michaelwinser/airlock/internal/edge/shipper"
+	"github.com/michaelwinser/airlock/internal/edge/snapsync"
 	"github.com/michaelwinser/airlock/internal/edge/spool"
 	"github.com/michaelwinser/airlock/internal/shared/clock"
 	"github.com/michaelwinser/airlock/internal/shared/id"
 	"github.com/michaelwinser/airlock/internal/shared/obs"
 	"github.com/michaelwinser/airlock/internal/shared/secret"
+	"github.com/michaelwinser/airlock/internal/shared/snapshot"
 )
 
 // shutdownGrace is how long in-flight requests get to finish on shutdown.
@@ -75,7 +77,7 @@ func Run(ctx context.Context, opts Options) error {
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	transport := engineTransport(cfg.Engine)
-	ship, err := newShipper(cfg, opts, reg)
+	ship, syncer, err := connect(cfg, opts, reg)
 	if err != nil {
 		return err
 	}
@@ -83,8 +85,12 @@ func Run(ctx context.Context, opts Options) error {
 	if ship != nil {
 		sinks = append(sinks, ship)
 	}
+	var projects gateway.ProjectCheck
+	if syncer != nil { // Not a typed nil in the interface.
+		projects = syncer
+	}
 	gw, err := gateway.New(gateway.Options{
-		Engine: engineURL, Transport: transport, AllowAnonymous: cfg.Identity.AllowAnonymous,
+		Engine: engineURL, Transport: transport, AllowAnonymous: cfg.Identity.AllowAnonymous, Projects: projects,
 		HelpURL: cfg.HelpURL, Classifiers: builtin.Registry(), Requests: sinks, Log: opts.Log,
 		Clock: opts.Clock, IDs: id.NewULID(opts.Clock), Metrics: reg,
 	})
@@ -116,6 +122,7 @@ func Run(ctx context.Context, opts Options) error {
 	}
 	listeners := []net.Listener{public, admin}
 	defer startShipping(ctx, ship)()
+	defer startSyncing(ctx, syncer)()
 	g, gctx := errgroup.WithContext(ctx)
 	for i, srv := range servers {
 		g.Go(func() error {
@@ -279,21 +286,60 @@ func startShipping(ctx context.Context, ship *shipper.Shipper) (stop func()) {
 	return func() { cancel(); <-done }
 }
 
-// newShipper builds the shipper, or returns nil when no control plane is
+func startSyncing(ctx context.Context, s *snapsync.Syncer) (stop func()) {
+	if s == nil {
+		return func() {}
+	}
+	syncCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.Run(syncCtx)
+	}()
+	return func() { cancel(); <-done }
+}
+
+// connect builds the shipper and the snapshot syncer, which share the
+// edge's control plane client, or returns nils when no control plane is
 // configured.
-func newShipper(cfg edgeconfig.Config, opts Options, reg prometheus.Registerer) (*shipper.Shipper, error) {
+func connect(cfg edgeconfig.Config, opts Options, reg prometheus.Registerer) (*shipper.Shipper, *snapsync.Syncer, error) {
 	cp := cfg.ControlPlane
 	if cp.URL == "" {
-		opts.Log.Warn("no control_plane.url: usage is recorded only in the request log")
-		return nil, nil
+		opts.Log.Warn("no control_plane.url: usage is recorded only in the request log, and there is no snapshot")
+		return nil, nil, nil
 	}
+	client, token, err := controlPlaneClient(cp)
+	if err != nil {
+		return nil, nil, err
+	}
+	base := strings.TrimSuffix(cp.URL, "/")
+	pub, err := snapshot.LoadPublicKey(cp.SnapshotPublicKeyFile)
+	if err != nil {
+		return nil, nil, fmt.Errorf("control_plane.snapshot_public_key_file: %w", err)
+	}
+	syncer, err := snapsync.New(snapsync.Options{
+		URL: base, Client: client, Token: token, PublicKey: pub, Path: cfg.Snapshot.Path,
+		Interval: time.Duration(cfg.Snapshot.Interval), Clock: opts.Clock, Log: opts.Log, Metrics: reg,
+	})
+	if err != nil {
+		return nil, nil, err //nolint:wrapcheck // Says what failed.
+	}
+	ship, err := newShipper(cfg, opts, reg, base, client, token)
+	if err != nil {
+		return nil, nil, err
+	}
+	return ship, syncer, nil
+}
+
+// controlPlaneClient is the HTTP client and token for the control plane.
+func controlPlaneClient(cp edgeconfig.ControlPlane) (*http.Client, secret.String, error) {
 	raw, err := os.ReadFile(cp.TokenFile)
 	if err != nil {
-		return nil, fmt.Errorf("read control_plane.token_file: %w", err)
+		return nil, secret.String{}, fmt.Errorf("read control_plane.token_file: %w", err)
 	}
 	token := strings.TrimSpace(string(raw))
 	if token == "" {
-		return nil, fmt.Errorf("control_plane.token_file %s is empty: issue a token with airlockctl edge token --out", cp.TokenFile)
+		return nil, secret.String{}, fmt.Errorf("control_plane.token_file %s is empty: issue a token with airlockctl edge token --out", cp.TokenFile)
 	}
 	roots, err := x509.SystemCertPool()
 	if err != nil {
@@ -302,20 +348,28 @@ func newShipper(cfg edgeconfig.Config, opts Options, reg prometheus.Registerer) 
 	if cp.CAFile != "" {
 		pem, err := os.ReadFile(cp.CAFile)
 		if err != nil {
-			return nil, fmt.Errorf("read control_plane.ca_file: %w", err)
+			return nil, secret.String{}, fmt.Errorf("read control_plane.ca_file: %w", err)
 		}
 		if !roots.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("control_plane.ca_file %s holds no PEM certificates", cp.CAFile)
+			return nil, secret.String{}, fmt.Errorf("control_plane.ca_file %s holds no PEM certificates", cp.CAFile)
 		}
 	}
-	client := &http.Client{Transport: &http.Transport{
-		Proxy:               http.ProxyFromEnvironment,
-		TLSClientConfig:     &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
-		DialContext:         (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
-		TLSHandshakeTimeout: 5 * time.Second,
-		IdleConnTimeout:     90 * time.Second,
-	}}
-	sender, err := shipper.NewHTTPSender(strings.TrimSuffix(cp.URL, "/"), client, secret.New(token))
+	client := &http.Client{
+		Timeout: 30 * time.Second, // A request that takes longer is retried by the caller.
+		Transport: &http.Transport{
+			Proxy:               http.ProxyFromEnvironment,
+			TLSClientConfig:     &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
+			DialContext:         (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
+			TLSHandshakeTimeout: 5 * time.Second,
+			IdleConnTimeout:     90 * time.Second,
+		},
+	}
+	return client, secret.New(token), nil
+}
+
+// newShipper builds the shipper.
+func newShipper(cfg edgeconfig.Config, opts Options, reg prometheus.Registerer, base string, client *http.Client, token secret.String) (*shipper.Shipper, error) {
+	sender, err := shipper.NewHTTPSender(base, client, token)
 	if err != nil {
 		return nil, err //nolint:wrapcheck // Already says what failed.
 	}

@@ -12,6 +12,7 @@ control_plane:
   url: https://cp:8444
   token_file: /run/airlock/edge-token # Written by the edge-enroll service.
   ca_file: /etc/airlock/tls/ca.crt
+  snapshot_public_key_file: /etc/airlock/tls/snapshot-signing.pub # Made by make certs, beside the control plane's private key.
 spool:
   dir: /var/lib/airlock/spool
 identity:
