@@ -82,6 +82,17 @@ is recorded, not verified. All three changes are audited
 webhooks (docs/webhooks.md). A version without a request cannot be
 decided: ask for it first.
 
+**Waivers** (DESIGN §7.5). `POST /v1/waivers` takes `{purl, rules, reason,
+by, expires_at}` (`airlockctl waiver add`): while it is in force, the named
+rules, which must be in force, do not count against the version, or every
+version of a versionless package URL; waiving an age rule lifts cooldown.
+It lasts at most 365 days. `GET /v1/waivers` lists those in force (`?all=true`
+for expired and revoked ones too; `airlockctl waiver list`), `GET
+/v1/waivers/{id}` returns one, and `POST /v1/waivers/{id}/revoke` takes
+`{by}` (`airlockctl waiver revoke`). Adding, revoking and expiry decide the
+covered versions again. Audited as `waiver.add` and `waiver.revoke`, and
+sent as webhooks.
+
 `POST /v1/policies:dryRun` (`airlockctl policy dry-run <file>`) takes
 `{name, source}`, evaluates every catalog version under the policies in
 force and under them with the candidate in place of the policy of that
@@ -220,8 +231,8 @@ page. `limit` is 1 to 500 (default 100). Cursors are opaque (ARCH-API-8).
 
 IDs are ULIDs with a type prefix (ARCH-DATA-6): `prj_` for projects,
 `bld_` for builds, `edg_` for edges, `tok_` for tokens, `anm_` for
-anomalies, `d_` for decisions, `apr_` for approval requests and `fnd_` for
-findings. Wherever an endpoint takes a
+anomalies, `d_` for decisions, `apr_` for approval requests, `w_` for
+waivers and `fnd_` for findings. Wherever an endpoint takes a
 project, it also takes the project's path, with `/` written as `%2F`; an
 edge is named by its name.
 

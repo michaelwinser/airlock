@@ -55,7 +55,7 @@ func classify(err error) (kind, string) {
 		return kindBadRequest, err.Error()
 	case errors.Is(err, identity.ErrInvalid):
 		return kindBadRequest, err.Error()
-	case errors.Is(err, policy.ErrInvalid), errors.Is(err, policy.ErrInvalidApproval):
+	case errors.Is(err, policy.ErrInvalid), errors.Is(err, policy.ErrInvalidApproval), errors.Is(err, policy.ErrInvalidWaiver):
 		return kindBadRequest, err.Error()
 	case errors.Is(err, identity.ErrNotFound), errors.Is(err, policy.ErrNotFound):
 		return kindNotFound, err.Error()

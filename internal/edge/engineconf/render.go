@@ -157,24 +157,55 @@ func cooldown(snap *snapshot.Snapshot) map[string]any {
 		}
 	}
 	out := map[string]any{"ecosystems": eco}
-	if exempt := cooldownExempt(snap); len(exempt) > 0 {
+	exempt, packages := cooldownExempt(snap)
+	if len(exempt) > 0 {
 		out["exempt"] = exempt
+	}
+	if len(packages) > 0 {
+		out["packages"] = packages
 	}
 	return out
 }
 
-// cooldownExempt is the approved versions, which leave cooldown at once
-// (ADR-0017). The engine never exempts a version its denylist names.
-func cooldownExempt(snap *snapshot.Snapshot) []entry {
-	var out []entry
-	if snap == nil {
-		return nil
+// cooldownExempt is what leaves cooldown at once (ADR-0017): approved
+// versions, and versions whose waivers waive an age rule, as exemptions;
+// packages whose waivers do, with no cooldown. The engine never exempts
+// a version its denylist names.
+func cooldownExempt(snap *snapshot.Snapshot) ([]entry, map[string]string) {
+	if snap == nil || len(snap.Exemptions) == 0 {
+		return nil, nil
 	}
+	age := map[string]bool{}
+	if snap.Policy != nil {
+		for _, r := range snap.Policy.Rules {
+			age[r.ID] = r.Age > 0
+		}
+	}
+	var (
+		out      []entry
+		packages map[string]string
+	)
 	for _, e := range snap.Exemptions {
-		if !e.Approved || Acceptable(e.PURL) != nil {
+		if !e.Approved && !slices.ContainsFunc(e.Waived, func(id string) bool { return age[id] }) {
 			continue
 		}
-		out = append(out, entry{PURL: e.PURL, Reason: oneLine(e.Reason)})
+		switch {
+		case Acceptable(e.PURL) == nil:
+			out = append(out, entry{PURL: e.PURL, Reason: oneLine(e.Reason)})
+		case !e.Approved && acceptablePackage(e.PURL):
+			if packages == nil {
+				packages = map[string]string{}
+			}
+			packages[e.PURL] = "0"
+		}
 	}
-	return out
+	return out, packages
+}
+
+// acceptablePackage reports whether purl is a versionless package URL of
+// a governed ecosystem, as the engine's cooldown.packages takes.
+func acceptablePackage(purl string) bool {
+	typ, rest, ok := strings.Cut(strings.TrimPrefix(purl, "pkg:"), "/")
+	return strings.HasPrefix(purl, "pkg:") && ok && slices.Contains(Ecosystems, typ) && rest != "" &&
+		!strings.ContainsAny(rest, "@?#")
 }

@@ -449,12 +449,37 @@ func (e RuleMatchSatisfied) Valid() bool {
 	}
 }
 
+// Defines values for WaiverState.
+const (
+	Active  WaiverState = "active"
+	Expired WaiverState = "expired"
+	Revoked WaiverState = "revoked"
+)
+
+// Valid indicates whether the value is a known member of the WaiverState enum.
+func (e WaiverState) Valid() bool {
+	switch e {
+	case Active:
+		return true
+	case Expired:
+		return true
+	case Revoked:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WebhookEventType.
 const (
 	ApprovalDecided   WebhookEventType = "approval.decided"
 	ApprovalRequested WebhookEventType = "approval.requested"
 	FindingCreated    WebhookEventType = "finding.created"
 	FindingResolved   WebhookEventType = "finding.resolved"
+	WaiverAdded       WebhookEventType = "waiver.added"
+	WaiverExpired     WebhookEventType = "waiver.expired"
+	WaiverExpiring    WebhookEventType = "waiver.expiring"
+	WaiverRevoked     WebhookEventType = "waiver.revoked"
 )
 
 // Valid indicates whether the value is a known member of the WebhookEventType enum.
@@ -467,6 +492,14 @@ func (e WebhookEventType) Valid() bool {
 	case FindingCreated:
 		return true
 	case FindingResolved:
+		return true
+	case WaiverAdded:
+		return true
+	case WaiverExpired:
+		return true
+	case WaiverExpiring:
+		return true
+	case WaiverRevoked:
 		return true
 	default:
 		return false
@@ -1431,7 +1464,57 @@ type VulnStatus struct {
 	Feeds []VulnFeed `json:"feeds"`
 }
 
-// WebhookEvent What Airlock POSTs to webhooks.url (docs/webhooks.md). Not served by any endpoint. finding is set for finding.* events, as it stood when the event happened; a reopened finding is sent as finding.created. approval is set for approval.* events (from M6). Receivers must tolerate types they do not know.
+// Waiver defines model for Waiver.
+type Waiver struct {
+	CreatedAt time.Time `json:"created_at"`
+
+	// CreatedBy The name given; asserted until M9.
+	CreatedBy string    `json:"created_by"`
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// Id w_ and a ULID.
+	Id string `json:"id"`
+
+	// Purl A versioned package URL, or a versionless one for every version.
+	Purl      string     `json:"purl"`
+	Reason    string     `json:"reason"`
+	RevokedAt *time.Time `json:"revoked_at,omitempty"`
+	RevokedBy *string    `json:"revoked_by,omitempty"`
+
+	// Rules The rules it waives, policy/rule.
+	Rules []string    `json:"rules"`
+	State WaiverState `json:"state"`
+}
+
+// WaiverState defines model for Waiver.State.
+type WaiverState string
+
+// WaiverCreate defines model for WaiverCreate.
+type WaiverCreate struct {
+	// By Your name
+	By string `json:"by"`
+
+	// ExpiresAt At most 365 days ahead.
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// Purl A versioned package URL, or a versionless one for every version of the package.
+	Purl   string   `json:"purl"`
+	Reason string   `json:"reason"`
+	Rules  []string `json:"rules"`
+}
+
+// WaiverList defines model for WaiverList.
+type WaiverList struct {
+	Items []Waiver `json:"items"`
+}
+
+// WaiverRevoke defines model for WaiverRevoke.
+type WaiverRevoke struct {
+	// By Your name
+	By string `json:"by"`
+}
+
+// WebhookEvent What Airlock POSTs to webhooks.url (docs/webhooks.md). Not served by any endpoint. finding is set for finding.* events, as it stood when the event happened; a reopened finding is sent as finding.created. approval is set for approval.* events and waiver for waiver.* events (from M6). Receivers must tolerate types they do not know.
 type WebhookEvent struct {
 	Approval *ApprovalRequest `json:"approval,omitempty"`
 
@@ -1442,6 +1525,7 @@ type WebhookEvent struct {
 	Id         string           `json:"id"`
 	OccurredAt time.Time        `json:"occurred_at"`
 	Type       WebhookEventType `json:"type"`
+	Waiver     *Waiver          `json:"waiver,omitempty"`
 }
 
 // WebhookEventType defines model for WebhookEvent.Type.
@@ -1612,6 +1696,12 @@ type ListProjectUsageParams struct {
 	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// ListWaiversParams defines parameters for ListWaivers.
+type ListWaiversParams struct {
+	// All List expired and revoked waivers too.
+	All *bool `form:"all,omitempty" json:"all,omitempty"`
+}
+
 // RequestApprovalJSONRequestBody defines body for RequestApproval for application/json ContentType.
 type RequestApprovalJSONRequestBody = ApprovalAsk
 
@@ -1635,6 +1725,12 @@ type CreateProjectJSONRequestBody = ProjectCreate
 
 // UpdateSettingsJSONRequestBody defines body for UpdateSettings for application/json ContentType.
 type UpdateSettingsJSONRequestBody = SettingsUpdate
+
+// AddWaiverJSONRequestBody defines body for AddWaiver for application/json ContentType.
+type AddWaiverJSONRequestBody = WaiverCreate
+
+// RevokeWaiverJSONRequestBody defines body for RevokeWaiver for application/json ContentType.
+type RevokeWaiverJSONRequestBody = WaiverRevoke
 
 // RequestEditorFn is the function signature for the RequestEditor callback function
 type RequestEditorFn func(ctx context.Context, req *http.Request) error
@@ -2018,6 +2114,52 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /v1/status (the `GetStatus` operationId).
 	GetStatus(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListWaivers Waivers in force, or all of them
+	//
+	// Corresponds with GET /v1/waivers (the `ListWaivers` operationId).
+	ListWaivers(ctx context.Context, params *ListWaiversParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AddWaiverWithBody Waive rules for a version or a package, until a time
+	//
+	// Puts a waiver in force (DESIGN §7.5): the rules it names, which must be in force, do not count against the version, or against every version of a versionless package URL, until expires_at (at most 365 days ahead) or until revoked. Waiving an age rule lifts cooldown for what the waiver covers. The versions it covers are decided again. Audited as waiver.add.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/waivers (the `AddWaiver` operationId).
+	AddWaiverWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AddWaiver Waive rules for a version or a package, until a time
+	//
+	// Puts a waiver in force (DESIGN §7.5): the rules it names, which must be in force, do not count against the version, or against every version of a versionless package URL, until expires_at (at most 365 days ahead) or until revoked. Waiving an age rule lifts cooldown for what the waiver covers. The versions it covers are decided again. Audited as waiver.add.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/waivers (the `AddWaiver` operationId).
+	AddWaiver(ctx context.Context, body AddWaiverJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetWaiver A waiver
+	//
+	// Corresponds with GET /v1/waivers/{id} (the `GetWaiver` operationId).
+	GetWaiver(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RevokeWaiverWithBody Take a waiver out of force
+	//
+	// The versions it covered are decided again. Audited as waiver.revoke.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/waivers/{id}/revoke (the `RevokeWaiver` operationId).
+	RevokeWaiverWithBody(ctx context.Context, id string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RevokeWaiver Take a waiver out of force
+	//
+	// The versions it covered are decided again. Audited as waiver.revoke.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/waivers/{id}/revoke (the `RevokeWaiver` operationId).
+	RevokeWaiver(ctx context.Context, id string, body RevokeWaiverJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
 // GetAdvisory An advisory, and who it affects
@@ -2729,6 +2871,112 @@ func (c *Client) UpdateSettings(ctx context.Context, body UpdateSettingsJSONRequ
 // Corresponds with GET /v1/status (the `GetStatus` operationId).
 func (c *Client) GetStatus(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetStatusRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListWaivers Waivers in force, or all of them
+//
+// Corresponds with GET /v1/waivers (the `ListWaivers` operationId).
+func (c *Client) ListWaivers(ctx context.Context, params *ListWaiversParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListWaiversRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AddWaiverWithBody Waive rules for a version or a package, until a time
+//
+// Puts a waiver in force (DESIGN §7.5): the rules it names, which must be in force, do not count against the version, or against every version of a versionless package URL, until expires_at (at most 365 days ahead) or until revoked. Waiving an age rule lifts cooldown for what the waiver covers. The versions it covers are decided again. Audited as waiver.add.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/waivers (the `AddWaiver` operationId).
+func (c *Client) AddWaiverWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAddWaiverRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AddWaiver Waive rules for a version or a package, until a time
+//
+// Puts a waiver in force (DESIGN §7.5): the rules it names, which must be in force, do not count against the version, or against every version of a versionless package URL, until expires_at (at most 365 days ahead) or until revoked. Waiving an age rule lifts cooldown for what the waiver covers. The versions it covers are decided again. Audited as waiver.add.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/waivers (the `AddWaiver` operationId).
+func (c *Client) AddWaiver(ctx context.Context, body AddWaiverJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAddWaiverRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetWaiver A waiver
+//
+// Corresponds with GET /v1/waivers/{id} (the `GetWaiver` operationId).
+func (c *Client) GetWaiver(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetWaiverRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RevokeWaiverWithBody Take a waiver out of force
+//
+// The versions it covered are decided again. Audited as waiver.revoke.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/waivers/{id}/revoke (the `RevokeWaiver` operationId).
+func (c *Client) RevokeWaiverWithBody(ctx context.Context, id string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRevokeWaiverRequestWithBody(c.Server, id, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RevokeWaiver Take a waiver out of force
+//
+// The versions it covered are decided again. Audited as waiver.revoke.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/waivers/{id}/revoke (the `RevokeWaiver` operationId).
+func (c *Client) RevokeWaiver(ctx context.Context, id string, body RevokeWaiverJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRevokeWaiverRequest(c.Server, id, body)
 	if err != nil {
 		return nil, err
 	}
@@ -4381,6 +4629,181 @@ func NewGetStatusRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewListWaiversRequest constructs an http.Request for the ListWaivers method
+func NewListWaiversRequest(server string, params *ListWaiversParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/waivers"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.All != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "all", *params.All, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewAddWaiverRequest calls the generic AddWaiver builder with application/json body
+func NewAddWaiverRequest(server string, body AddWaiverJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewAddWaiverRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewAddWaiverRequestWithBody constructs an http.Request for the AddWaiver method, with any body, and a specified content type
+func NewAddWaiverRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/waivers"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetWaiverRequest constructs an http.Request for the GetWaiver method
+func NewGetWaiverRequest(server string, id string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/waivers/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewRevokeWaiverRequest calls the generic RevokeWaiver builder with application/json body
+func NewRevokeWaiverRequest(server string, id string, body RevokeWaiverJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRevokeWaiverRequestWithBody(server, id, "application/json", bodyReader)
+}
+
+// NewRevokeWaiverRequestWithBody constructs an http.Request for the RevokeWaiver method, with any body, and a specified content type
+func NewRevokeWaiverRequestWithBody(server string, id string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/waivers/" + pathParam0 + "/revoke"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 func (c *Client) applyEditors(ctx context.Context, req *http.Request, additionalEditors []RequestEditorFn) error {
 	for _, r := range c.RequestEditors {
 		if err := r(ctx, req); err != nil {
@@ -4783,6 +5206,56 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /v1/status (the `GetStatus` operationId).
 	GetStatusWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetStatusResponse, error)
+
+	// ListWaiversWithResponse Waivers in force, or all of them
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/waivers (the `ListWaivers` operationId).
+	ListWaiversWithResponse(ctx context.Context, params *ListWaiversParams, reqEditors ...RequestEditorFn) (*ListWaiversResponse, error)
+
+	// AddWaiverWithBodyWithResponse Waive rules for a version or a package, until a time
+	//
+	// Puts a waiver in force (DESIGN §7.5): the rules it names, which must be in force, do not count against the version, or against every version of a versionless package URL, until expires_at (at most 365 days ahead) or until revoked. Waiving an age rule lifts cooldown for what the waiver covers. The versions it covers are decided again. Audited as waiver.add.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/waivers (the `AddWaiver` operationId).
+	AddWaiverWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddWaiverResponse, error)
+
+	// AddWaiverWithResponse Waive rules for a version or a package, until a time
+	//
+	// Puts a waiver in force (DESIGN §7.5): the rules it names, which must be in force, do not count against the version, or against every version of a versionless package URL, until expires_at (at most 365 days ahead) or until revoked. Waiving an age rule lifts cooldown for what the waiver covers. The versions it covers are decided again. Audited as waiver.add.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/waivers (the `AddWaiver` operationId).
+	AddWaiverWithResponse(ctx context.Context, body AddWaiverJSONRequestBody, reqEditors ...RequestEditorFn) (*AddWaiverResponse, error)
+
+	// GetWaiverWithResponse A waiver
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/waivers/{id} (the `GetWaiver` operationId).
+	GetWaiverWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*GetWaiverResponse, error)
+
+	// RevokeWaiverWithBodyWithResponse Take a waiver out of force
+	//
+	// The versions it covered are decided again. Audited as waiver.revoke.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/waivers/{id}/revoke (the `RevokeWaiver` operationId).
+	RevokeWaiverWithBodyWithResponse(ctx context.Context, id string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RevokeWaiverResponse, error)
+
+	// RevokeWaiverWithResponse Take a waiver out of force
+	//
+	// The versions it covered are decided again. Audited as waiver.revoke.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/waivers/{id}/revoke (the `RevokeWaiver` operationId).
+	RevokeWaiverWithResponse(ctx context.Context, id string, body RevokeWaiverJSONRequestBody, reqEditors ...RequestEditorFn) (*RevokeWaiverResponse, error)
 }
 
 type GetAdvisoryResponse struct {
@@ -6390,6 +6863,198 @@ func (r GetStatusResponse) ContentType() string {
 	return ""
 }
 
+type ListWaiversResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *WaiverList
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListWaiversResponse) GetJSON200() *WaiverList {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListWaiversResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListWaiversResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListWaiversResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListWaiversResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListWaiversResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type AddWaiverResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *Waiver
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r AddWaiverResponse) GetJSON201() *Waiver {
+	return r.JSON201
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r AddWaiverResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r AddWaiverResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r AddWaiverResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AddWaiverResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r AddWaiverResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetWaiverResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Waiver
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetWaiverResponse) GetJSON200() *Waiver {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetWaiverResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetWaiverResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetWaiverResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetWaiverResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetWaiverResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RevokeWaiverResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Waiver
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RevokeWaiverResponse) GetJSON200() *Waiver {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r RevokeWaiverResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RevokeWaiverResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RevokeWaiverResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RevokeWaiverResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RevokeWaiverResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // GetAdvisoryWithResponse An advisory, and who it affects
 //
 // The advisory, every version the vulnerability affects or affected (as findings, grouped as in listFindings), and, for each affected version, the projects that used it (FR-5.3): "affected projects for advisory X".
@@ -6993,6 +7658,92 @@ func (c *ClientWithResponses) GetStatusWithResponse(ctx context.Context, reqEdit
 		return nil, err
 	}
 	return ParseGetStatusResponse(rsp)
+}
+
+// ListWaiversWithResponse Waivers in force, or all of them
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/waivers (the `ListWaivers` operationId).
+func (c *ClientWithResponses) ListWaiversWithResponse(ctx context.Context, params *ListWaiversParams, reqEditors ...RequestEditorFn) (*ListWaiversResponse, error) {
+	rsp, err := c.ListWaivers(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListWaiversResponse(rsp)
+}
+
+// AddWaiverWithBodyWithResponse Waive rules for a version or a package, until a time
+//
+// Puts a waiver in force (DESIGN §7.5): the rules it names, which must be in force, do not count against the version, or against every version of a versionless package URL, until expires_at (at most 365 days ahead) or until revoked. Waiving an age rule lifts cooldown for what the waiver covers. The versions it covers are decided again. Audited as waiver.add.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/waivers (the `AddWaiver` operationId).
+func (c *ClientWithResponses) AddWaiverWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddWaiverResponse, error) {
+	rsp, err := c.AddWaiverWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAddWaiverResponse(rsp)
+}
+
+// AddWaiverWithResponse Waive rules for a version or a package, until a time
+//
+// Puts a waiver in force (DESIGN §7.5): the rules it names, which must be in force, do not count against the version, or against every version of a versionless package URL, until expires_at (at most 365 days ahead) or until revoked. Waiving an age rule lifts cooldown for what the waiver covers. The versions it covers are decided again. Audited as waiver.add.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/waivers (the `AddWaiver` operationId).
+func (c *ClientWithResponses) AddWaiverWithResponse(ctx context.Context, body AddWaiverJSONRequestBody, reqEditors ...RequestEditorFn) (*AddWaiverResponse, error) {
+	rsp, err := c.AddWaiver(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAddWaiverResponse(rsp)
+}
+
+// GetWaiverWithResponse A waiver
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/waivers/{id} (the `GetWaiver` operationId).
+func (c *ClientWithResponses) GetWaiverWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*GetWaiverResponse, error) {
+	rsp, err := c.GetWaiver(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetWaiverResponse(rsp)
+}
+
+// RevokeWaiverWithBodyWithResponse Take a waiver out of force
+//
+// The versions it covered are decided again. Audited as waiver.revoke.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/waivers/{id}/revoke (the `RevokeWaiver` operationId).
+func (c *ClientWithResponses) RevokeWaiverWithBodyWithResponse(ctx context.Context, id string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RevokeWaiverResponse, error) {
+	rsp, err := c.RevokeWaiverWithBody(ctx, id, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRevokeWaiverResponse(rsp)
+}
+
+// RevokeWaiverWithResponse Take a waiver out of force
+//
+// The versions it covered are decided again. Audited as waiver.revoke.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/waivers/{id}/revoke (the `RevokeWaiver` operationId).
+func (c *ClientWithResponses) RevokeWaiverWithResponse(ctx context.Context, id string, body RevokeWaiverJSONRequestBody, reqEditors ...RequestEditorFn) (*RevokeWaiverResponse, error) {
+	rsp, err := c.RevokeWaiver(ctx, id, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRevokeWaiverResponse(rsp)
 }
 
 // ParseGetAdvisoryResponse parses an HTTP response from a GetAdvisoryWithResponse call
@@ -8120,6 +8871,138 @@ func ParseGetStatusResponse(rsp *http.Response) (*GetStatusResponse, error) {
 	return response, nil
 }
 
+// ParseListWaiversResponse parses an HTTP response from a ListWaiversWithResponse call
+func ParseListWaiversResponse(rsp *http.Response) (*ListWaiversResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListWaiversResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest WaiverList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseAddWaiverResponse parses an HTTP response from a AddWaiverWithResponse call
+func ParseAddWaiverResponse(rsp *http.Response) (*AddWaiverResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &AddWaiverResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest Waiver
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetWaiverResponse parses an HTTP response from a GetWaiverWithResponse call
+func ParseGetWaiverResponse(rsp *http.Response) (*GetWaiverResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetWaiverResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Waiver
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRevokeWaiverResponse parses an HTTP response from a RevokeWaiverWithResponse call
+func ParseRevokeWaiverResponse(rsp *http.Response) (*RevokeWaiverResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RevokeWaiverResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Waiver
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
 	// GetAdvisory An advisory, and who it affects
@@ -8221,6 +9104,18 @@ type ServerInterface interface {
 	// GetStatus Control-plane status
 	// (GET /v1/status)
 	GetStatus(w http.ResponseWriter, r *http.Request)
+	// ListWaivers Waivers in force, or all of them
+	// (GET /v1/waivers)
+	ListWaivers(w http.ResponseWriter, r *http.Request, params ListWaiversParams)
+	// AddWaiver Waive rules for a version or a package, until a time
+	// (POST /v1/waivers)
+	AddWaiver(w http.ResponseWriter, r *http.Request)
+	// GetWaiver A waiver
+	// (GET /v1/waivers/{id})
+	GetWaiver(w http.ResponseWriter, r *http.Request, id string)
+	// RevokeWaiver Take a waiver out of force
+	// (POST /v1/waivers/{id}/revoke)
+	RevokeWaiver(w http.ResponseWriter, r *http.Request, id string)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -9347,6 +10242,105 @@ func (siw *ServerInterfaceWrapper) GetStatus(w http.ResponseWriter, r *http.Requ
 	handler.ServeHTTP(w, r)
 }
 
+// ListWaivers operation middleware
+func (siw *ServerInterfaceWrapper) ListWaivers(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListWaiversParams
+
+	// ------------- Optional query parameter "all" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "all", r.URL.Query(), &params.All, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "all"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "all", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListWaivers(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AddWaiver operation middleware
+func (siw *ServerInterfaceWrapper) AddWaiver(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddWaiver(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetWaiver operation middleware
+func (siw *ServerInterfaceWrapper) GetWaiver(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetWaiver(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RevokeWaiver operation middleware
+func (siw *ServerInterfaceWrapper) RevokeWaiver(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RevokeWaiver(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 type UnescapedCookieParamError struct {
 	ParamName string
 	Err       error
@@ -9475,6 +10469,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/approvals", wrapper.RequestApproval)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/approvals:decide", wrapper.DecideApproval)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/approvals/{id}", wrapper.GetApproval)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/waivers", wrapper.ListWaivers)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/waivers", wrapper.AddWaiver)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/waivers/{id}", wrapper.GetWaiver)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/waivers/{id}/revoke", wrapper.RevokeWaiver)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/policies:dryRun", wrapper.DryRunPolicy)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/policies/{name}", wrapper.DeletePolicy)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/policies/{name}", wrapper.GetPolicy)
@@ -10856,6 +11854,163 @@ func (response GetStatusdefaultApplicationProblemPlusJSONResponse) VisitGetStatu
 	return err
 }
 
+type ListWaiversRequestObject struct {
+	Params ListWaiversParams
+}
+
+type ListWaiversResponseObject interface {
+	VisitListWaiversResponse(w http.ResponseWriter) error
+}
+
+type ListWaivers200JSONResponse WaiverList
+
+func (response ListWaivers200JSONResponse) VisitListWaiversResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListWaiversdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListWaiversdefaultApplicationProblemPlusJSONResponse) VisitListWaiversResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddWaiverRequestObject struct {
+	Body *AddWaiverJSONRequestBody
+}
+
+type AddWaiverResponseObject interface {
+	VisitAddWaiverResponse(w http.ResponseWriter) error
+}
+
+type AddWaiver201JSONResponse Waiver
+
+func (response AddWaiver201JSONResponse) VisitAddWaiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddWaiverdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response AddWaiverdefaultApplicationProblemPlusJSONResponse) VisitAddWaiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetWaiverRequestObject struct {
+	Id string `json:"id"`
+}
+
+type GetWaiverResponseObject interface {
+	VisitGetWaiverResponse(w http.ResponseWriter) error
+}
+
+type GetWaiver200JSONResponse Waiver
+
+func (response GetWaiver200JSONResponse) VisitGetWaiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetWaiverdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetWaiverdefaultApplicationProblemPlusJSONResponse) VisitGetWaiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeWaiverRequestObject struct {
+	Id   string `json:"id"`
+	Body *RevokeWaiverJSONRequestBody
+}
+
+type RevokeWaiverResponseObject interface {
+	VisitRevokeWaiverResponse(w http.ResponseWriter) error
+}
+
+type RevokeWaiver200JSONResponse Waiver
+
+func (response RevokeWaiver200JSONResponse) VisitRevokeWaiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeWaiverdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RevokeWaiverdefaultApplicationProblemPlusJSONResponse) VisitRevokeWaiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
 	// GetAdvisory An advisory, and who it affects
@@ -10957,6 +12112,18 @@ type StrictServerInterface interface {
 	// GetStatus Control-plane status
 	// (GET /v1/status)
 	GetStatus(ctx context.Context, request GetStatusRequestObject) (GetStatusResponseObject, error)
+	// ListWaivers Waivers in force, or all of them
+	// (GET /v1/waivers)
+	ListWaivers(ctx context.Context, request ListWaiversRequestObject) (ListWaiversResponseObject, error)
+	// AddWaiver Waive rules for a version or a package, until a time
+	// (POST /v1/waivers)
+	AddWaiver(ctx context.Context, request AddWaiverRequestObject) (AddWaiverResponseObject, error)
+	// GetWaiver A waiver
+	// (GET /v1/waivers/{id})
+	GetWaiver(ctx context.Context, request GetWaiverRequestObject) (GetWaiverResponseObject, error)
+	// RevokeWaiver Take a waiver out of force
+	// (POST /v1/waivers/{id}/revoke)
+	RevokeWaiver(ctx context.Context, request RevokeWaiverRequestObject) (RevokeWaiverResponseObject, error)
 }
 
 // StrictHandlerFunc and StrictMiddlewareFunc are type aliases rather than
@@ -11893,6 +13060,122 @@ func (sh *strictHandler) GetStatus(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetStatusResponseObject); ok {
 		if err := validResponse.VisitGetStatusResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListWaivers operation middleware
+func (sh *strictHandler) ListWaivers(w http.ResponseWriter, r *http.Request, params ListWaiversParams) {
+	var request ListWaiversRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListWaivers(ctx, request.(ListWaiversRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListWaivers")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListWaiversResponseObject); ok {
+		if err := validResponse.VisitListWaiversResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AddWaiver operation middleware
+func (sh *strictHandler) AddWaiver(w http.ResponseWriter, r *http.Request) {
+	var request AddWaiverRequestObject
+
+	var body AddWaiverJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.AddWaiver(ctx, request.(AddWaiverRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AddWaiver")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AddWaiverResponseObject); ok {
+		if err := validResponse.VisitAddWaiverResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetWaiver operation middleware
+func (sh *strictHandler) GetWaiver(w http.ResponseWriter, r *http.Request, id string) {
+	var request GetWaiverRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetWaiver(ctx, request.(GetWaiverRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetWaiver")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetWaiverResponseObject); ok {
+		if err := validResponse.VisitGetWaiverResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RevokeWaiver operation middleware
+func (sh *strictHandler) RevokeWaiver(w http.ResponseWriter, r *http.Request, id string) {
+	var request RevokeWaiverRequestObject
+
+	request.Id = id
+
+	var body RevokeWaiverJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RevokeWaiver(ctx, request.(RevokeWaiverRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RevokeWaiver")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RevokeWaiverResponseObject); ok {
+		if err := validResponse.VisitRevokeWaiverResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

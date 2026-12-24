@@ -1,9 +1,10 @@
 # Outbound webhooks (v1)
 
 Airlock POSTs an event to `webhooks.url` (docs/configuration.md) when a
-vulnerability finding changes, and when an approval request is opened or
-decided. v1 is ROADMAP M3's: one endpoint and no signing; M6 adds the
-approval events. M7 generalizes it to every event type, with signatures.
+vulnerability finding changes, when an approval request is opened or
+decided, and when a waiver is added, revoked, about to expire or expired.
+v1 is ROADMAP M3's: one endpoint and no signing; M6 adds the approval and
+waiver events. M7 generalizes it to every event type, with signatures.
 Receivers must ignore event types they do not know.
 
 ## Events
@@ -14,6 +15,10 @@ Receivers must ignore event types they do not know.
 | `finding.resolved` | It no longer does: every advisory of it was withdrawn (`resolved_reason: withdrawn`) or no longer names the version (`not_affected`). |
 | `approval.requested` | A version waits for approval: an approval rule made its decision pending, or someone asked for it (`airlockctl request`). Once per version. |
 | `approval.decided` | An approver approved or denied it (`airlockctl approve|deny`). Sent again if they change their answer. |
+| `waiver.added` | A waiver was put in force (`airlockctl waiver add`). |
+| `waiver.revoked` | It was taken out of force (`airlockctl waiver revoke`). |
+| `waiver.expiring` | It expires within 7 days. Once per waiver. |
+| `waiver.expired` | It expired: the versions it covered are decided again, as the policy says. |
 
 A finding is one vulnerability, however many advisories report it (docs/api.md,
 "Vulnerabilities"): a second advisory with the same CVE adds to the finding's
@@ -67,7 +72,8 @@ of `finding`:
 ```
 
 Approve or deny it with `airlockctl approve|deny <purl> --as <name>`, or
-`POST /v1/approvals:decide`.
+`POST /v1/approvals:decide`. A waiver event carries `waiver`, the API's
+`Waiver`.
 
 ## Delivery
 

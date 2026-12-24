@@ -69,6 +69,7 @@ type env struct {
 	decider  *decide.Decider
 	ids      map[string]int64
 	key      ed25519.PrivateKey
+	clk      *clocktest.Fake
 }
 
 func setup(t *testing.T, facts func(map[string]int64) advisories) *env {
@@ -95,7 +96,7 @@ func setup(t *testing.T, facts func(map[string]int64) advisories) *env {
 		Store: ps, Catalog: cat, Advisories: facts(ids), Queue: jobs.NewQueue(clk, gen), Clock: clk,
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
-	return &env{t: t, policies: ps, decider: d, ids: ids, key: key}
+	return &env{t: t, policies: ps, decider: d, ids: ids, key: key, clk: clk}
 }
 
 func (e *env) run(kind string, p decide.Payload) {
@@ -458,4 +459,157 @@ func (e *env) snapshot() snapshot.Snapshot {
 		e.t.Fatal(err)
 	}
 	return snap
+}
+
+// TestWaivers: a waiver lifts the rules it names for what it covers, a
+// version or a whole package, until it is revoked or expires; expiry is
+// warned of once, and ends it, restoring the state the policy gives.
+func TestWaivers(t *testing.T) {
+	e := setup(t, func(ids map[string]int64) advisories {
+		return advisories{ids["pkg:npm/evil@1.0.0"]: {{ID: "MAL-2026-1", Severity: "critical", Aliases: []string{}}}}
+	})
+	w := &waiverEnv{env: e}
+	e.policies.OnWaiverChange(w.changed)
+	e.policies.OnRedecide(w.redecided)
+	doc, err := policy.ParseDocument("org", starter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.policies.Apply(t.Context(), "admin", doc); err != nil {
+		t.Fatal(err)
+	}
+	e.run(decide.KindAll, decide.Payload{Cause: decide.CausePolicy})
+	checkBadWaivers(t, e)
+	id := checkVersionWaiver(t, w)
+	checkExpiry(t, w, id)
+	checkPackageWaiver(t, w)
+	want := []string{policy.EventWaiverAdded, policy.EventWaiverExpiring, policy.EventWaiverExpired, policy.EventWaiverAdded, policy.EventWaiverRevoked}
+	var got []string
+	for _, c := range w.changes {
+		got = append(got, c.Event)
+	}
+	if !cmp.Equal(got, want) || len(w.causes) != 4 {
+		t.Errorf("events %v (causes %v); want %v and 4 causes", got, w.causes, want)
+	}
+}
+
+const evilPURL = "pkg:npm/evil@1.0.0"
+
+// waiverEnv records what the store tells the rest of the control plane,
+// and decides as the queue would once a change commits.
+type waiverEnv struct {
+	*env
+	changes []policy.WaiverChange
+	causes  []string
+	queued  []decide.Payload
+}
+
+func (w *waiverEnv) changed(_ context.Context, _ pgx.Tx, cs []policy.WaiverChange) error {
+	w.changes = append(w.changes, cs...)
+	return nil
+}
+
+func (w *waiverEnv) redecided(_ context.Context, _ pgx.Tx, ids []int64, cause string) error {
+	w.causes = append(w.causes, cause)
+	w.queued = append(w.queued, decide.Payload{VersionIDs: ids, Cause: cause})
+	return nil
+}
+
+// evil runs the decide jobs queued and returns evil's decision.
+func (w *waiverEnv) evil() (policy.Decision, []policy.DecisionEvent) {
+	for _, p := range w.queued {
+		w.run(decide.KindVersions, p)
+	}
+	w.queued = nil
+	return w.decision(evilPURL)
+}
+
+func (w *waiverEnv) last() string { return w.changes[len(w.changes)-1].Event }
+
+func checkBadWaivers(t *testing.T, e *env) {
+	t.Helper()
+	for _, bad := range []policy.NewWaiver{
+		{PURL: evilPURL, Rules: []string{"org/no-such-rule"}, Reason: "r", By: "a", ExpiresAt: t0.Add(time.Hour)},
+		{PURL: evilPURL, Rules: []string{"org/deny-malware"}, Reason: "r", By: "a", ExpiresAt: t0.Add(-time.Hour)},
+		{PURL: evilPURL, Rules: []string{"org/deny-malware"}, Reason: "r", By: "a", ExpiresAt: t0.Add(400 * 24 * time.Hour)},
+		{PURL: evilPURL, Rules: []string{"org/deny-malware"}, By: "a", ExpiresAt: t0.Add(time.Hour)},
+		{PURL: evilPURL, Reason: "r", By: "a", ExpiresAt: t0.Add(time.Hour)},
+	} {
+		if _, err := e.policies.AddWaiver(t.Context(), "admin", bad); !errors.Is(err, policy.ErrInvalidWaiver) {
+			t.Errorf("AddWaiver(%+v) = %v; want ErrInvalidWaiver", bad, err)
+		}
+	}
+}
+
+// checkVersionWaiver adds a waiver of the malware rule for evil, which
+// expires in 3 days, and returns its ID.
+func checkVersionWaiver(t *testing.T, w *waiverEnv) string {
+	t.Helper()
+	wv, err := w.policies.AddWaiver(t.Context(), "admin", policy.NewWaiver{
+		PURL: evilPURL, Rules: []string{"org/deny-malware"}, Reason: "false positive", By: "alice", ExpiresAt: t0.Add(72 * time.Hour),
+	})
+	if err != nil || wv.State != policy.WaiverActive {
+		t.Fatalf("add: %+v %v", wv, err)
+	}
+	if d, _ := w.evil(); d.State != rules.Allowed || d.Shadow != rules.Denied || d.Matches[0].Satisfied != rules.SatisfiedWaived {
+		t.Errorf("waived: %+v; want allowed, the malware match waived, the monitor rule still shadowing", d)
+	}
+	if ex := w.snapshot().Exemptions; !cmp.Equal(ex, []snapshot.Exemption{{PURL: evilPURL, Waived: []string{"org/deny-malware"}, Reason: "waiver " + wv.ID}}) {
+		t.Errorf("exemptions %+v", ex)
+	}
+	return wv.ID
+}
+
+// checkExpiry: within a week of expiry, warned once; at expiry, denied
+// again.
+func checkExpiry(t *testing.T, w *waiverEnv, id string) {
+	t.Helper()
+	ctx := t.Context()
+	if n, err := w.policies.SweepWaivers(ctx); err != nil || n != 1 || w.last() != policy.EventWaiverExpiring {
+		t.Errorf("sweep: %d %v %+v; want waiver.expiring", n, err, w.changes)
+	}
+	if n, _ := w.policies.SweepWaivers(ctx); n != 0 {
+		t.Errorf("second sweep: %d changes; want none", n)
+	}
+	w.clk.Advance(73 * time.Hour)
+	if n, err := w.policies.SweepWaivers(ctx); err != nil || n != 1 || w.last() != policy.EventWaiverExpired {
+		t.Fatalf("sweep at expiry: %d %v %+v", n, err, w.changes)
+	}
+	if d, events := w.evil(); d.State != rules.Denied || events[len(events)-1].Cause != "waiver "+id+" expired" {
+		t.Errorf("after expiry: %+v %+v", d, events[len(events)-1])
+	}
+	if got, _ := w.policies.Waiver(ctx, id); got.State != policy.WaiverExpired {
+		t.Errorf("expired waiver: %+v", got)
+	}
+	if _, err := w.policies.RevokeWaiver(ctx, "admin", id, "bob"); !errors.Is(err, policy.ErrInvalidWaiver) {
+		t.Errorf("revoke an expired waiver: %v", err)
+	}
+}
+
+// checkPackageWaiver: a package waiver covers every version; revoking it
+// ends it.
+func checkPackageWaiver(t *testing.T, w *waiverEnv) {
+	t.Helper()
+	ctx := t.Context()
+	pw, err := w.policies.AddWaiver(ctx, "admin", policy.NewWaiver{
+		PURL: "pkg:npm/evil", Rules: []string{"org/deny-malware"}, Reason: "vendored fork", By: "alice", ExpiresAt: w.clk.Now().Add(30 * 24 * time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d, _ := w.evil(); d.State != rules.Allowed {
+		t.Errorf("package waiver: %+v", d)
+	}
+	if active, _ := w.policies.Waivers(ctx, false); len(active) != 1 || active[0].ID != pw.ID {
+		t.Errorf("active waivers: %+v", active)
+	}
+	if all, _ := w.policies.Waivers(ctx, true); len(all) != 2 {
+		t.Errorf("all waivers: %+v", all)
+	}
+	if got, err := w.policies.RevokeWaiver(ctx, "admin", pw.ID, "bob"); err != nil || got.State != policy.WaiverRevoked || got.RevokedBy != "bob" {
+		t.Fatalf("revoke: %+v %v", got, err)
+	}
+	if d, _ := w.evil(); d.State != rules.Denied {
+		t.Errorf("after revoke: %+v", d)
+	}
 }
