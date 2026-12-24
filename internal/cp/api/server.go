@@ -32,16 +32,19 @@ type Options struct {
 	Log        *slog.Logger
 	// Metrics registers the API's metrics; nil registers none.
 	Metrics prometheus.Registerer
+	// Retention is reported by the status endpoint.
+	Retention gen.Retention
 }
 
 // server implements gen.StrictServerInterface.
 type server struct {
-	version  string
-	db       Database
-	identity identity.Service
-	ledger   ledger.Service
-	log      *slog.Logger
-	events   *prometheus.CounterVec
+	version   string
+	db        Database
+	identity  identity.Service
+	ledger    ledger.Service
+	log       *slog.Logger
+	events    *prometheus.CounterVec
+	retention gen.Retention
 }
 
 var _ gen.StrictServerInterface = (*server)(nil)
@@ -49,7 +52,7 @@ var _ gen.StrictServerInterface = (*server)(nil)
 // Handler returns the /v1 API, authenticated.
 func Handler(opts Options) http.Handler {
 	p := problems{log: opts.Log}
-	s := &server{version: opts.Version, db: opts.Database, identity: opts.Identity, ledger: opts.Ledger, log: opts.Log}
+	s := &server{version: opts.Version, db: opts.Database, identity: opts.Identity, ledger: opts.Ledger, log: opts.Log, retention: opts.Retention}
 	s.events = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "airlock_cp_events_total",
 		Help: "Usage events received from edges, by what became of them: accepted, duplicate or rejected.",
@@ -98,5 +101,22 @@ func (s *server) GetStatus(ctx context.Context, _ gen.GetStatusRequestObject) (g
 		out.Database.Ok = false
 	}
 	out.Database.SchemaVersion = v
+	out.Ledger = &gen.LedgerStatus{Retention: s.retention}
+	if !out.Database.Ok {
+		return out, nil
+	}
+	edges, err := s.identity.Edges(ctx, "", statusEdges)
+	if err != nil {
+		s.log.WarnContext(ctx, "status: edges unavailable", obs.KeyErr, err)
+		return out, nil
+	}
+	list := make([]gen.EdgeStatus, 0, len(edges))
+	for _, e := range edges {
+		list = append(list, gen.EdgeStatus{Name: e.Name, LastSeenAt: e.LastUsedAt})
+	}
+	out.Edges = &list
 	return out, nil
 }
+
+// statusEdges caps the edges the status endpoint lists.
+const statusEdges = 50

@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -90,5 +91,23 @@ func TestStatusErrors(t *testing.T) {
 				t.Errorf("stderr reveals the token: %q", got.stderr)
 			}
 		})
+	}
+}
+
+func TestStatusDetail(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"version":"v1","database":{"ok":true,"schema_version":5},
+			"ledger":{"retention":{"hot_days":90,"archive_days":0,"daily_days":0,"builds_days":0,"summary_days":0}},
+			"edges":[{"name":"edge-us-1","last_seen_at":"2026-12-23T12:00:00Z"},{"name":"edge-eu-1"}]}`)
+	}))
+	t.Cleanup(srv.Close)
+	got := airlockctl(t, map[string]string{"AIRLOCK_SERVER": srv.URL, "AIRLOCK_TOKEN": testToken}, "status")
+	want := "Retention      hot 90d, archive forever, daily forever, builds forever, summary forever (nothing is pruned before the archive, M9)\n" +
+		"Edges          edge-us-1, last delivered 2026-12-23T12:00:00Z\n" +
+		"               edge-eu-1, never delivered events\n"
+	if got.code != 0 || !strings.HasSuffix(got.stdout, want) {
+		t.Errorf("stdout:\n%s\nwant suffix:\n%s", got.stdout, want)
 	}
 }

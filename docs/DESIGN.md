@@ -519,6 +519,7 @@ audit.log(id, at, actor, action, target, before jsonb, after jsonb)
 **As built in M2:**
 - Catalog versions have `bigint` IDs (`catalog.versions.id`), which the ledger's compact tiers refer to.
 - `build_manifests.version_ids` is a sorted `bigint[]` for now, not the delta-encoded `bytea`; declared IDs come with M5.
+- Retention settings (`ledger.hot`, `archive`, `daily`, `builds`, `summary`) exist and are reported by `GET /v1/status`, but every one defaults to forever and nothing is pruned: the defaults in the table above take effect with the archive (M9).
 - The compact tiers count only events that are usage: an `artifact` with a package and version, a 2xx status, and a named project. Every event is still kept raw in `usage_events`, including anonymous and failed requests.
 - The ledger refers to identity and catalog rows by ID, with no foreign keys across modules (ARCH-MOD-3).
 - Monthly `usage_events` partitions are created by the ingest as events for a new month arrive.

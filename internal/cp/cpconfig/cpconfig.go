@@ -19,6 +19,24 @@ type Config struct {
 	TLS      TLS      `yaml:"tls"`
 	Database Database `yaml:"database"`
 	Auth     Auth     `yaml:"auth"`
+	Ledger   Ledger   `yaml:"ledger"`
+}
+
+// Ledger is how long each ledger tier keeps data (DESIGN §9.1). Zero
+// means forever. In M2 every tier defaults to forever and nothing is
+// pruned: ROADMAP M2 keeps everything in hot storage until the archive
+// ships (M9), which moves data out of hot storage rather than deleting it.
+type Ledger struct {
+	Hot     config.Duration `yaml:"hot"`     // raw usage_events
+	Archive config.Duration `yaml:"archive"` // archived raw events
+	Daily   config.Duration `yaml:"daily"`   // usage_daily
+	Builds  config.Duration `yaml:"builds"`  // build_manifests
+	Summary config.Duration `yaml:"summary"` // usage_summary
+}
+
+// tiers names each retention setting, for validation and reports.
+func (l Ledger) tiers() map[string]config.Duration {
+	return map[string]config.Duration{"hot": l.Hot, "archive": l.Archive, "daily": l.Daily, "builds": l.Builds, "summary": l.Summary}
 }
 
 // TLS is the certificate the API serves. Plain HTTP must be chosen
@@ -86,6 +104,11 @@ func (c Config) Validate() error {
 	}
 	if c.Database.MaxConns < 0 || c.Database.MaxConns > 1000 {
 		bad("database.max_conns %d is out of range (0 to 1000)", c.Database.MaxConns)
+	}
+	for name, d := range c.Ledger.tiers() {
+		if d < 0 {
+			bad("ledger.%s is negative (0 means forever)", name)
+		}
 	}
 	if n := len(c.Auth.AdminToken.Reveal()); n < minTokenLen {
 		bad("auth.admin_token must be at least %d characters (it has %d)", minTokenLen, n)

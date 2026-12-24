@@ -72,7 +72,17 @@ On `admin_listen`, labels from closed sets only (ARCH-OBS-2):
 | `tls.disabled` | `false` | Serve plain HTTP, for a control plane behind a TLS-terminating proxy. |
 | `database.url` | none (required) | PostgreSQL URL, such as `postgres://airlock:…@db:5432/airlock`. It holds a password: set it with `AIRLOCK_DATABASE_URL`, not in the file. Never logged. |
 | `database.max_conns` | `0` (pgx's default: the larger of 4 and the CPU count) | Connection pool size, at most 1000. |
+| `ledger.hot` | `0` (forever) | How long raw usage events stay in PostgreSQL, such as `90d`. |
+| `ledger.archive` | `0` (forever) | How long archived raw events are kept. |
+| `ledger.daily` | `0` (forever) | How long daily rollups are kept. |
+| `ledger.builds` | `0` (forever) | How long build manifests are kept. |
+| `ledger.summary` | `0` (forever) | How long the usage summary ("who used X") is kept. |
 | `auth.admin_token` | none (required) | Bearer token with every permission, at least 32 characters. Until roles and per-user tokens arrive it is the only API credential. Set it with `AIRLOCK_AUTH_ADMIN_TOKEN`. Never logged. |
+
+The `ledger.*` settings are recorded and shown by `airlockctl status`, but
+nothing is pruned until the archive ships (M9, DESIGN §9.1). Until then
+every tier keeps everything, whatever they say. Durations take `s`, `m`,
+`h` or `d`.
 
 At startup airlock-cp connects (10 s timeout), applies any migrations not
 yet applied (under an advisory lock, so replicas take turns) and only then

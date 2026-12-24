@@ -485,6 +485,37 @@ components:
       properties:
         version: { type: string, description: "airlock-cp build version." }
         database: { $ref: "#/components/schemas/DatabaseStatus" }
+        edges:
+          type: array
+          description: The edges (at most 50), with when each last delivered events.
+          items: { $ref: "#/components/schemas/EdgeStatus" }
+        ledger: { $ref: "#/components/schemas/LedgerStatus" }
+    EdgeStatus:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        last_seen_at:
+          type: string
+          format: date-time
+          description: When its token last authenticated, to the minute; absent if never.
+    LedgerStatus:
+      type: object
+      required: [retention]
+      properties:
+        retention: { $ref: "#/components/schemas/Retention" }
+    Retention:
+      type: object
+      description: >-
+        How long each tier keeps data, in days; 0 means forever. Nothing is
+        pruned before the archive ships (M9).
+      required: [hot_days, archive_days, daily_days, builds_days, summary_days]
+      properties:
+        hot_days: { type: integer, format: int64 }
+        archive_days: { type: integer, format: int64 }
+        daily_days: { type: integer, format: int64 }
+        builds_days: { type: integer, format: int64 }
+        summary_days: { type: integer, format: int64 }
     DatabaseStatus:
       type: object
       required: [ok, schema_version]

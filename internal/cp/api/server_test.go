@@ -58,8 +58,13 @@ func TestStatus(t *testing.T) {
 		db   fakeDB
 		want gen.Status
 	}{
-		"database up":   {fakeDB{version: 3}, gen.Status{Version: "v-test", Database: gen.DatabaseStatus{Ok: true, SchemaVersion: 3}}},
-		"database down": {fakeDB{err: errors.New("connection refused")}, gen.Status{Version: "v-test", Database: gen.DatabaseStatus{Ok: false}}},
+		"database up": {fakeDB{version: 3}, gen.Status{
+			Version: "v-test", Database: gen.DatabaseStatus{Ok: true, SchemaVersion: 3},
+			Edges: &[]gen.EdgeStatus{}, Ledger: &gen.LedgerStatus{},
+		}},
+		"database down": {fakeDB{err: errors.New("connection refused")}, gen.Status{
+			Version: "v-test", Database: gen.DatabaseStatus{Ok: false}, Ledger: &gen.LedgerStatus{},
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

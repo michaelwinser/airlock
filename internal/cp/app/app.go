@@ -25,6 +25,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"golang.org/x/sync/errgroup"
 
+	gen "github.com/michaelwinser/airlock/api"
 	"github.com/michaelwinser/airlock/internal/cp/api"
 	catalogstore "github.com/michaelwinser/airlock/internal/cp/catalog/store"
 	"github.com/michaelwinser/airlock/internal/cp/cpconfig"
@@ -33,6 +34,7 @@ import (
 	"github.com/michaelwinser/airlock/internal/cp/postgres"
 	"github.com/michaelwinser/airlock/internal/shared/buildinfo"
 	"github.com/michaelwinser/airlock/internal/shared/clock"
+	"github.com/michaelwinser/airlock/internal/shared/config"
 	"github.com/michaelwinser/airlock/internal/shared/id"
 	"github.com/michaelwinser/airlock/internal/shared/obs"
 	"github.com/michaelwinser/airlock/migrations"
@@ -71,7 +73,7 @@ func Run(ctx context.Context, opts Options) error {
 	mux.Handle("/v1/", api.Handler(api.Options{
 		Version: buildinfo.Get().Version, AdminToken: cfg.Auth.AdminToken,
 		Database: database{pool}, Identity: idents, Ledger: ledgerstore.New(pool, opts.Clock, idents, catalogstore.New(pool)), Log: opts.Log,
-		Metrics: reg,
+		Metrics: reg, Retention: retention(cfg.Ledger),
 	}))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "ok\n") // Liveness only; nothing to do on a failed write.
@@ -171,4 +173,12 @@ func recoverer(log *slog.Logger, next http.Handler) http.Handler {
 		}()
 		next.ServeHTTP(w, r)
 	})
+}
+
+func retention(r cpconfig.Ledger) gen.Retention {
+	days := func(d config.Duration) int64 { return int64(time.Duration(d) / (24 * time.Hour)) }
+	return gen.Retention{
+		HotDays: days(r.Hot), ArchiveDays: days(r.Archive), DailyDays: days(r.Daily),
+		BuildsDays: days(r.Builds), SummaryDays: days(r.Summary),
+	}
 }

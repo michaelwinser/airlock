@@ -44,7 +44,12 @@ func compose(args ...string) []string {
 // docker runs docker with args and returns stdout and stderr.
 func docker(t *testing.T, timeout time.Duration, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), timeout)
+	return dockerCtx(t.Context(), timeout, args...)
+}
+
+// dockerCtx is docker for cleanups, which run after t.Context is done.
+func dockerCtx(parent context.Context, timeout time.Duration, args ...string) (stdout, stderr string, err error) {
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	var o, e bytes.Buffer

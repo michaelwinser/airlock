@@ -120,6 +120,13 @@ type EdgeList struct {
 	NextCursor *string `json:"next_cursor,omitempty"`
 }
 
+// EdgeStatus defines model for EdgeStatus.
+type EdgeStatus struct {
+	// LastSeenAt When its token last authenticated, to the minute; absent if never.
+	LastSeenAt *time.Time `json:"last_seen_at,omitempty"`
+	Name       string     `json:"name"`
+}
+
 // EdgeToken defines model for EdgeToken.
 type EdgeToken struct {
 	CreatedAt time.Time `json:"created_at"`
@@ -152,6 +159,12 @@ type IngestResult struct {
 	// Duplicates Events recorded by an earlier delivery.
 	Duplicates int         `json:"duplicates"`
 	Rejected   []Rejection `json:"rejected"`
+}
+
+// LedgerStatus defines model for LedgerStatus.
+type LedgerStatus struct {
+	// Retention How long each tier keeps data, in days; 0 means forever. Nothing is pruned before the archive ships (M9).
+	Retention Retention `json:"retention"`
 }
 
 // Problem An RFC 9457 problem. `type` is stable per error kind (docs/api.md).
@@ -209,9 +222,22 @@ type Rejection struct {
 	Reason string `json:"reason"`
 }
 
+// Retention How long each tier keeps data, in days; 0 means forever. Nothing is pruned before the archive ships (M9).
+type Retention struct {
+	ArchiveDays int64 `json:"archive_days"`
+	BuildsDays  int64 `json:"builds_days"`
+	DailyDays   int64 `json:"daily_days"`
+	HotDays     int64 `json:"hot_days"`
+	SummaryDays int64 `json:"summary_days"`
+}
+
 // Status defines model for Status.
 type Status struct {
 	Database DatabaseStatus `json:"database"`
+
+	// Edges The edges (at most 50), with when each last delivered events.
+	Edges  *[]EdgeStatus `json:"edges,omitempty"`
+	Ledger *LedgerStatus `json:"ledger,omitempty"`
 
 	// Version airlock-cp build version.
 	Version string `json:"version"`

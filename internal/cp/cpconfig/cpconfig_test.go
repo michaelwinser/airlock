@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/michaelwinser/airlock/internal/cp/cpconfig"
 )
@@ -18,7 +19,7 @@ func env(m map[string]string) func(string) (string, bool) {
 func TestLoad(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "cp.yaml")
-	if err := os.WriteFile(path, []byte("listen: \":9000\"\ntls: {disabled: true}\ndatabase: {max_conns: 8}\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("listen: \":9000\"\ntls: {disabled: true}\ndatabase: {max_conns: 8}\nledger: {hot: 90d, daily: 730d}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c, err := cpconfig.Load(path, env(map[string]string{
@@ -28,7 +29,8 @@ func TestLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.Listen != ":9000" || !c.TLS.Disabled || c.Database.MaxConns != 8 ||
-		c.Database.URL.Reveal() != "postgres://u:p@db/airlock" || !c.Auth.AdminToken.Equal(token) {
+		c.Database.URL.Reveal() != "postgres://u:p@db/airlock" || !c.Auth.AdminToken.Equal(token) ||
+		time.Duration(c.Ledger.Hot) != 90*24*time.Hour || time.Duration(c.Ledger.Daily) != 730*24*time.Hour || c.Ledger.Summary != 0 {
 		t.Errorf("loaded %+v", c)
 	}
 }
@@ -37,12 +39,12 @@ func TestValidateReportsEverything(t *testing.T) {
 	t.Parallel()
 	_, err := cpconfig.Load("", env(map[string]string{
 		"AIRLOCK_LISTEN": "nope", "AIRLOCK_AUTH_ADMIN_TOKEN": "short", "AIRLOCK_DATABASE_MAX_CONNS": "-1",
-		"AIRLOCK_TLS_CERT_FILE": "c",
+		"AIRLOCK_TLS_CERT_FILE": "c", "AIRLOCK_LEDGER_HOT": "-1h",
 	}))
 	if err == nil {
 		t.Fatal("invalid config accepted")
 	}
-	for _, want := range []string{"listen", "tls.cert_file and tls.key_file", "database.url is required", "max_conns", "admin_token must be at least 32 characters (it has 5)"} {
+	for _, want := range []string{"listen", "tls.cert_file and tls.key_file", "database.url is required", "max_conns", "admin_token must be at least 32 characters (it has 5)", "ledger.hot is negative"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not mention %q", err, want)
 		}

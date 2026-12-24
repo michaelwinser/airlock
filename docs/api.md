@@ -12,6 +12,14 @@ Every `/v1` request needs `Authorization: Bearer <token>`. In M2 the only
 token is the admin token (`auth.admin_token`, docs/configuration.md); roles
 and per-user tokens come later (DESIGN §10).
 
+## Status
+
+`GET /v1/status` reports the build version, the database (reachable, schema
+version), the ledger's retention settings in days (0 is forever) and up to
+50 edges, each with when its token last authenticated, to the minute. That
+is in practice when it last delivered events. Edges are left out while the
+database is unreachable.
+
 ## Ledger
 
 - `GET /v1/packages/{purl}/users`: the projects that fetched a package, one

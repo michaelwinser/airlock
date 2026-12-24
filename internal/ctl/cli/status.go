@@ -3,8 +3,11 @@ package cli
 import (
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/spf13/cobra"
+
+	gen "github.com/michaelwinser/airlock/api"
 )
 
 func newStatus(env Env) *cobra.Command {
@@ -44,10 +47,46 @@ func newStatus(env Env) *cobra.Command {
 				db = "UNREACHABLE"
 			}
 			return writeOut(env.Stdout, fmt.Sprintf("Control plane  %s  (version %s)\nDatabase       %s, schema version %d\n",
-				c.server, st.Version, db, st.Database.SchemaVersion))
+				c.server, st.Version, db, st.Database.SchemaVersion)+statusDetail(st))
 		},
 	}
 	sf.register(cmd)
 	outputFlag(cmd, &output)
 	return cmd
+}
+
+// statusDetail is the ledger's retention and the edges, when reported.
+func statusDetail(st *gen.Status) string {
+	var b strings.Builder
+	if st.Ledger != nil {
+		r := st.Ledger.Retention
+		fmt.Fprintf(&b, "Retention      hot %s, archive %s, daily %s, builds %s, summary %s (nothing is pruned before the archive, M9)\n",
+			days(r.HotDays), days(r.ArchiveDays), days(r.DailyDays), days(r.BuildsDays), days(r.SummaryDays))
+	}
+	if st.Edges == nil {
+		return b.String()
+	}
+	if len(*st.Edges) == 0 {
+		b.WriteString("Edges          none; add one with airlockctl edge create\n")
+		return b.String()
+	}
+	for i, e := range *st.Edges {
+		label := ""
+		if i == 0 {
+			label = "Edges"
+		}
+		seen := "never delivered events"
+		if e.LastSeenAt != nil {
+			seen = "last delivered " + stamp(*e.LastSeenAt)
+		}
+		fmt.Fprintf(&b, "%-15s%s, %s\n", label, e.Name, seen)
+	}
+	return b.String()
+}
+
+func days(n int64) string {
+	if n == 0 {
+		return "forever"
+	}
+	return fmt.Sprintf("%dd", n)
 }
