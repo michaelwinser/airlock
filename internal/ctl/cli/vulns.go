@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -84,14 +85,11 @@ func renderFindings(output, raw string, list *gen.FindingList) string {
 	case "json":
 		return raw // The API's JSON, unmodified (CODE-CLI-2).
 	case "csv":
-		var b bytes.Buffer
-		w := csv.NewWriter(&b)
-		_ = w.Write(findingHeader) // A bytes.Buffer never fails.
+		rows := make([][]string, 0, len(list.Items))
 		for _, f := range list.Items {
-			_ = w.Write(findingRow(f, false))
+			rows = append(rows, findingRow(f, false))
 		}
-		w.Flush()
-		return b.String()
+		return csvOf(findingHeader, rows)
 	}
 	if len(list.Items) == 0 && list.NextCursor == nil {
 		return "No findings.\n"
@@ -131,8 +129,8 @@ func newAdvisory(env Env) *cobra.Command {
 		Example: "  airlockctl advisory affected GHSA-35jh-r3h4-6jhm\n  airlockctl advisory affected GO-2020-0015",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := checkOutput(output); err != nil {
-				return err
+			if output != "csv" && checkOutput(output) != nil {
+				return usagef("--output %q: use text, json or csv", output)
 			}
 			c, err := sf.client(env)
 			if err != nil {
@@ -145,14 +143,18 @@ func newAdvisory(env Env) *cobra.Command {
 			if resp.StatusCode() != http.StatusOK || resp.JSON200 == nil {
 				return apiError(c.server, resp.StatusCode(), resp.Body)
 			}
-			if output == "json" {
+			switch output {
+			case "json":
 				return writeOut(env.Stdout, string(resp.Body))
+			case "csv":
+				return writeOut(env.Stdout, csvOf(affectedHeader, affectedRows(resp.JSON200)))
 			}
 			return writeOut(env.Stdout, renderAdvisory(resp.JSON200))
 		},
 	}
 	sf.register(affected)
 	outputFlag(affected, &output)
+	affected.Flags().Lookup("output").Usage = "output format: text, json (the API's JSON) or csv"
 	cmd.AddCommand(affected)
 	return cmd
 }
@@ -167,6 +169,18 @@ func renderAdvisory(r *gen.AdvisoryReport) string {
 	if a.WithdrawnAt != nil {
 		fmt.Fprintf(&b, "WITHDRAWN %s\n", stamp(*a.WithdrawnAt))
 	}
+	rows := affectedRows(r)
+	if len(rows) == 0 {
+		return b.String() + "No catalog version is affected: no project used one.\n"
+	}
+	return b.String() + "\n" + table(strings.Join(affectedHeader, "\t"), rows)
+}
+
+var affectedHeader = []string{"PROJECT", "PACKAGE", "VERSION", "FINDING", "BUILDS", "LAST BUILD"}
+
+// affectedRows is one row per project and affected version; a version no
+// project used is listed once, as "(no project)".
+func affectedRows(r *gen.AdvisoryReport) [][]string {
 	var rows [][]string
 	for _, v := range r.Affected {
 		state := string(v.Finding.State)
@@ -178,11 +192,16 @@ func renderAdvisory(r *gen.AdvisoryReport) string {
 			if u.LastBuild != nil {
 				last = u.LastBuild.Name
 			}
-			rows = append(rows, []string{u.Project.Path, u.Purl, u.Version, state, fmt.Sprint(u.BuildCount), last})
+			rows = append(rows, []string{u.Project.Path, u.Purl, u.Version, state, strconv.FormatInt(u.BuildCount, 10), last})
 		}
 	}
-	if len(rows) == 0 {
-		return b.String() + "No catalog version is affected: no project used one.\n"
-	}
-	return b.String() + "\n" + table("PROJECT\tPACKAGE\tVERSION\tFINDING\tBUILDS\tLAST BUILD", rows)
+	return rows
+}
+
+func csvOf(header []string, rows [][]string) string {
+	var b bytes.Buffer
+	w := csv.NewWriter(&b)
+	_ = w.Write(header) // A bytes.Buffer never fails.
+	_ = w.WriteAll(rows)
+	return b.String()
 }
