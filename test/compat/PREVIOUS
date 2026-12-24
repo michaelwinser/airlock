@@ -1,5 +1,5 @@
 # The previous accepted milestone, for cross-plane compatibility tests
 # (ARCH-TEST-5, test/compat/compat.sh). Update it when a milestone is
 # accepted.
-MILESTONE=M4
-REF=11b81f2d063a20c2f5cbb24ad4955dda56a60add
+MILESTONE=M5
+REF=ef499561a85394e7477728c7a2ec4e38b3e8e220
