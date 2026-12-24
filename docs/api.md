@@ -137,7 +137,8 @@ IP can raise. In M2 edges ship package downloads only.
 ## Vulnerabilities
 
 Findings are versions OSV advisories affect (DESIGN §6.8), kept current as
-advisories change and the catalog grows. OSV often reports one
+advisories change and the catalog grows, and versions other tools report
+as affected (DESIGN §7.6). OSV often reports one
 vulnerability under several IDs (a GHSA and a RUSTSEC advisory that alias
 each other and a CVE, say): those are one finding. Its `advisory` is the
 most severe of them still open, `also_known_as` lists every other ID, and
@@ -155,7 +156,22 @@ these endpoints answer `bad-request`.
   advisory's summary, severity, CVSS score and
   aliases, and `fixed_in`, the lowest version the advisory says fixes it.
   A resolved finding says why: `withdrawn`, or `not_affected` when the
-  advisory no longer names the version.
+  advisory, or the report's source, no longer names the version.
+  `sources` says who reported it (from M7): `osv` for Airlock's own
+  matching, and each report's source; `?source=` keeps findings a source
+  reported.
+- `POST /v1/findings:ingest?source=&format=`: a report from another tool,
+  as the raw body (`application/octet-stream`, at most 16 MiB). `format` is
+  `osv`: osv-scanner's JSON output, or OSV records whose `affected` entries
+  list versions (ranges alone are not read). The findings of `source` for
+  the versions the report names become exactly the report's; versions not
+  in the catalog are added. A report's findings never change another
+  source's, and are one finding with others of the same vulnerability by
+  alias. Advisories Airlock does not have are stored from the report (OSV's
+  own record replaces one if OSV publishes it). Policy rules see them, as
+  `advisories`, like Airlock's own. Answers what changed:
+  `{source, versions, opened, resolved}`. Audited as `findings.ingest`.
+  `source` is lower-case letters, digits and hyphens, and not `osv`.
 - `GET /v1/advisories/{advisory}`: one advisory by OSV ID or by any alias,
   such as `CVE-2021-25900` (where several advisories have the alias, the
   most severe), with every version the vulnerability affects or affected,

@@ -7,16 +7,28 @@ WHERE a.id = @advisory_id AND a.modified < @newer
 ON CONFLICT DO NOTHING;
 
 -- name: UpsertAdvisory :batchone
--- Inserts an advisory, or replaces it with a newer version. Returns its ID
--- only if it changed; an older or same version returns no row.
+-- Inserts an OSV advisory, or replaces it with a newer version, or
+-- replaces one a report supplied (migration 0022). Returns its ID only if
+-- it changed; an older or same version returns no row.
 INSERT INTO vuln.advisories (id, modified, published, withdrawn, summary, severity, cvss_score, aliases, doc, ingested_at, updated_at)
 VALUES (@id, @modified, @published, @withdrawn, @summary, @severity, @cvss_score, @aliases, @doc, @now, @now)
 ON CONFLICT (id) DO UPDATE SET
     modified = EXCLUDED.modified, published = EXCLUDED.published, withdrawn = EXCLUDED.withdrawn,
     summary = EXCLUDED.summary, severity = EXCLUDED.severity, cvss_score = EXCLUDED.cvss_score,
-    aliases = EXCLUDED.aliases, doc = EXCLUDED.doc, updated_at = EXCLUDED.updated_at
-WHERE EXCLUDED.modified > vuln.advisories.modified
+    aliases = EXCLUDED.aliases, doc = EXCLUDED.doc, updated_at = EXCLUDED.updated_at, source = 'osv'
+WHERE EXCLUDED.modified > vuln.advisories.modified OR vuln.advisories.source <> 'osv'
 RETURNING id;
+
+-- name: UpsertReportedAdvisory :batchexec
+-- Stores an advisory a report names, unless OSV has it (or another
+-- source supplied it first): a report never replaces OSV's record. The
+-- same source can update its own.
+INSERT INTO vuln.advisories (id, modified, published, summary, severity, cvss_score, aliases, doc, ingested_at, updated_at, source)
+VALUES (@id, @modified, @published, @summary, @severity, @cvss_score, @aliases, @doc, @now, @now, @source)
+ON CONFLICT (id) DO UPDATE SET
+    modified = EXCLUDED.modified, summary = EXCLUDED.summary, severity = EXCLUDED.severity,
+    cvss_score = EXCLUDED.cvss_score, aliases = EXCLUDED.aliases, doc = EXCLUDED.doc, updated_at = EXCLUDED.updated_at
+WHERE vuln.advisories.source = EXCLUDED.source;
 
 -- name: ClearAdvisoryPackages :batchexec
 DELETE FROM vuln.advisory_packages WHERE advisory_id = @advisory_id;

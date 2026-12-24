@@ -39,23 +39,25 @@ RETURNING id;
 -- name: ListFindingGroups :many
 -- Finding groups (migration 0012), most severe first, then newest. A
 -- group is open if any member is; its rank is its open members' highest
--- severity (all members', if none is open). Filters: scoped (only
--- version_ids), package_purl ('' for any), min_rank (0 for any severity)
--- and states. Keyset paging on (rank, first_seen_at, group_id).
+-- severity (all members', if none is open). Members can be of any
+-- source (migration 0022). Filters: scoped (only version_ids),
+-- package_purl ('' for any), source (a member of it; '' for any),
+-- min_rank (0 for any severity) and states. Keyset paging on (rank, first_seen_at, group_id).
 WITH g AS (
     SELECT COALESCE(f.group_id, f.id)::uuid AS group_id,
            COALESCE(max((CASE a.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END)) FILTER (WHERE f.state = 'open'), max((CASE a.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END)))::int AS rank,
            min(f.first_seen_at)::timestamptz AS first_seen_at,
-           bool_or(f.state = 'open')::boolean AS open
+           bool_or(f.state = 'open')::boolean AS open,
+           bool_or(f.source = sqlc.arg(source)::text)::boolean AS has_source
     FROM vuln.findings f JOIN vuln.advisories a ON a.id = f.advisory_id
-    WHERE f.source = 'osv'
-      AND (NOT sqlc.arg(scoped)::boolean OR f.version_id = ANY(sqlc.arg(version_ids)::bigint[]))
+    WHERE (NOT sqlc.arg(scoped)::boolean OR f.version_id = ANY(sqlc.arg(version_ids)::bigint[]))
       AND (sqlc.arg(package_purl)::text = '' OR f.package_purl = sqlc.arg(package_purl)::text)
     GROUP BY COALESCE(f.group_id, f.id)
 )
 SELECT g.group_id, g.rank, g.first_seen_at FROM g
 WHERE (CASE WHEN g.open THEN 'open' ELSE 'resolved' END) = ANY(sqlc.arg(states)::text[])
   AND g.rank >= sqlc.arg(min_rank)::int
+  AND (sqlc.arg(source)::text = '' OR g.has_source)
   AND (sqlc.arg(first_page)::boolean OR
        (g.rank, g.first_seen_at, g.group_id) < (sqlc.arg(after_rank)::int, sqlc.arg(after_seen)::timestamptz, sqlc.arg(after_id)::uuid))
 ORDER BY g.rank DESC, g.first_seen_at DESC, g.group_id DESC
@@ -64,10 +66,9 @@ LIMIT sqlc.arg(max_rows)::int;
 -- name: GroupMembers :many
 -- The findings of some groups, with their advisories, oldest first.
 SELECT f.id, f.group_id, f.advisory_id, f.version_id, f.package_purl, f.version, f.state,
-       f.first_seen_at, f.resolved_at, f.resolved_reason, a.doc
+       f.first_seen_at, f.resolved_at, f.resolved_reason, a.doc, f.source
 FROM vuln.findings f JOIN vuln.advisories a ON a.id = f.advisory_id
-WHERE f.source = 'osv'
-  AND (f.group_id = ANY(@group_ids::uuid[]) OR (f.group_id IS NULL AND f.id = ANY(@group_ids::uuid[])))
+WHERE (f.group_id = ANY(@group_ids::uuid[]) OR (f.group_id IS NULL AND f.id = ANY(@group_ids::uuid[])))
 ORDER BY f.first_seen_at, f.id;
 
 -- name: AdvisoriesNamed :many
@@ -76,14 +77,14 @@ SELECT id, doc FROM vuln.advisories WHERE id = @name OR aliases @> ARRAY[@name::
 
 -- name: GroupsOfAdvisories :many
 SELECT DISTINCT COALESCE(group_id, id)::uuid AS group_id FROM vuln.findings
-WHERE advisory_id = ANY(@advisory_ids::text[]) AND source = 'osv';
+WHERE advisory_id = ANY(@advisory_ids::text[]);
 
 -- name: VersionFindings :many
--- Every finding of some versions, any state, with its advisory's IDs,
--- oldest first per version: what grouping reads.
+-- Every finding of some versions, any state and source, with its
+-- advisory's IDs, oldest first per version: what grouping reads.
 SELECT f.id, f.group_id, f.version_id, f.package_purl, f.version, f.state, f.advisory_id, a.aliases
 FROM vuln.findings f JOIN vuln.advisories a ON a.id = f.advisory_id
-WHERE f.version_id = ANY(@version_ids::bigint[]) AND f.source = @source
+WHERE f.version_id = ANY(@version_ids::bigint[])
 ORDER BY f.version_id, f.first_seen_at, f.id;
 
 -- name: SetFindingGroup :batchexec
@@ -94,8 +95,9 @@ SELECT EXISTS (SELECT 1 FROM vuln.findings WHERE group_id IS NULL)::boolean;
 
 -- name: OpenAdvisoriesOf :many
 -- The advisories of the versions' open findings: the facts policy rules
--- test (internal/shared/rules).
-SELECT f.version_id, a.id, a.aliases, a.severity, a.cvss_score, (a.withdrawn IS NOT NULL)::bool AS withdrawn
+-- test (internal/shared/rules). Once per advisory, however many sources
+-- report it.
+SELECT DISTINCT f.version_id, a.id, a.aliases, a.severity, a.cvss_score, (a.withdrawn IS NOT NULL)::bool AS withdrawn
 FROM vuln.findings f JOIN vuln.advisories a ON a.id = f.advisory_id
 WHERE f.version_id = ANY(@version_ids::bigint[]) AND f.state = 'open'
 ORDER BY f.version_id, a.id;

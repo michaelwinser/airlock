@@ -81,8 +81,12 @@ func Merge(groupID string, members []Report) Report {
 		}
 	}
 	ids := map[string]bool{}
+	sources := map[string]bool{}
 	withdrawn := true
 	for _, m := range ms {
+		for _, src := range m.Sources {
+			sources[src] = true
+		}
 		r.FirstSeen = earliest(r.FirstSeen, m.FirstSeen)
 		r.FixedIn = cmp.Or(r.FixedIn, m.FixedIn)
 		if m.ResolvedAt.After(r.ResolvedAt) {
@@ -100,6 +104,11 @@ func Merge(groupID string, members []Report) Report {
 		r.AlsoKnownAs = append(r.AlsoKnownAs, id)
 	}
 	slices.Sort(r.AlsoKnownAs)
+	r.Sources = make([]string, 0, len(sources))
+	for src := range sources {
+		r.Sources = append(r.Sources, src)
+	}
+	slices.Sort(r.Sources)
 	switch {
 	case r.State == StateOpen:
 		r.ResolvedAt, r.Reason = time.Time{}, ""

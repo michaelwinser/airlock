@@ -34,6 +34,7 @@ var strictBodies = map[string]reflect.Type{
 // operation with a body is in exactly one of the two tables.
 var lenientBodies = map[string]bool{
 	"POST /v1/dataplane/events": true,
+	"POST /v1/findings:ingest":  true, // a report, in its own format
 }
 
 // strictJSON decodes the body of a listed operation into its type with

@@ -14,7 +14,7 @@ import (
 	gen "github.com/michaelwinser/airlock/api"
 )
 
-var findingHeader = []string{"SEVERITY", "ADVISORY", "CVE", "PACKAGE", "VERSION", "FIXED IN", "STATE", "SUMMARY"}
+var findingHeader = []string{"SEVERITY", "ADVISORY", "CVE", "PACKAGE", "VERSION", "FIXED IN", "STATE", "SOURCE", "SUMMARY"}
 
 // csvFindingHeader adds every other ID of the vulnerability.
 var csvFindingHeader = append(slices.Clone(findingHeader), "ALSO KNOWN AS")
@@ -23,15 +23,17 @@ func newVulns(env Env) *cobra.Command {
 	var (
 		l                             listFlags
 		project, build, pkg, severity string
-		state                         string
+		state, source                 string
 	)
 	cmd := &cobra.Command{
 		Use:   "vulns",
 		Short: "List vulnerability findings, most severe first",
-		Long: "vulns lists versions that OSV advisories affect: across the organization, or only the versions\n" +
-			"one project or one build used, or one package's. Open findings only, unless --state says otherwise.",
+		Long: "vulns lists versions that vulnerabilities affect: across the organization, or only the versions\n" +
+			"one project or one build used, or one package's. Open findings only, unless --state says otherwise.\n" +
+			"SOURCE says who reported each: osv for Airlock's own matching of OSV advisories, and the source of\n" +
+			"each report sent with airlockctl findings ingest (or by Dependency-Track).",
 		Example: "  airlockctl vulns\n  airlockctl vulns --project team-a/payments-api --severity high\n" +
-			"  airlockctl vulns --build team-a/payments-api~1234 -o csv",
+			"  airlockctl vulns --build team-a/payments-api~1234 -o csv\n  airlockctl vulns --source trivy",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if l.output != "csv" {
@@ -44,6 +46,9 @@ func newVulns(env Env) *cobra.Command {
 				return err
 			}
 			params := findingParams(l, project, build, pkg, severity, state)
+			if source != "" {
+				params.Source = &source
+			}
 			resp, err := c.ListFindingsWithResponse(cmd.Context(), params)
 			if err != nil {
 				return callError(c.server, err)
@@ -61,6 +66,7 @@ func newVulns(env Env) *cobra.Command {
 	cmd.Flags().StringVar(&pkg, "package", "", "only this package (versionless package URL)")
 	cmd.Flags().StringVar(&severity, "severity", "", "the lowest severity to show: critical, high, medium or low")
 	cmd.Flags().StringVar(&state, "state", "", "open (the default), resolved or all")
+	cmd.Flags().StringVar(&source, "source", "", "only findings this source reported (osv, or a report's source)")
 	return cmd
 }
 
@@ -118,7 +124,15 @@ func findingRow(f gen.Finding, short bool) []string {
 	if f.ResolvedReason != nil {
 		state += " (" + string(*f.ResolvedReason) + ")"
 	}
-	return []string{strings.ToUpper(string(f.Advisory.Severity)), f.Advisory.Id, cves(f), f.Purl, f.Version, fixed, state, summary}
+	sep := " "
+	if short {
+		sep = ","
+	}
+	sources := "-"
+	if f.Sources != nil && len(*f.Sources) > 0 {
+		sources = strings.Join(*f.Sources, sep)
+	}
+	return []string{strings.ToUpper(string(f.Advisory.Severity)), f.Advisory.Id, cves(f), f.Purl, f.Version, fixed, state, sources, summary}
 }
 
 // cves are the CVE IDs a finding is known by, or "-": the ID people

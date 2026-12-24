@@ -43,7 +43,7 @@ func newEnv(t *testing.T) *env {
 	clk := clocktest.New(t0)
 	e := &env{t: t, cat: catalogstore.New(pool, nil), vulns: store.New(pool, clk), clk: clk, pool: pool}
 	e.m = match.New(match.Options{
-		Store: e.vulns, Catalog: e.cat, IDs: id.NewULID(clk), Log: slog.New(slog.DiscardHandler),
+		Store: e.vulns, Catalog: e.cat, IDs: id.NewULID(clk), Clock: clk, Log: slog.New(slog.DiscardHandler),
 		Changed: func(_ context.Context, _ *store.Matching, cs []vuln.FindingChange) error {
 			e.changes = append(e.changes, cs...)
 			return nil

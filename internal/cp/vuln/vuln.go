@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"time"
@@ -154,8 +155,43 @@ type Feed struct {
 }
 
 // SourceOSV marks findings Airlock made by matching OSV advisories, as
-// opposed to findings ingested from scanners (later).
+// opposed to findings reported by scanners and other tools, which carry
+// the name of their source (POST /v1/findings:ingest).
 const SourceOSV = "osv"
+
+// Ingested is what storing a report changed.
+type Ingested struct {
+	Versions int // the versions the report named
+	Opened   int // findings opened or reopened
+	Resolved int // findings of the source the report no longer lists
+}
+
+// Ingester stores reports from other tools (POST /v1/findings:ingest).
+type Ingester interface {
+	// Ingest reads a report in format and makes the findings of source
+	// for the versions it names exactly the report's. Versions not in
+	// the catalog are added. A report Airlock cannot read is
+	// ErrInvalidReport. actor names who sent it, for the audit log.
+	Ingest(ctx context.Context, actor, source, format string, raw []byte) (Ingested, error)
+}
+
+// MaxReport bounds one report.
+const MaxReport = 16 << 20
+
+// ErrInvalidReport is a report, or a source name, Airlock cannot use.
+var ErrInvalidReport = errors.New("invalid report")
+
+var sourceName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
+
+// CheckSource reports whether name can name a source of findings: lower
+// case letters, digits and hyphens, and not SourceOSV, which is
+// Airlock's own.
+func CheckSource(name string) error {
+	if !sourceName.MatchString(name) || name == SourceOSV {
+		return fmt.Errorf("%w: source %q is not 1 to 40 lower-case letters, digits and hyphens starting with a letter, other than %q", ErrInvalidReport, name, SourceOSV)
+	}
+	return nil
+}
 
 // Finding states and reasons for resolving one.
 const (
@@ -216,6 +252,9 @@ type Report struct {
 	// AlsoKnownAs are the other IDs of the vulnerability: the other
 	// advisories reporting it for this version, and every alias (Merge).
 	AlsoKnownAs []string
+	// Sources are who reported it: SourceOSV for Airlock's own matching,
+	// and the source of each report that did (Merge), sorted.
+	Sources []string
 }
 
 // AdvisorySummary is what reports show of an advisory.
@@ -239,6 +278,7 @@ type Filter struct {
 	Package    string   // a versionless package URL, or empty for any
 	Severity   string   // the lowest severity to include, or empty for all
 	States     []string // StateOpen, StateResolved; empty means open
+	Source     string   // only findings this source reported, or empty for any
 }
 
 // Page asks for one page: Cursor is the previous page's next cursor.

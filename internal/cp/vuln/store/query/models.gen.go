@@ -20,6 +20,7 @@ type VulnAdvisory struct {
 	Doc        []byte
 	IngestedAt pgtype.Timestamptz
 	UpdatedAt  pgtype.Timestamptz
+	Source     string
 }
 
 type VulnAdvisoryHistory struct {

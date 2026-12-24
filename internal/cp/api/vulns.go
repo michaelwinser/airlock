@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"time"
 
 	gen "github.com/michaelwinser/airlock/api"
@@ -79,6 +81,9 @@ func (s *server) findingFilter(ctx context.Context, q gen.ListFindingsParams) (v
 		default:
 			f.States = []string{string(*q.State)}
 		}
+	}
+	if q.Source != nil {
+		f.Source = *q.Source
 	}
 	var err error
 	switch {
@@ -161,6 +166,9 @@ func finding(r vuln.Report) gen.Finding {
 		FixedIn: optionalString(r.FixedIn), State: gen.FindingState(r.State), FirstSeenAt: r.FirstSeen,
 		ResolvedAt: optionalTime(r.ResolvedAt), AlsoKnownAs: r.AlsoKnownAs, Summary: r.Summary,
 	}
+	if len(r.Sources) > 0 {
+		g.Sources = &r.Sources
+	}
 	if g.AlsoKnownAs == nil {
 		g.AlsoKnownAs = []string{}
 	}
@@ -195,4 +203,30 @@ func WebhookEvent(id, eventType string, at time.Time, r vuln.Report) ([]byte, er
 		return nil, fmt.Errorf("encode webhook event: %w", err)
 	}
 	return b, nil
+}
+
+// ingestPath is where reports are sent; its bodies may be larger.
+const ingestPath = "/v1/findings:ingest"
+
+// IngestFindings implements gen.StrictServerInterface.
+func (s *server) IngestFindings(ctx context.Context, req gen.IngestFindingsRequestObject) (gen.IngestFindingsResponseObject, error) {
+	if s.ingest == nil {
+		return nil, &badRequest{errNoVuln}
+	}
+	if !req.Params.Format.Valid() {
+		return nil, &badRequest{fmt.Errorf("format %q is not osv", req.Params.Format)}
+	}
+	raw, err := io.ReadAll(req.Body)
+	if err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			return nil, &badRequest{fmt.Errorf("the report is larger than %d bytes", tooBig.Limit)}
+		}
+		return nil, fmt.Errorf("read report: %w", err)
+	}
+	got, err := s.ingest.Ingest(ctx, actor(ctx), req.Params.Source, string(req.Params.Format), raw)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Mapped to a problem by classify.
+	}
+	return gen.IngestFindings200JSONResponse{Source: req.Params.Source, Versions: got.Versions, Opened: got.Opened, Resolved: got.Resolved}, nil
 }

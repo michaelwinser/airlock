@@ -163,7 +163,7 @@ func Run(ctx context.Context, opts Options) error {
 		SBOM: sbomexport.New(sbomexport.Options{
 			Ledger: ledgers, Decisions: policies, Clock: opts.Clock, IDs: ids, Tool: "airlock-" + buildinfo.Get().Version,
 		}),
-		Metrics: reg, Retention: retention(cfg.Ledger), Jobs: jobCounter{pool}, Vuln: vulns.feeds(), Reports: vulns.reports(),
+		Metrics: reg, Retention: retention(cfg.Ledger), Jobs: jobCounter{pool}, Vuln: vulns.feeds(), Reports: vulns.reports(), Ingest: vulns.ingester(),
 		Clock: opts.Clock,
 	}))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -219,7 +219,7 @@ func vulnModule(cfg cpconfig.Vuln, pool *pgxpool.Pool, queue *jobs.Queue, ids id
 	st := vulnstore.New(pool, opts.Clock)
 	v := &vulnParts{
 		status: vulnFeeds{st, cfg.Ecosystems}, queue: queue, every: cfg.SyncInterval.D(),
-		match: match.Options{Store: st, IDs: ids, Log: opts.Log, Changed: findingEvents(n, opts.Clock, ids)},
+		match: match.Options{Store: st, IDs: ids, Clock: opts.Clock, Log: opts.Log, Changed: findingEvents(n, opts.Clock, ids)},
 	}
 	v.syncer = ingest.New(ingest.Options{
 		Source: src, Store: st, Ecosystems: cfg.Ecosystems, Log: opts.Log,
@@ -306,6 +306,14 @@ func (v *vulnParts) kinds() []jobs.Kind {
 		return nil
 	}
 	return append([]jobs.Kind{v.syncer.Kind(v.every), v.indexer.Kind()}, v.matcher.Kinds()...)
+}
+
+// ingester stores reports from other tools; nil with vuln disabled.
+func (v *vulnParts) ingester() vuln.Ingester {
+	if v == nil {
+		return nil
+	}
+	return v.matcher
 }
 
 func (v *vulnParts) reports() vuln.Reports {
