@@ -34,7 +34,15 @@ database is unreachable.
 - `GET /v1/builds/{build}`: what a build fetched. `{build}` is `bld_…` or
   `project~build`.
 
-Only artifact downloads that succeeded count (DESIGN §9, "As built in M2").
+- `GET /v1/anomalies`: flags for people to look at, newest first, with
+  `?project=` for one project's. In M2 the one kind is `new_network`: a
+  project seen from a network (a /24, or /64 for IPv6) it was not seen from
+  before. A project's first network is its baseline. IDs are `anm_` and the
+  ID of the event that raised it.
+
+Only artifact downloads that succeeded count (DESIGN §9, "As built in M2"),
+except for anomalies, which every event with a project and a source IP
+can raise.
 
 ## Data plane
 
@@ -55,7 +63,8 @@ page. `limit` is 1 to 500 (default 100). Cursors are opaque (ARCH-API-8).
 ## IDs
 
 IDs are ULIDs with a type prefix (ARCH-DATA-6): `prj_` for projects,
-`bld_` for builds, `edg_` for edges and `tok_` for tokens. Wherever an endpoint takes a
+`bld_` for builds, `edg_` for edges, `tok_` for tokens and `anm_` for
+anomalies. Wherever an endpoint takes a
 project, it also takes the project's path, with `/` written as `%2F`; an
 edge is named by its name.
 

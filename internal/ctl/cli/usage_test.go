@@ -19,6 +19,12 @@ func TestLedgerCommands(t *testing.T) {
 		seen = append(seen, r.URL.RequestURI())
 		w.Header().Set("Content-Type", "application/json")
 		switch {
+		case r.URL.Path == "/v1/anomalies" && r.URL.Query().Get("project") == "quiet":
+			_, _ = io.WriteString(w, `{"items":[]}`)
+		case r.URL.Path == "/v1/anomalies":
+			_, _ = io.WriteString(w, `{"items":[{"id":"anm_1","kind":"new_network","project":{"id":"prj_1","path":"team-a/api"},
+				"network":"192.0.2.0/24","source_ip":"192.0.2.5","identity":"team-a/api~b2",
+				"at":"2026-12-23T12:00:00Z","detected_at":"2026-12-23T12:00:01Z"}],"next_cursor":"n2"}`)
 		case strings.Contains(r.URL.RawPath, "nobody"):
 			_, _ = io.WriteString(w, `{"items":[]}`)
 		case strings.HasSuffix(r.URL.Path, "/users"):

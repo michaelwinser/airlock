@@ -7,6 +7,7 @@ package query
 
 import (
 	"context"
+	"net/netip"
 
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -72,6 +73,61 @@ func (q *Queries) AddSummary(ctx context.Context, arg AddSummaryParams) error {
 		arg.LastBuildIds,
 	)
 	return err
+}
+
+const anomalies = `-- name: Anomalies :many
+SELECT id, kind, project_id, network, identity, source_ip, at, detected_at FROM ledger.anomalies
+WHERE (NOT $1::boolean OR project_id = $2::uuid)
+  AND ($3::boolean OR (detected_at, id) < ($4::timestamptz, $5::uuid))
+ORDER BY detected_at DESC, id DESC
+LIMIT $6
+`
+
+type AnomaliesParams struct {
+	AnyProject bool
+	ProjectID  pgtype.UUID
+	FirstPage  bool
+	AfterAt    pgtype.Timestamptz
+	AfterID    pgtype.UUID
+	MaxRows    int32
+}
+
+// Newest first, keyset after (after_at, after_id) unless first_page;
+// one project's when project_id is set.
+func (q *Queries) Anomalies(ctx context.Context, arg AnomaliesParams) ([]LedgerAnomaly, error) {
+	rows, err := q.db.Query(ctx, anomalies,
+		arg.AnyProject,
+		arg.ProjectID,
+		arg.FirstPage,
+		arg.AfterAt,
+		arg.AfterID,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LedgerAnomaly
+	for rows.Next() {
+		var i LedgerAnomaly
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.ProjectID,
+			&i.Network,
+			&i.Identity,
+			&i.SourceIp,
+			&i.At,
+			&i.DetectedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const buildsOfProject = `-- name: BuildsOfProject :many
@@ -149,6 +205,38 @@ type EnsureManifestsParams struct {
 // to lock for every build even when two batches see a build first.
 func (q *Queries) EnsureManifests(ctx context.Context, arg EnsureManifestsParams) error {
 	_, err := q.db.Exec(ctx, ensureManifests, arg.BuildIds, arg.ProjectIds, arg.Ats)
+	return err
+}
+
+const insertAnomalies = `-- name: InsertAnomalies :exec
+INSERT INTO ledger.anomalies (id, kind, project_id, network, identity, source_ip, at, detected_at)
+SELECT v.i, 'new_network', v.p, v.n, v.who, v.ip, v.a, $1::timestamptz
+FROM (SELECT unnest($2::uuid[]) AS i, unnest($3::uuid[]) AS p,
+             unnest($4::cidr[]) AS n, unnest($5::text[]) AS who,
+             unnest($6::inet[]) AS ip, unnest($7::timestamptz[]) AS a) AS v
+ON CONFLICT DO NOTHING
+`
+
+type InsertAnomaliesParams struct {
+	DetectedAt pgtype.Timestamptz
+	Ids        []pgtype.UUID
+	ProjectIds []pgtype.UUID
+	Networks   []netip.Prefix
+	Identities []string
+	SourceIps  []netip.Addr
+	Ats        []pgtype.Timestamptz
+}
+
+func (q *Queries) InsertAnomalies(ctx context.Context, arg InsertAnomaliesParams) error {
+	_, err := q.db.Exec(ctx, insertAnomalies,
+		arg.DetectedAt,
+		arg.Ids,
+		arg.ProjectIds,
+		arg.Networks,
+		arg.Identities,
+		arg.SourceIps,
+		arg.Ats,
+	)
 	return err
 }
 
@@ -255,6 +343,32 @@ func (q *Queries) InsertEvents(ctx context.Context, arg InsertEventsParams) ([]p
 	return items, nil
 }
 
+const knownProjects = `-- name: KnownProjects :many
+SELECT DISTINCT project_id FROM ledger.project_networks
+WHERE project_id = ANY($1::uuid[])
+`
+
+// The projects among project_ids already seen from some network.
+func (q *Queries) KnownProjects(ctx context.Context, projectIds []pgtype.UUID) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, knownProjects, projectIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var project_id pgtype.UUID
+		if err := rows.Scan(&project_id); err != nil {
+			return nil, err
+		}
+		items = append(items, project_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockManifests = `-- name: LockManifests :many
 SELECT build_id, version_ids FROM ledger.build_manifests
 WHERE build_id = ANY($1::uuid[])
@@ -287,6 +401,18 @@ func (q *Queries) LockManifests(ctx context.Context, buildIds []pgtype.UUID) ([]
 	return items, nil
 }
 
+const lockProjects = `-- name: LockProjects :exec
+SELECT pg_advisory_xact_lock(hashtextextended('ledger.networks:' || p::text, 0))
+FROM unnest($1::uuid[]) AS p
+`
+
+// Serializes network checks per project, so two batches cannot both take
+// a project's first network as its baseline. Callers pass sorted IDs.
+func (q *Queries) LockProjects(ctx context.Context, projectIds []pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, lockProjects, projectIds)
+	return err
+}
+
 const manifest = `-- name: Manifest :one
 SELECT build_id, project_id, version_ids, first_at, last_at FROM ledger.build_manifests WHERE build_id = $1
 `
@@ -302,6 +428,56 @@ func (q *Queries) Manifest(ctx context.Context, buildID pgtype.UUID) (LedgerBuil
 		&i.LastAt,
 	)
 	return i, err
+}
+
+const upsertNetworks = `-- name: UpsertNetworks :many
+INSERT INTO ledger.project_networks AS n (project_id, network, first_seen, last_seen)
+SELECT v.p, v.n, v.f, v.l
+FROM (SELECT unnest($1::uuid[]) AS p, unnest($2::cidr[]) AS n,
+             unnest($3::timestamptz[]) AS f, unnest($4::timestamptz[]) AS l) AS v
+ON CONFLICT (project_id, network) DO UPDATE SET
+    first_seen = least(n.first_seen, excluded.first_seen),
+    last_seen = greatest(n.last_seen, excluded.last_seen)
+RETURNING project_id, network, (xmax = 0)::boolean AS inserted
+`
+
+type UpsertNetworksParams struct {
+	ProjectIds []pgtype.UUID
+	Networks   []netip.Prefix
+	Firsts     []pgtype.Timestamptz
+	Lasts      []pgtype.Timestamptz
+}
+
+type UpsertNetworksRow struct {
+	ProjectID pgtype.UUID
+	Network   netip.Prefix
+	Inserted  bool
+}
+
+// Records each (project, network), returning the ones that are new.
+func (q *Queries) UpsertNetworks(ctx context.Context, arg UpsertNetworksParams) ([]UpsertNetworksRow, error) {
+	rows, err := q.db.Query(ctx, upsertNetworks,
+		arg.ProjectIds,
+		arg.Networks,
+		arg.Firsts,
+		arg.Lasts,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []UpsertNetworksRow
+	for rows.Next() {
+		var i UpsertNetworksRow
+		if err := rows.Scan(&i.ProjectID, &i.Network, &i.Inserted); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const usageOfProject = `-- name: UsageOfProject :many

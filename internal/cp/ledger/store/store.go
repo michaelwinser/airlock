@@ -73,7 +73,7 @@ func (s *Store) Ingest(ctx context.Context, edgeID string, events []ledger.Event
 	if err := s.ensurePartitions(ctx, rows); err != nil {
 		return ledger.Result{}, err
 	}
-	var accepted int
+	var accepted, anomalies int
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := query.New(tx)
 		fresh, err := insertEvents(ctx, q, edge, now, rows)
@@ -81,12 +81,16 @@ func (s *Store) Ingest(ctx context.Context, edgeID string, events []ledger.Event
 			return err
 		}
 		accepted = len(fresh)
-		return rollUp(ctx, q, fresh)
+		if err := rollUp(ctx, q, fresh); err != nil {
+			return err
+		}
+		anomalies, err = flagNetworks(ctx, q, now, fresh)
+		return err
 	})
 	if err != nil {
 		return ledger.Result{}, err //nolint:wrapcheck // Wrapped by the helpers.
 	}
-	res.Accepted = accepted
+	res.Accepted, res.Anomalies = accepted, anomalies
 	res.Duplicates += len(rows) - accepted
 	return res, nil
 }

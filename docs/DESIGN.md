@@ -520,6 +520,7 @@ audit.log(id, at, actor, action, target, before jsonb, after jsonb)
 - Catalog versions have `bigint` IDs (`catalog.versions.id`), which the ledger's compact tiers refer to.
 - `build_manifests.version_ids` is a sorted `bigint[]` for now, not the delta-encoded `bytea`; declared IDs come with M5.
 - Retention settings (`ledger.hot`, `archive`, `daily`, `builds`, `summary`) exist and are reported by `GET /v1/status`, but every one defaults to forever and nothing is pruned: the defaults in the table above take effect with the archive (M9).
+- Anomalies (`ledger.anomalies`, `GET /v1/anomalies`, `airlockctl anomaly list`): one kind so far, `new_network`. A network is a source IP's /24, or /64 for IPv6. Each project's first network is its baseline; every later new one is flagged once, from any event with a project and a source IP (metadata and failures included). Per-project advisory locks make concurrent batches agree on the baseline. Flags only: nothing is blocked, and "a build seen from many IPs" (§5) is not built yet. CI on shared cloud runners will raise many flags; tuning (allowed networks, a learning period) comes with policy.
 - The compact tiers count only events that are usage: an `artifact` with a package and version, a 2xx status, and a named project. Every event is still kept raw in `usage_events`, including anonymous and failed requests.
 - The ledger refers to identity and catalog rows by ID, with no foreign keys across modules (ARCH-MOD-3).
 - Monthly `usage_events` partitions are created by the ingest as events for a new month arrive.

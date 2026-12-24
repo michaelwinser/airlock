@@ -43,6 +43,7 @@ func (s *server) IngestEvents(ctx context.Context, req gen.IngestEventsRequestOb
 	s.events.WithLabelValues("accepted").Add(float64(res.Accepted))
 	s.events.WithLabelValues("duplicate").Add(float64(res.Duplicates))
 	s.events.WithLabelValues("rejected").Add(float64(len(rejected) + len(res.Rejected)))
+	s.anomalies.WithLabelValues(ledger.AnomalyNewNetwork).Add(float64(res.Anomalies))
 	out := gen.IngestEvents200JSONResponse{Accepted: res.Accepted, Duplicates: res.Duplicates, Rejected: []gen.Rejection{}}
 	for _, r := range append(rejected, res.Rejected...) {
 		out.Rejected = append(out.Rejected, gen.Rejection{Id: r.ID, Reason: r.Reason})

@@ -137,6 +137,30 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/BuildList" }
         default: { $ref: "#/components/responses/Problem" }
+  /v1/anomalies:
+    get:
+      operationId: listAnomalies
+      summary: Anomalies flagged in usage
+      description: >-
+        Flags for people to look at, newest first; nothing is blocked. In M2
+        the one kind is new_network: a project seen from a network (the
+        source IP's /24, or /64 for IPv6) it was not seen from before. A
+        project's first network is its baseline.
+      tags: [ledger]
+      parameters:
+        - name: project
+          in: query
+          description: Only this project's anomalies, by ID (prj_…) or path.
+          schema: { type: string }
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: A page of anomalies.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AnomalyList" }
+        default: { $ref: "#/components/responses/Problem" }
   /v1/builds/{build}:
     get:
       operationId: getBuild
@@ -365,6 +389,28 @@ components:
         items:
           type: array
           items: { $ref: "#/components/schemas/Build" }
+        next_cursor:
+          type: string
+          description: Pass as cursor for the next page; absent on the last page.
+    Anomaly:
+      type: object
+      required: [id, kind, project, network, source_ip, identity, at, detected_at]
+      properties:
+        id: { type: string, description: "anm_ followed by the ID of the event that raised it." }
+        kind: { type: string, enum: [new_network] }
+        project: { $ref: "#/components/schemas/ProjectRefName" }
+        network: { type: string, description: "The network, such as 192.0.2.0/24." }
+        source_ip: { type: string, description: "The address the event came from." }
+        identity: { type: string, description: "The identity as the event asserted it, such as team-a/api~build-12." }
+        at: { type: string, format: date-time, description: "When the edge served the event." }
+        detected_at: { type: string, format: date-time }
+    AnomalyList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Anomaly" }
         next_cursor:
           type: string
           description: Pass as cursor for the next page; absent on the last page.
