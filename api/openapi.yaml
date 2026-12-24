@@ -58,6 +58,68 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Settings" }
         default: { $ref: "#/components/responses/Problem" }
+  /v1/policies:
+    get:
+      operationId: listPolicies
+      summary: Policies in force
+      description: Every policy document in force, by name (DESIGN §7.4).
+      tags: [policy]
+      responses:
+        "200":
+          description: The policies.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PolicyList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/policies/{name}:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        description: The policy's name.
+        schema: { type: string }
+    get:
+      operationId: getPolicy
+      summary: A policy in force
+      tags: [policy]
+      responses:
+        "200":
+          description: The policy's revision in force.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Policy" }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      operationId: applyPolicy
+      summary: Apply a policy document
+      description: >-
+        Compiles a policy document (DESIGN §7.1, §7.4) and puts it in force as
+        the policy's next revision. A document that does not compile is
+        refused with bad-request, listing every problem in errors. Applying
+        the source already in force changes nothing. Edges enforce the
+        change within 60 s. Audited.
+      tags: [policy]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PolicyApply" }
+      responses:
+        "200":
+          description: The policy in force after the call.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PolicyApplied" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      operationId: deletePolicy
+      summary: Take a policy out of force
+      description: Its history is kept. Audited.
+      tags: [policy]
+      responses:
+        "204":
+          description: Deleted.
+        default: { $ref: "#/components/responses/Problem" }
   /v1/projects:
     post:
       operationId: createProject
@@ -428,6 +490,56 @@ components:
         title: { type: string, description: "Short summary of the error kind." }
         status: { type: integer, description: "HTTP status code." }
         detail: { type: string, description: "What went wrong in this case." }
+        errors:
+          type: array
+          description: Each problem, when there are several, such as in a policy document.
+          items: { type: string }
+    PolicyApply:
+      type: object
+      additionalProperties: false
+      required: [source]
+      properties:
+        source: { type: string, description: "The policy document, as YAML." }
+    PolicyApplied:
+      type: object
+      required: [policy, changed]
+      properties:
+        policy: { $ref: "#/components/schemas/Policy" }
+        changed: { type: boolean, description: "false if this source was already in force." }
+    PolicyList:
+      type: object
+      required: [policies]
+      properties:
+        policies:
+          type: array
+          items: { $ref: "#/components/schemas/Policy" }
+    Policy:
+      type: object
+      description: One revision of a policy document.
+      required: [name, revision, source, fail_mode, rules, applied_by, applied_at]
+      properties:
+        name: { type: string }
+        revision: { type: integer, format: int64, description: "Counts this policy's applies and deletes, from 1." }
+        source: { type: string, description: "The YAML as applied." }
+        fail_mode: { type: string, enum: [closed, open] }
+        rules:
+          type: array
+          items: { $ref: "#/components/schemas/Rule" }
+        applied_by: { type: string }
+        applied_at: { type: string, format: date-time }
+    Rule:
+      type: object
+      description: A compiled rule, as edges receive it.
+      required: [id, when, effect, mode, stages]
+      properties:
+        id: { type: string, description: "The policy's name, /, and the rule's name." }
+        when: { type: string, description: "The CEL condition; empty is true." }
+        effect: { type: string, enum: [deny, require] }
+        mode: { type: string, enum: [enforce, monitor] }
+        stages:
+          type: array
+          items: { type: string, enum: [admission, continuous] }
+        age: { type: string, description: "For require: the minimum age, as a Go duration such as 72h0m0s." }
     ProjectCreate:
       type: object
       additionalProperties: false

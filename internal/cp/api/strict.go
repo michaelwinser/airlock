@@ -17,9 +17,10 @@ import (
 // fields first (ARCH-API-5, CODE-HTTP-3). Add every new operation that
 // takes a body; TestStrictBodies checks the table against the spec.
 var strictBodies = map[string]reflect.Type{
-	"POST /v1/projects":  reflect.TypeFor[gen.CreateProjectJSONRequestBody](),
-	"POST /v1/edges":     reflect.TypeFor[gen.CreateEdgeJSONRequestBody](),
-	"PATCH /v1/settings": reflect.TypeFor[gen.UpdateSettingsJSONRequestBody](),
+	"POST /v1/projects":       reflect.TypeFor[gen.CreateProjectJSONRequestBody](),
+	"POST /v1/edges":          reflect.TypeFor[gen.CreateEdgeJSONRequestBody](),
+	"PATCH /v1/settings":      reflect.TypeFor[gen.UpdateSettingsJSONRequestBody](),
+	"PUT /v1/policies/{name}": reflect.TypeFor[gen.ApplyPolicyJSONRequestBody](),
 }
 
 // lenientBodies are operations whose bodies may carry fields this

@@ -41,7 +41,7 @@ func TestSnapshot(t *testing.T) {
 	pool, _ := pgtest.New(t)
 	clk := clocktest.New(t0)
 	ids := identitystore.New(pool, clk, id.NewULID(clk))
-	s := store.New(pool, clk, ids, key(1))
+	s := store.New(pool, clk, ids, id.NewULID(clk), key(1))
 	ctx := t.Context()
 	get := func() policy.Signed {
 		t.Helper()
@@ -78,7 +78,7 @@ func TestSnapshot(t *testing.T) {
 	}
 
 	// A new key: the same content is reissued, signed with it.
-	rotated := store.New(pool, clk, ids, key(2))
+	rotated := store.New(pool, clk, ids, id.NewULID(clk), key(2))
 	got, err := rotated.Snapshot(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -102,7 +102,7 @@ func TestSnapshotConcurrent(t *testing.T) {
 	errs := make([]error, n)
 	var wg sync.WaitGroup
 	for i := range n {
-		s := store.New(pool, clk, ids, key(1)) // a replica each
+		s := store.New(pool, clk, ids, id.NewULID(clk), key(1)) // a replica each
 		wg.Go(func() {
 			got, err := s.Snapshot(t.Context())
 			revs[i], errs[i] = got.Revision, err

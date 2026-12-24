@@ -1,0 +1,158 @@
+package rules
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+)
+
+var now = time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+
+func facts(advisories ...Advisory) Facts {
+	return Facts{
+		Package:    Package{PURL: "pkg:npm/left-pad", Ecosystem: "npm", Name: "left-pad"},
+		Version:    Version{Version: "1.3.0", PURL: "pkg:npm/left-pad@1.3.0"},
+		Advisories: advisories,
+		Now:        now,
+	}
+}
+
+func compile(t *testing.T, when string) *Compiled {
+	t.Helper()
+	c, err := Compile(Rule{ID: "p/r", When: when, Effect: EffectDeny, Mode: ModeEnforce, Stages: []string{StageAdmission}})
+	if err != nil {
+		t.Fatalf("Compile(%q): %v", when, err)
+	}
+	return c
+}
+
+func TestMatch(t *testing.T) {
+	mal := Advisory{ID: "MAL-2026-1", Severity: "critical"}
+	cve := Advisory{ID: "GHSA-x", Aliases: []string{"CVE-2026-1"}, Severity: "high", CVSS: 8.1}
+	tests := []struct {
+		when string
+		f    Facts
+		want bool
+	}{
+		{"", facts(), true},
+		{`advisories.exists(a, a.id.startsWith("MAL-") && !a.withdrawn)`, facts(mal), true},
+		{`advisories.exists(a, a.id.startsWith("MAL-"))`, facts(cve), false},
+		{`advisories.exists(a, a.severity == "critical")`, facts(), false},
+		{`advisories.exists(a, a.cvss >= 8.0)`, facts(cve), true},
+		{`advisories.exists(a, "CVE-2026-1" in a.aliases)`, facts(cve), true},
+		{`pkg.ecosystem == "npm" && pkg.name == "left-pad" && version.version == "1.3.0"`, facts(), true},
+		{`!pkg.firstParty`, facts(), true},
+		{`version.purl.endsWith("@1.3.0")`, facts(), true},
+		{`now > timestamp("2026-01-01T00:00:00Z")`, facts(), true},
+		{`size(advisories) == 0`, facts(), true},
+	}
+	for _, tt := range tests {
+		got, err := compile(t, tt.when).Match(tt.f)
+		if err != nil || got != tt.want {
+			t.Errorf("Match(%q) = %v, %v; want %v", tt.when, got, err, tt.want)
+		}
+	}
+}
+
+func TestCompileRefuses(t *testing.T) {
+	for when, want := range map[string]string{
+		`pkg.owner == "acme"`:     "owner",     // no such field
+		`pkg.name`:                "not bool",  // wrong type
+		`advisories.exists(a,`:    "Syntax",    // parse error
+		`principal.project == ""`: "principal", // no identity at admission (M11)
+	} {
+		_, err := Compile(Rule{ID: "p/r", When: when})
+		if !errors.Is(err, ErrRule) || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "p/r") {
+			t.Errorf("Compile(%q) = %v; want an ErrRule naming p/r and mentioning %q", when, err, want)
+		}
+	}
+}
+
+func TestForEcosystem(t *testing.T) {
+	for when, want := range map[string]map[string]bool{
+		``:                                 {"npm": true, "gem": true},
+		`!pkg.firstParty`:                  {"npm": true},
+		`pkg.ecosystem in ["npm", "pypi"]`: {"npm": true, "pypi": true, "gem": false},
+		`pkg.ecosystem != "golang"`:        {"golang": false, "cargo": true},
+	} {
+		c := compile(t, when)
+		for eco, w := range want {
+			if got, err := c.ForEcosystem(eco); err != nil || got != w {
+				t.Errorf("ForEcosystem(%q, %s) = %v, %v; want %v", when, eco, got, err, w)
+			}
+		}
+	}
+	for _, when := range []string{`pkg.name == "x"`, `size(advisories) == 0`, `pkg.ecosystem == "npm" && version.version == "1"`} {
+		if _, err := compile(t, when).ForEcosystem("npm"); !errors.Is(err, ErrRule) {
+			t.Errorf("ForEcosystem(%q) = %v; want ErrRule (depends on more than the ecosystem)", when, err)
+		}
+	}
+}
+
+func TestDecide(t *testing.T) {
+	mk := func(id, when, mode string, stages ...string) *Compiled {
+		c, err := Compile(Rule{ID: id, When: when, Effect: EffectDeny, Mode: mode, Stages: stages})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	age, err := Compile(Rule{ID: "p/cooldown", Effect: EffectRequire, Mode: ModeEnforce, Stages: []string{StageAdmission}, Age: Duration(72 * time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := []*Compiled{
+		mk("p/malware", `advisories.exists(a, a.id.startsWith("MAL-"))`, ModeEnforce, StageAdmission, StageContinuous),
+		mk("p/critical", `advisories.exists(a, a.severity == "critical")`, ModeMonitor, StageAdmission, StageContinuous),
+		mk("p/continuous-only", `true`, ModeEnforce, StageContinuous),
+		age,
+	}
+	crit := Advisory{ID: "GHSA-c", Severity: "critical"}
+	mal := Advisory{ID: "MAL-1", Severity: "critical"}
+
+	if got := Decide(rules, StageAdmission, facts()); got.State != Allowed || got.Shadow != Allowed || len(got.Matches) != 0 {
+		t.Errorf("no advisories: %+v; want allowed, nothing matched", got)
+	}
+	got := Decide(rules, StageAdmission, facts(crit))
+	want := Outcome{State: Allowed, Shadow: Denied, Matches: []Match{{Rule: "p/critical", Mode: ModeMonitor, Effect: EffectDeny, Evidence: []string{"GHSA-c"}}}}
+	if d := cmp.Diff(want, got); d != "" {
+		t.Errorf("monitor rule (-want +got):\n%s", d)
+	}
+	got = Decide(rules, StageAdmission, facts(mal, crit))
+	if got.State != Denied || got.Shadow != Denied || len(got.Matches) != 2 {
+		t.Errorf("malware: %+v; want denied by both rules", got)
+	}
+	if r := got.Reason(); r != "denied by policy: rule p/malware (GHSA-c, MAL-1)" {
+		t.Errorf("Reason() = %q", r)
+	}
+	if got := Decide(rules, StageContinuous, facts()); got.State != Denied {
+		t.Errorf("continuous stage: %+v; want the continuous-only rule to deny", got)
+	}
+}
+
+func TestDecideFailsClosed(t *testing.T) {
+	c := compile(t, `advisories[0].id == "x"`) // index out of range without advisories
+	got := Decide([]*Compiled{c}, StageAdmission, facts())
+	if got.State != Denied || len(got.Matches) != 1 || got.Matches[0].Error == "" {
+		t.Fatalf("Decide = %+v; want denied, with the evaluation error", got)
+	}
+	if r := got.Reason(); !strings.Contains(r, "could not be evaluated") {
+		t.Errorf("Reason() = %q", r)
+	}
+}
+
+func TestParseDuration(t *testing.T) {
+	for in, want := range map[string]time.Duration{"72h": 72 * time.Hour, "3d": 72 * time.Hour, "0": 0, "30m": 30 * time.Minute} {
+		if got, err := ParseDuration(in); err != nil || got != want {
+			t.Errorf("ParseDuration(%q) = %v, %v; want %v", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"", "1w", "-3d", "3.5d", "d", "-1h"} {
+		if _, err := ParseDuration(in); err == nil {
+			t.Errorf("ParseDuration(%q) succeeded; want an error", in)
+		}
+	}
+}

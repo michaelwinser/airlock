@@ -122,6 +122,11 @@ func apiError(server string, status int, body []byte) error {
 		if p.Detail != nil && *p.Detail != "" {
 			msg += ": " + *p.Detail
 		}
+		if p.Errors != nil {
+			for _, e := range *p.Errors {
+				msg += "\n  - " + e
+			}
+		}
 		if status == http.StatusUnauthorized {
 			msg += "; check AIRLOCK_TOKEN or --token"
 		}
