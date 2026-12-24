@@ -127,3 +127,42 @@ func packages(n int, reverse bool) []catalog.Seen {
 	}
 	return batch
 }
+
+// TestArtifactPaths: an artifact keeps the latest path it was served at,
+// whatever order the reports arrive in; versions without one are left out.
+func TestArtifactPaths(t *testing.T) {
+	pool, _ := pgtest.New(t)
+	s := store.New(pool, nil)
+	ctx := t.Context()
+	const pkg = "pkg:pypi/requests"
+	seen := func(file, path string, at time.Time) catalog.Seen {
+		return catalog.Seen{Ecosystem: "pypi", Package: pkg, Version: "2.0.0", Filename: file, Path: path, At: at}
+	}
+	ids, err := s.Record(ctx, []catalog.Seen{
+		seen("requests-2.0.0.tar.gz", "/pypi/packages/aa/requests-2.0.0.tar.gz", t0),
+		seen("requests-2.0.0-py3-none-any.whl", "/pypi/packages/bb/requests-2.0.0-py3-none-any.whl", t0.Add(time.Minute)),
+		{Ecosystem: "pypi", Package: pkg, Version: "1.0.0", Filename: "requests-1.0.0.tar.gz", At: t0},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v2, v1 := ids[catalog.VersionKey{Package: pkg, Version: "2.0.0"}], ids[catalog.VersionKey{Package: pkg, Version: "1.0.0"}]
+	// An older report, arriving late, does not move the path back.
+	if _, err := s.Record(ctx, []catalog.Seen{seen("requests-2.0.0-py3-none-any.whl", "/pypi/packages/old/requests-2.0.0-py3-none-any.whl", t0)}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ArtifactPaths(ctx, []int64{v1, v2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[v2] != (catalog.Artifact{Filename: "requests-2.0.0-py3-none-any.whl", Path: "/pypi/packages/bb/requests-2.0.0-py3-none-any.whl"}) {
+		t.Errorf("paths %+v", got)
+	}
+	// A newer one moves it.
+	if _, err := s.Record(ctx, []catalog.Seen{seen("requests-2.0.0.tar.gz", "/pypi/packages/cc/requests-2.0.0.tar.gz", t0.Add(time.Hour))}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.ArtifactPaths(ctx, []int64{v2}); got[v2].Path != "/pypi/packages/cc/requests-2.0.0.tar.gz" {
+		t.Errorf("after a newer report: %+v", got)
+	}
+}

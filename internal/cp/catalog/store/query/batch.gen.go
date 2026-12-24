@@ -18,10 +18,16 @@ var (
 )
 
 const upsertArtifacts = `-- name: UpsertArtifacts :batchexec
-INSERT INTO catalog.artifacts (version_id, filename, first_seen_at)
-VALUES ($1, $2, $3)
-ON CONFLICT (version_id, filename) DO UPDATE SET first_seen_at = EXCLUDED.first_seen_at
+INSERT INTO catalog.artifacts (version_id, filename, first_seen_at, path, path_at)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (version_id, filename) DO UPDATE SET
+    first_seen_at = least(catalog.artifacts.first_seen_at, EXCLUDED.first_seen_at),
+    path = CASE WHEN EXCLUDED.path_at > coalesce(catalog.artifacts.path_at, '-infinity') THEN EXCLUDED.path ELSE catalog.artifacts.path END,
+    path_at = greatest(catalog.artifacts.path_at, EXCLUDED.path_at)
     WHERE EXCLUDED.first_seen_at < catalog.artifacts.first_seen_at
+       OR (EXCLUDED.path_at IS NOT NULL AND (catalog.artifacts.path_at IS NULL
+           OR EXCLUDED.path <> catalog.artifacts.path AND EXCLUDED.path_at > catalog.artifacts.path_at
+           OR EXCLUDED.path_at > catalog.artifacts.path_at + interval '1 hour'))
 `
 
 type UpsertArtifactsBatchResults struct {
@@ -34,8 +40,12 @@ type UpsertArtifactsParams struct {
 	VersionID   int64
 	Filename    string
 	FirstSeenAt pgtype.Timestamptz
+	Path        string
+	PathAt      pgtype.Timestamptz
 }
 
+// The path is the latest one reported; path_at moves forward at most once
+// an hour, so that busy artifacts are not rewritten on every batch.
 func (q *Queries) UpsertArtifacts(ctx context.Context, arg []UpsertArtifactsParams) *UpsertArtifactsBatchResults {
 	batch := &pgx.Batch{}
 	for _, a := range arg {
@@ -43,6 +53,8 @@ func (q *Queries) UpsertArtifacts(ctx context.Context, arg []UpsertArtifactsPara
 			a.VersionID,
 			a.Filename,
 			a.FirstSeenAt,
+			a.Path,
+			a.PathAt,
 		}
 		batch.Queue(upsertArtifacts, vals...)
 	}

@@ -259,3 +259,74 @@ func TestEvidenceIsWhatMatched(t *testing.T) {
 		t.Errorf("evidence %+v, want only MAL-2", out.Matches)
 	}
 }
+
+// TestDecideScan: a scan rule denies when its scanner's latest verdict
+// failed, and otherwise leaves the version to the other rules; a waiver
+// lifts it.
+func TestDecideScan(t *testing.T) {
+	t.Parallel()
+	r, err := Compile(Rule{
+		ID: "p/scan", When: `pkg.ecosystem == "npm"`, Effect: EffectRequire, Mode: ModeEnforce,
+		Stages: []string{StageContinuous}, Scan: &Scan{Scanner: "clamav"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := facts()
+	for name, tc := range map[string]struct {
+		scans map[string]Scanned
+		ex    Exemption
+		want  string
+	}{
+		"no verdict":      {nil, Exemption{}, Allowed},
+		"pass":            {map[string]Scanned{"clamav": {Outcome: ScanPass}}, Exemption{}, Allowed},
+		"error":           {map[string]Scanned{"clamav": {Outcome: ScanError}}, Exemption{}, Allowed},
+		"fail":            {map[string]Scanned{"clamav": {Outcome: ScanFail}}, Exemption{}, Denied},
+		"another fails":   {map[string]Scanned{"other": {Outcome: ScanFail}}, Exemption{}, Allowed},
+		"fail but waived": {map[string]Scanned{"clamav": {Outcome: ScanFail}}, Exemption{Waived: []string{"p/scan"}}, Allowed},
+		"fail, approved":  {map[string]Scanned{"clamav": {Outcome: ScanFail}}, Exemption{Approved: true}, Denied},
+	} {
+		f.Scans = tc.scans
+		out := DecideWith([]*Compiled{r}, StageContinuous, f, tc.ex)
+		if out.State != tc.want {
+			t.Errorf("%s: %s, want %s", name, out.State, tc.want)
+		}
+		if tc.want == Denied && (len(out.Matches) != 1 || out.Matches[0].Effect != EffectDeny || out.Matches[0].Evidence[0] != "scan:clamav") {
+			t.Errorf("%s: matches %+v", name, out.Matches)
+		}
+	}
+	if out := Decide([]*Compiled{r}, StageAdmission, Facts{Scans: map[string]Scanned{"clamav": {Outcome: ScanFail}}}); out.State != Allowed {
+		t.Errorf("at admission, a stage the rule is not in: %s", out.State)
+	}
+}
+
+// TestRescans: a version needs a scan with no verdict, an error or a pass
+// past valid_for; a fail, a fresh pass or a rule that does not match
+// needs none, and the next expiry is reported.
+func TestRescans(t *testing.T) {
+	t.Parallel()
+	week := Duration(7 * 24 * time.Hour)
+	mk := func(id, when, scanner string, valid Duration) *Compiled {
+		c, err := Compile(Rule{ID: id, When: when, Effect: EffectRequire, Mode: ModeMonitor, Stages: []string{StageContinuous}, Scan: &Scan{Scanner: scanner, ValidFor: valid}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	rs := []*Compiled{mk("p/a", "true", "clamav", week), mk("p/b", "true", "clamav", 0), mk("p/c", "false", "other", 0), mk("p/d", "true", "sandbox", 0)}
+	f := facts()
+	now := f.Now
+	f.Scans = map[string]Scanned{"clamav": {Outcome: ScanPass, At: now.Add(-24 * time.Hour)}, "sandbox": {Outcome: ScanError}}
+	got, next := Rescans(rs, StageContinuous, f)
+	if !cmp.Equal(got, []Rescan{{Scanner: "sandbox", Rule: "p/d"}}) || !next.Equal(now.Add(6*24*time.Hour)) {
+		t.Errorf("fresh pass: %+v, next %s", got, next)
+	}
+	f.Scans["clamav"] = Scanned{Outcome: ScanPass, At: now.Add(-8 * 24 * time.Hour)}
+	f.Scans["sandbox"] = Scanned{Outcome: ScanFail}
+	if got, next := Rescans(rs, StageContinuous, f); !cmp.Equal(got, []Rescan{{Scanner: "clamav", Rule: "p/a"}}) || !next.IsZero() {
+		t.Errorf("expired pass: %+v, next %s", got, next)
+	}
+	if got, _ := Rescans(rs, StageContinuous, facts()); len(got) != 2 {
+		t.Errorf("no verdicts: %+v", got)
+	}
+}

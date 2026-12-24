@@ -12,6 +12,8 @@ type CatalogArtifact struct {
 	VersionID   int64
 	Filename    string
 	FirstSeenAt pgtype.Timestamptz
+	Path        string
+	PathAt      pgtype.Timestamptz
 }
 
 type CatalogPackage struct {

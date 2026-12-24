@@ -69,6 +69,9 @@ type Verdict struct {
 	PURL      string
 	Outcome   rules.Outcome
 	Groups    []string // who the approval rules that matched want to approve
+	// Rescans are the scans the version's scan rules ask edges for; they
+	// replace the version's earlier requests (DESIGN §7.6).
+	Rescans []Rescan
 }
 
 // Service is the policy module's interface to the rest of the control
@@ -282,6 +285,8 @@ type Why struct {
 	Exempt rules.Exemption
 	// Scans are scanners' verdicts on its artifact, newest first (M7).
 	Scans []ScanVerdict
+	// Rescans are the scans its scan rules ask edges for (M7).
+	Rescans []Rescan
 }
 
 // DryRun is what applying a candidate policy would change: every catalog

@@ -56,6 +56,16 @@ type PolicyPolicy struct {
 	AppliedAt pgtype.Timestamptz
 }
 
+type PolicyScanRequest struct {
+	VersionID   int64
+	Purl        string
+	Scanner     string
+	Rule        string
+	Filename    string
+	Path        string
+	RequestedAt pgtype.Timestamptz
+}
+
 type PolicyScanVerdict struct {
 	ID       pgtype.UUID
 	Purl     string

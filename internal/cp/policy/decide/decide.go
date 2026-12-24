@@ -47,6 +47,8 @@ const (
 	CauseStartup    = "control plane started"
 	CauseRelease    = "release data"
 	CauseApproval   = "approval" // an approver approved or denied the version
+	CauseScan       = "scan verdict"
+	CauseScanAged   = "scan verdict aged" // a pass outlived a scan rule's valid_for
 )
 
 // page is how many versions one transaction decides.
@@ -62,6 +64,7 @@ type Payload struct {
 type Catalog interface {
 	Versions(ctx context.Context, ids []int64) ([]catalog.Version, error)
 	VersionsAfter(ctx context.Context, after int64, limit int) ([]catalog.Version, error)
+	ArtifactPaths(ctx context.Context, ids []int64) (map[int64]catalog.Artifact, error)
 }
 
 // Advisories is what deciding needs of the vuln module: the advisories of
@@ -80,6 +83,9 @@ type Store interface {
 	// SweepWaivers warns of waivers about to expire and ends expired
 	// ones, returning how many it changed.
 	SweepWaivers(ctx context.Context) (int, error)
+	// LatestScans returns each scanner's latest verdict on versions, by
+	// versioned package URL and scanner.
+	LatestScans(ctx context.Context, purls []string) (map[string]map[string]rules.Scanned, error)
 }
 
 // Options are a Decider's dependencies.
@@ -88,6 +94,7 @@ type Options struct {
 	Catalog    Catalog
 	Advisories Advisories // may be nil
 	Queue      *jobs.Queue
+	DB         jobs.DB // what jobs are enqueued on outside a caller's transaction
 	Clock      clock.Clock
 	Log        *slog.Logger
 }
@@ -215,13 +222,26 @@ func (d *Decider) decide(ctx context.Context, rs []*rules.Compiled, vs []catalog
 		return err //nolint:wrapcheck // Says what failed.
 	}
 	verdicts := make([]policy.Verdict, 0, len(vs))
+	aging := map[int64]time.Time{}
 	for i, v := range vs {
 		out := rules.DecideWith(rs, rules.StageContinuous, facts[i], exempt[v.ID])
-		verdicts = append(verdicts, policy.Verdict{VersionID: v.ID, PURL: facts[i].Version.PURL, Outcome: out, Groups: groups(rs, out)})
+		verdict := policy.Verdict{VersionID: v.ID, PURL: facts[i].Version.PURL, Outcome: out, Groups: groups(rs, out)}
+		var next time.Time
+		verdict.Rescans, next = rescans(rs, facts[i])
+		if !next.IsZero() {
+			aging[v.ID] = next
+		}
+		verdicts = append(verdicts, verdict)
+	}
+	if err := d.withPaths(ctx, verdicts); err != nil {
+		return err
 	}
 	n, err := d.opts.Store.Record(ctx, verdicts, cause)
 	if err != nil {
 		return err //nolint:wrapcheck // Says what failed.
+	}
+	if err := d.decideWhenAged(ctx, aging); err != nil {
+		return err
 	}
 	if n > 0 {
 		d.opts.Log.InfoContext(ctx, "policy: decisions changed", "count", n, "cause", cause)
@@ -244,12 +264,73 @@ func (d *Decider) facts(ctx context.Context, vs []catalog.Version) ([]rules.Fact
 	}
 	now := d.opts.Clock.Now().UTC()
 	out := make([]rules.Facts, len(vs))
+	purls := make([]string, len(vs))
 	for i, v := range vs {
 		pkg, ver := rules.FactsOf(v.Package, v.Version)
 		ver.Published = v.PublishedAt
 		out[i] = rules.Facts{Package: pkg, Version: ver, Advisories: advisories[v.ID], Now: now}
+		purls[i] = ver.PURL
+	}
+	scans, err := d.opts.Store.LatestScans(ctx, purls)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Says what failed.
+	}
+	for i := range out {
+		out[i].Scans = scans[purls[i]]
 	}
 	return out, nil
+}
+
+// rescans are the scans a version's scan rules ask for, and when a pass
+// it has next outlives one.
+func rescans(rs []*rules.Compiled, f rules.Facts) ([]policy.Rescan, time.Time) {
+	want, next := rules.Rescans(rs, rules.StageContinuous, f)
+	var out []policy.Rescan
+	for _, w := range want {
+		out = append(out, policy.Rescan{Scanner: w.Scanner, Rule: w.Rule})
+	}
+	return out, next
+}
+
+// withPaths names the artifact each rescan is of, and where edges serve
+// it.
+func (d *Decider) withPaths(ctx context.Context, verdicts []policy.Verdict) error {
+	var ids []int64
+	for _, v := range verdicts {
+		if len(v.Rescans) > 0 {
+			ids = append(ids, v.VersionID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	paths, err := d.opts.Catalog.ArtifactPaths(ctx, ids)
+	if err != nil {
+		return err //nolint:wrapcheck // Says what failed.
+	}
+	for i, v := range verdicts {
+		a := paths[v.VersionID]
+		for j := range v.Rescans {
+			verdicts[i].Rescans[j].Filename, verdicts[i].Rescans[j].Path = a.Filename, a.Path
+		}
+	}
+	return nil
+}
+
+// decideWhenAged has versions decided again when a pass they have
+// outlives a scan rule's valid_for, so they are scanned again. The key
+// makes one job per version and time, however often it is decided first.
+func (d *Decider) decideWhenAged(ctx context.Context, aging map[int64]time.Time) error {
+	for id, at := range aging {
+		err := d.opts.Queue.Enqueue(ctx, d.opts.DB, jobs.Spec{
+			Kind: KindVersions, Key: fmt.Sprintf("aged %d %s", id, at.UTC().Format(time.RFC3339Nano)), At: at,
+			Payload: Payload{VersionIDs: []int64{id}, Cause: CauseScanAged},
+		})
+		if err != nil {
+			return err //nolint:wrapcheck // Says what failed.
+		}
+	}
+	return nil
 }
 
 // groups is who the enforce approval rules that keep out a version want to

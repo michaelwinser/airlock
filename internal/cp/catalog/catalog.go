@@ -17,7 +17,16 @@ type Seen struct {
 	Package   string // versionless package URL, such as pkg:npm/lodash
 	Version   string
 	Filename  string // empty if the request named no file
-	At        time.Time
+	// Path is where the edge served the artifact, for rescans (DESIGN
+	// §7.6): set only for an artifact it served whole.
+	Path string
+	At   time.Time
+}
+
+// Artifact is a version's artifact, where edges serve it.
+type Artifact struct {
+	Filename string
+	Path     string
 }
 
 // VersionKey names a version.
@@ -64,6 +73,10 @@ type Service interface {
 	// VersionsOf returns a package's versions, or only version when it is
 	// not empty.
 	VersionsOf(ctx context.Context, pkg, version string) ([]Version, error)
+	// ArtifactPaths returns, of each version given by ID, the artifact
+	// with a path edges most recently served; versions without one are
+	// left out.
+	ArtifactPaths(ctx context.Context, ids []int64) (map[int64]Artifact, error)
 	// VersionsAfter returns up to limit versions with IDs above after, in
 	// ID order: every version, a page at a time.
 	VersionsAfter(ctx context.Context, after int64, limit int) ([]Version, error)

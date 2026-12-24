@@ -3,6 +3,7 @@ package rules
 import (
 	"slices"
 	"strings"
+	"time"
 )
 
 // Decision states (DESIGN §7.3): a pending version waits for approval.
@@ -76,23 +77,15 @@ func Decide(rules []*Compiled, stage string, f Facts) Outcome {
 // fails to evaluate counts as matched, so an enforce rule that cannot be
 // evaluated refuses rather than admits (ARCH-FAIL-2); its error is in
 // the match.
+//
+// A scan rule counts only when its scanner's latest verdict failed: it
+// then denies, with the scanner as evidence ("scan:<name>").
 func DecideWith(rules []*Compiled, stage string, f Facts, ex Exemption) Outcome {
 	out := Outcome{State: Allowed, Shadow: Allowed}
 	for _, r := range rules {
-		if (!r.Refuses() && !r.Requires()) || !r.In(stage) {
+		m, ok := match(r, stage, f, ex)
+		if !ok {
 			continue
-		}
-		ok, err := r.Match(f)
-		if err == nil && !ok {
-			continue
-		}
-		m := Match{Rule: r.ID, Mode: r.Mode, Effect: EffectDeny, Evidence: evidence(r, f), Satisfied: ex.satisfies(r)}
-		if r.Requires() {
-			m.Effect = EffectRequire
-			m.Rejected = ex.Rejected && m.Satisfied == ""
-		}
-		if err != nil {
-			m.Error = err.Error()
 		}
 		out.Matches = append(out.Matches, m)
 		if m.Satisfied != "" {
@@ -108,6 +101,79 @@ func DecideWith(rules []*Compiled, stage string, f Facts, ex Exemption) Outcome 
 		}
 	}
 	return out
+}
+
+// ScanEvidence prefixes the scanner a scan rule's match names.
+const ScanEvidence = "scan:"
+
+// Rescan is a scan a version needs.
+type Rescan struct {
+	Scanner string
+	Rule    string
+}
+
+// Rescans returns the scans a version needs at stage, one per scanner, by
+// the scan rules that match it, and when a pass it has now next expires
+// (zero if none will): a scanner with no verdict on it, an error, or a
+// pass older than the rule's valid_for. A failing verdict needs none: it
+// stands until a waiver lifts it. A rule that cannot be evaluated asks
+// for its scan.
+func Rescans(rules []*Compiled, stage string, f Facts) ([]Rescan, time.Time) {
+	var out []Rescan
+	var next time.Time
+	for _, r := range rules {
+		if !r.Scans() || !r.In(stage) || slices.ContainsFunc(out, func(x Rescan) bool { return x.Scanner == r.Scan.Scanner }) {
+			continue
+		}
+		if ok, err := r.Match(f); err == nil && !ok {
+			continue
+		}
+		v, seen := f.Scans[r.Scan.Scanner]
+		expires := v.At.Add(time.Duration(r.Scan.ValidFor))
+		switch {
+		case !seen || v.Outcome == ScanError:
+		case v.Outcome != ScanPass:
+			continue
+		case r.Scan.ValidFor <= 0:
+			continue
+		case expires.After(f.Now):
+			if next.IsZero() || expires.Before(next) {
+				next = expires
+			}
+			continue
+		}
+		out = append(out, Rescan{Scanner: r.Scan.Scanner, Rule: r.ID})
+	}
+	return out, next
+}
+
+// match is r's match of f at stage, if it matches, or ok false.
+func match(r *Compiled, stage string, f Facts, ex Exemption) (Match, bool) {
+	if (!r.Refuses() && !r.Requires() && !r.Scans()) || !r.In(stage) {
+		return Match{}, false
+	}
+	if r.Scans() && f.Scans[r.Scan.Scanner].Outcome != ScanFail {
+		return Match{}, false
+	}
+	ok, err := r.Match(f)
+	if err == nil && !ok {
+		return Match{}, false
+	}
+	m := Match{Rule: r.ID, Mode: r.Mode, Effect: EffectDeny, Satisfied: ex.satisfies(r)}
+	switch {
+	case r.Scans():
+		m.Evidence = []string{ScanEvidence + r.Scan.Scanner}
+	default:
+		m.Evidence = evidence(r, f)
+	}
+	if r.Requires() {
+		m.Effect = EffectRequire
+		m.Rejected = ex.Rejected && m.Satisfied == ""
+	}
+	if err != nil {
+		m.Error = err.Error()
+	}
+	return m, true
 }
 
 // worse returns the more restrictive of two states.

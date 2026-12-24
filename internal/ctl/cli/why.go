@@ -109,7 +109,7 @@ func cooldownText(w *gen.Why, now time.Time) string {
 // scansText lists scanners' verdicts on the version's artifact.
 func scansText(w *gen.Why) string {
 	if w.Scans == nil || len(*w.Scans) == 0 {
-		return ""
+		return rescansText(w)
 	}
 	var b bytes.Buffer
 	b.WriteString("\nSCANS (newest first)\n")
@@ -132,6 +132,23 @@ func scansText(w *gen.Why) string {
 	} else {
 		b.WriteString("A scanner's fail or error refuses the artifact on its first fetch; a refused artifact is not cached, so the next fetch is scanned again.\n")
 	}
+	return b.String() + rescansText(w)
+}
+
+// rescansText is the scans the version's scan rules are waiting for.
+func rescansText(w *gen.Why) string {
+	if w.Rescans == nil || len(*w.Rescans) == 0 {
+		return ""
+	}
+	var b bytes.Buffer
+	b.WriteString("\nRESCANS REQUESTED\n")
+	tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "SCANNER\tRULE\tSINCE")
+	for _, r := range *w.Rescans {
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\n", r.Scanner, r.Rule, r.RequestedAt.UTC().Format(time.RFC3339))
+	}
+	_ = tw.Flush()
+	b.WriteString("An edge that has served the artifact has the scanner scan it again; its verdict decides the version.\n")
 	return b.String()
 }
 

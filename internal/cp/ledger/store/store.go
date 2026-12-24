@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"sync"
 	"time"
@@ -95,6 +96,15 @@ func (s *Store) Ingest(ctx context.Context, edgeID string, events []ledger.Event
 	return res, nil
 }
 
+// servedPath is where an artifact was served whole, for rescans: only
+// for a 200 with a file name.
+func servedPath(e ledger.Event) string {
+	if e.Kind != "artifact" || e.Status != http.StatusOK || e.Filename == "" {
+		return ""
+	}
+	return e.Path
+}
+
 // resolve fills in project, build and version IDs, creating identity and
 // catalog rows as needed. Both are idempotent, so a batch that fails
 // later and is redelivered finds them in place.
@@ -107,7 +117,7 @@ func (s *Store) resolve(ctx context.Context, rows []row) error {
 			ids = append(ids, id)
 		}
 		if counts(r.Event) {
-			seen = append(seen, catalog.Seen{Ecosystem: r.Ecosystem, Package: r.Package, Version: r.Version, Filename: r.Filename, At: r.At})
+			seen = append(seen, catalog.Seen{Ecosystem: r.Ecosystem, Package: r.Package, Version: r.Version, Filename: r.Filename, Path: servedPath(r.Event), At: r.At})
 		}
 	}
 	observed, err := s.identity.Observe(ctx, ids)

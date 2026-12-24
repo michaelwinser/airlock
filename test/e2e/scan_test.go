@@ -68,3 +68,69 @@ func TestScannerBlocksFirstFetch(t *testing.T) {
 		})
 	})
 }
+
+// TestRescanDenies (DESIGN §7.6): a scan rule asks for a version's
+// artifact to be scanned again once its pass is older than valid_for; an
+// edge that served it has the scanner scan it, and a failing verdict
+// denies the version, cached or not, with the scanner as evidence.
+func TestRescanDenies(t *testing.T) {
+	if mode() != "fixtures" {
+		t.Skip("uses the fixture scanner")
+	}
+	ns := time.Now().UnixNano()
+	name := fmt.Sprintf("airlock-fixture-rescan-%d", ns)
+	purl := "pkg:npm/" + name + "@1.0.0"
+	publishNPM(t, name, "1.0.0")
+	path := "/npm/" + name + "/-/" + name + "-1.0.0.tgz"
+	if code, body := fetchWith(t, path, "e2e/rescan~b1"); code != 200 {
+		t.Fatalf("first fetch: %d %q", code, body)
+	}
+	applyPolicy(t, fmt.Sprintf("e2e-rescan-%d", ns), `  rules:
+    - name: scanned
+      when: 'pkg.name == "`+name+`"'
+      effect: require
+      require: { scan: { scanner: fixture-scanner, valid_for: 1m } }
+      mode: enforce
+`)
+	// The scanner's signatures change: it now refuses the package.
+	out, stderr, err := docker(t, time.Minute, compose("exec", "-T", "fixtureregistry", "wget", "-q", "-O", "-", "--post-data", "",
+		"http://127.0.0.1:8081/scan/flag?name="+name)...)
+	if err != nil {
+		t.Fatalf("flag the package: %v: %s %s", err, out, stderr)
+	}
+	c := cpClient(t)
+	why := func() *gen.Why {
+		r, err := c.GetPackageWhyWithResponse(t.Context(), purl)
+		if err != nil || r.JSON200 == nil {
+			return nil
+		}
+		return r.JSON200
+	}
+	waitFor(t, "the first fetch's pass, and the version allowed", func() bool {
+		w := why()
+		return w != nil && w.Decision != nil && w.Decision.State == gen.DecisionStateAllowed && w.Scans != nil && len(*w.Scans) == 1 && (*w.Scans)[0].Outcome == gen.Pass
+	})
+	// Within valid_for, a rescan, the scanner's refusal and the denial.
+	deadline := time.Now().Add(3 * time.Minute)
+	for {
+		code, body := fetchWith(t, path, "e2e/rescan~b1")
+		if code == 403 && strings.Contains(body, "rule e2e-rescan-") && strings.Contains(body, "scan:fixture-scanner") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("waited 3m for the rescan to deny the cached artifact; last fetch %d %q; why %+v", code, body, why())
+		}
+		time.Sleep(time.Second)
+	}
+	w := why()
+	if w == nil || w.Scans == nil || len(*w.Scans) < 2 || (*w.Scans)[0].Outcome != gen.Fail || (*w.Scans)[0].Reason != "Fixture.Malware FOUND" {
+		t.Errorf("why after the rescan: %+v", w)
+	}
+	if w != nil && w.Rescans != nil && len(*w.Rescans) > 0 {
+		t.Errorf("a failing verdict asks for no more rescans: %+v", *w.Rescans)
+	}
+	hist := w.History
+	if len(hist) == 0 || hist[len(hist)-1].Cause != "scan verdict" {
+		t.Errorf("the denial's cause: %+v", hist)
+	}
+}

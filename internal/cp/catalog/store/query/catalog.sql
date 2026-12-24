@@ -23,10 +23,24 @@ ON CONFLICT (package_purl, version)
 RETURNING id, (xmax = 0)::boolean AS inserted;
 
 -- name: UpsertArtifacts :batchexec
-INSERT INTO catalog.artifacts (version_id, filename, first_seen_at)
-VALUES ($1, $2, $3)
-ON CONFLICT (version_id, filename) DO UPDATE SET first_seen_at = EXCLUDED.first_seen_at
-    WHERE EXCLUDED.first_seen_at < catalog.artifacts.first_seen_at;
+-- The path is the latest one reported; path_at moves forward at most once
+-- an hour, so that busy artifacts are not rewritten on every batch.
+INSERT INTO catalog.artifacts (version_id, filename, first_seen_at, path, path_at)
+VALUES (@version_id, @filename, @first_seen_at, @path, sqlc.narg(path_at))
+ON CONFLICT (version_id, filename) DO UPDATE SET
+    first_seen_at = least(catalog.artifacts.first_seen_at, EXCLUDED.first_seen_at),
+    path = CASE WHEN EXCLUDED.path_at > coalesce(catalog.artifacts.path_at, '-infinity') THEN EXCLUDED.path ELSE catalog.artifacts.path END,
+    path_at = greatest(catalog.artifacts.path_at, EXCLUDED.path_at)
+    WHERE EXCLUDED.first_seen_at < catalog.artifacts.first_seen_at
+       OR (EXCLUDED.path_at IS NOT NULL AND (catalog.artifacts.path_at IS NULL
+           OR EXCLUDED.path <> catalog.artifacts.path AND EXCLUDED.path_at > catalog.artifacts.path_at
+           OR EXCLUDED.path_at > catalog.artifacts.path_at + interval '1 hour'));
+
+-- name: ArtifactPaths :many
+-- Each version's artifact with a path, the one most recently served.
+SELECT DISTINCT ON (version_id) version_id, filename, path FROM catalog.artifacts
+WHERE version_id = ANY(sqlc.arg(ids)::bigint[]) AND path <> ''
+ORDER BY version_id, path_at DESC;
 
 -- name: VersionsByID :many
 SELECT id, package_purl, version, published_at FROM catalog.versions WHERE id = ANY(sqlc.arg(ids)::bigint[]);

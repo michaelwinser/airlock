@@ -11,6 +11,39 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const artifactPaths = `-- name: ArtifactPaths :many
+SELECT DISTINCT ON (version_id) version_id, filename, path FROM catalog.artifacts
+WHERE version_id = ANY($1::bigint[]) AND path <> ''
+ORDER BY version_id, path_at DESC
+`
+
+type ArtifactPathsRow struct {
+	VersionID int64
+	Filename  string
+	Path      string
+}
+
+// Each version's artifact with a path, the one most recently served.
+func (q *Queries) ArtifactPaths(ctx context.Context, ids []int64) ([]ArtifactPathsRow, error) {
+	rows, err := q.db.Query(ctx, artifactPaths, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ArtifactPathsRow
+	for rows.Next() {
+		var i ArtifactPathsRow
+		if err := rows.Scan(&i.VersionID, &i.Filename, &i.Path); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const insertReleases = `-- name: InsertReleases :many
 INSERT INTO catalog.versions (package_purl, version, first_seen_at, published_at, source)
 SELECT $1, r.version, $2, r.published_at, 'upstream'

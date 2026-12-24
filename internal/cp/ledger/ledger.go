@@ -26,6 +26,7 @@ type Event struct {
 	Package    string // versionless package URL; "" if not classified
 	Version    string
 	Filename   string
+	Path       string // where the edge served an artifact it served whole (from M7); not stored in the ledger
 	Status     int
 	Cache      string // "hit", "miss" or "unknown"
 	Bytes      int64

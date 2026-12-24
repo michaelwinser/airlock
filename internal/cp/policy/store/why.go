@@ -50,6 +50,9 @@ func (s *Store) Why(ctx context.Context, purl string) (policy.Why, error) {
 	if w.Scans, err = s.ScanVerdicts(ctx, purl); err != nil {
 		return policy.Why{}, err
 	}
+	if w.Rescans, err = rescansOf(ctx, query.New(s.pool), purl); err != nil {
+		return policy.Why{}, err
+	}
 	return w, nil
 }
 

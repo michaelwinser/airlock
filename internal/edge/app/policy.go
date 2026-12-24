@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -106,6 +107,7 @@ func keptSnapshot(cfg edgeconfig.Config, log *slog.Logger) *snapshot.Snapshot {
 type enforcer struct {
 	applier   *engineconf.Applier
 	admission http.Handler
+	rescanner *admission.Rescanner // nil without scanners
 	latest    atomic.Pointer[snapshot.Snapshot]
 	changed   chan struct{}
 }
@@ -123,10 +125,19 @@ func newEnforcer(cfg edgeconfig.Config, syncer *snapsync.Syncer, ship *shipper.S
 	if err != nil {
 		return nil, fmt.Errorf("build admission: %w", err)
 	}
-	e := &enforcer{applier: a, admission: h, changed: make(chan struct{}, 1)}
+	e := &enforcer{applier: a, admission: h, changed: make(chan struct{}, 1), rescanner: newRescanner(cfg, ship, clk, log)}
+	if e.rescanner != nil {
+		mux := http.NewServeMux()
+		mux.Handle(admission.Path, h)
+		mux.Handle(admission.FetchPath, e.rescanner)
+		e.admission = mux
+	}
 	syncer.OnChange(func(st snapsync.State) {
 		snap := st.Snapshot
 		e.latest.Store(&snap)
+		if e.rescanner != nil {
+			e.rescanner.Request(snap.Scans)
+		}
 		select {
 		case e.changed <- struct{}{}:
 		default: // A change is already pending; the latest is read when it is handled.
@@ -142,7 +153,40 @@ func (e *enforcer) start(ctx context.Context) (stop func()) {
 		defer close(done)
 		e.applier.Run(runCtx, e.latest.Load, e.changed, engineRetry)
 	}()
-	return func() { cancel(); <-done }
+	rescanned := make(chan struct{})
+	go func() {
+		defer close(rescanned)
+		if e.rescanner != nil {
+			e.rescanner.Run(runCtx)
+		}
+	}()
+	return func() { cancel(); <-done; <-rescanned }
+}
+
+// maxRescanBytes is the largest artifact an edge has scanned again.
+const maxRescanBytes = 2 << 30
+
+// newRescanner is the rescanner of an edge with scanners (DESIGN §7.6),
+// or nil. Scanners fetch from it at the admission listener, by the host
+// the engine reaches admission at.
+func newRescanner(cfg edgeconfig.Config, ship *shipper.Shipper, clk clock.Clock, log *slog.Logger) *admission.Rescanner {
+	if len(cfg.Admission.Scanners) == 0 {
+		return nil
+	}
+	engine, err := url.Parse(cfg.Engine.URL)
+	if err != nil {
+		return nil // Validate checked it.
+	}
+	base := *engine
+	if a, err := url.Parse(cfg.Admission.URL); err == nil {
+		base = url.URL{Scheme: a.Scheme, Host: a.Host}
+	}
+	return admission.NewRescanner(admission.RescanOptions{
+		Scanners: scanners(cfg.Admission), Engine: engine, LinkBase: base.String(), Dir: os.TempDir(), MaxBytes: maxRescanBytes,
+		HTTP:       &http.Client{Transport: &http.Transport{Proxy: nil, MaxIdleConnsPerHost: 4, IdleConnTimeout: time.Minute}},
+		EngineHTTP: &http.Client{Timeout: 10 * time.Minute, Transport: &http.Transport{Proxy: nil}},
+		Verdicts:   verdicts(ship, clk), Clock: clk, Log: log,
+	})
 }
 
 // maybeEnforce returns the enforcer when there is a control plane, and

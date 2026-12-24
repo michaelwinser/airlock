@@ -32,3 +32,13 @@ spec:
       effect: require
       require: { age: 72h }
       mode: enforce
+
+    # With an artifact scanner on the edges (admission.scanners), deny what
+    # it refuses, and have cached artifacts scanned again every 30 days, as
+    # its signatures change. Monitor only until you have a scanner named
+    # clamav; admission refuses what any scanner refuses on a first fetch
+    # whatever this says.
+    # - name: scanned
+    #   effect: require
+    #   require: { scan: { scanner: clamav, valid_for: 30d } }
+    #   mode: monitor

@@ -49,7 +49,7 @@ type artifactKey struct {
 func (s *Store) Record(ctx context.Context, seen []catalog.Seen) (map[catalog.VersionKey]int64, error) {
 	packages := map[string]catalog.Seen{}
 	versions := map[catalog.VersionKey]time.Time{}
-	artifacts := map[artifactKey]time.Time{}
+	artifacts := map[artifactKey]seenArtifact{}
 	for _, x := range seen {
 		if p, ok := packages[x.Package]; !ok || x.At.Before(p.At) {
 			packages[x.Package] = x
@@ -57,8 +57,7 @@ func (s *Store) Record(ctx context.Context, seen []catalog.Seen) (map[catalog.Ve
 		vk := catalog.VersionKey{Package: x.Package, Version: x.Version}
 		versions[vk] = earliest(versions, vk, x.At)
 		if x.Filename != "" {
-			ak := artifactKey{vk, x.Filename}
-			artifacts[ak] = earliest(artifacts, ak, x.At)
+			artifacts[artifactKey{vk, x.Filename}] = artifacts[artifactKey{vk, x.Filename}].add(x)
 		}
 	}
 	ids := make(map[catalog.VersionKey]int64, len(versions))
@@ -119,15 +118,49 @@ func upsertVersions(ctx context.Context, q *query.Queries, versions map[catalog.
 	return inserted, nil
 }
 
-func upsertArtifacts(ctx context.Context, q *query.Queries, artifacts map[artifactKey]time.Time, ids map[catalog.VersionKey]int64) error {
+// seenArtifact is when an artifact was first seen in a batch, and the
+// latest path it was served at.
+type seenArtifact struct {
+	first, pathAt time.Time
+	path          string
+}
+
+func (a seenArtifact) add(x catalog.Seen) seenArtifact {
+	if a.first.IsZero() || x.At.Before(a.first) {
+		a.first = x.At
+	}
+	if x.Path != "" && !x.At.Before(a.pathAt) {
+		a.path, a.pathAt = x.Path, x.At
+	}
+	return a
+}
+
+func upsertArtifacts(ctx context.Context, q *query.Queries, artifacts map[artifactKey]seenArtifact, ids map[catalog.VersionKey]int64) error {
 	keys := sortedKeys(artifacts, func(a, b artifactKey) int {
 		return cmp.Or(compareVersions(a.VersionKey, b.VersionKey), cmp.Compare(a.Filename, b.Filename))
 	})
 	args := make([]query.UpsertArtifactsParams, len(keys))
 	for i, k := range keys {
-		args[i] = query.UpsertArtifactsParams{VersionID: ids[k.VersionKey], Filename: k.Filename, FirstSeenAt: ts(artifacts[k])}
+		a := artifacts[k]
+		args[i] = query.UpsertArtifactsParams{VersionID: ids[k.VersionKey], Filename: k.Filename, FirstSeenAt: ts(a.first), Path: a.path}
+		if a.path != "" {
+			args[i].PathAt = ts(a.pathAt)
+		}
 	}
 	return execBatch("artifacts", q.UpsertArtifacts(ctx, args))
+}
+
+// ArtifactPaths implements catalog.Service.
+func (s *Store) ArtifactPaths(ctx context.Context, ids []int64) (map[int64]catalog.Artifact, error) {
+	rows, err := query.New(s.pool).ArtifactPaths(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("artifact paths: %w", err)
+	}
+	out := make(map[int64]catalog.Artifact, len(rows))
+	for _, r := range rows {
+		out[r.VersionID] = catalog.Artifact{Filename: r.Filename, Path: r.Path}
+	}
+	return out, nil
 }
 
 type batch interface {
