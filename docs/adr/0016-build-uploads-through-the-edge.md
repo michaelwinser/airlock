@@ -25,6 +25,6 @@ CI jobs talk only to the edge. They hold no control-plane credential, and identi
 ## Consequences
 
 - ARCH-SEC-3 gains a sentence: the client listener also answers `/airlock/v1/*` itself. The allowlist toward the engine is unchanged.
-- The event schema's required fields shrink to `id`, `type` and `at`; `usage.artifact` still requires the rest. Older control planes reject the new types per event (ARCH-API-4), so a newer edge loses build uploads, not usage, until the control plane is upgraded.
+- The event schema is unchanged but for new optional fields: build events fill the fields every event requires with neutral values (kind `other`, status 200, cache `unknown`, duration 0; bytes is the file's size). Older control planes reject the new types per event (ARCH-API-4), so a newer edge loses build uploads, not usage, until the control plane is upgraded.
 - Parsers of declared files are external input in the data plane: they get fuzz tests (ARCH-SEC-5), and run off the package request path (ARCH-PLANE-1 is unaffected: no control-plane call is made).
 - The raw file is not kept; its SHA-256 is, so an upload can be matched to a file a team holds.
