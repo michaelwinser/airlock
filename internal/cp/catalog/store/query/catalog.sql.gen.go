@@ -9,6 +9,42 @@ import (
 	"context"
 )
 
+const versionsAfter = `-- name: VersionsAfter :many
+SELECT id, package_purl, version FROM catalog.versions WHERE id > $1::bigint ORDER BY id LIMIT $2::int
+`
+
+type VersionsAfterParams struct {
+	After int64
+	Max   int32
+}
+
+type VersionsAfterRow struct {
+	ID          int64
+	PackagePurl string
+	Version     string
+}
+
+// Every version, in ID order, a page at a time.
+func (q *Queries) VersionsAfter(ctx context.Context, arg VersionsAfterParams) ([]VersionsAfterRow, error) {
+	rows, err := q.db.Query(ctx, versionsAfter, arg.After, arg.Max)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []VersionsAfterRow
+	for rows.Next() {
+		var i VersionsAfterRow
+		if err := rows.Scan(&i.ID, &i.PackagePurl, &i.Version); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const versionsByID = `-- name: VersionsByID :many
 SELECT id, package_purl, version FROM catalog.versions WHERE id = ANY($1::bigint[])
 `

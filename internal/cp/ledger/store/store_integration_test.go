@@ -33,7 +33,7 @@ func newStore(t *testing.T) (*store.Store, *pgxpool.Pool, string, *id.ULID) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return store.New(pool, clk, idents, catalogstore.New(pool)), pool, e.ID, ids
+	return store.New(pool, clk, idents, catalogstore.New(pool, nil)), pool, e.ID, ids
 }
 
 func artifact(gen *id.ULID, identity string, at time.Time) ledger.Event {

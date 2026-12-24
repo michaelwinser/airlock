@@ -42,4 +42,7 @@ type Service interface {
 	// VersionsOf returns a package's versions, or only version when it is
 	// not empty.
 	VersionsOf(ctx context.Context, pkg, version string) ([]Version, error)
+	// VersionsAfter returns up to limit versions with IDs above after, in
+	// ID order: every version, a page at a time.
+	VersionsAfter(ctx context.Context, after int64, limit int) ([]Version, error)
 }

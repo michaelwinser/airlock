@@ -135,7 +135,7 @@ INSERT INTO catalog.versions (package_purl, version, first_seen_at)
 VALUES ($1, $2, $3)
 ON CONFLICT (package_purl, version)
     DO UPDATE SET first_seen_at = least(catalog.versions.first_seen_at, EXCLUDED.first_seen_at)
-RETURNING id
+RETURNING id, (xmax = 0)::boolean AS inserted
 `
 
 type UpsertVersionsBatchResults struct {
@@ -148,6 +148,11 @@ type UpsertVersionsParams struct {
 	PackagePurl string
 	Version     string
 	FirstSeenAt pgtype.Timestamptz
+}
+
+type UpsertVersionsRow struct {
+	ID       int64
+	Inserted bool
 }
 
 // DO UPDATE (not DO NOTHING) so that RETURNING yields existing rows too.
@@ -165,20 +170,20 @@ func (q *Queries) UpsertVersions(ctx context.Context, arg []UpsertVersionsParams
 	return &UpsertVersionsBatchResults{br, len(arg), false}
 }
 
-func (b *UpsertVersionsBatchResults) QueryRow(f func(int, int64, error)) {
+func (b *UpsertVersionsBatchResults) QueryRow(f func(int, UpsertVersionsRow, error)) {
 	defer b.br.Close()
 	for t := 0; t < b.tot; t++ {
-		var id int64
+		var i UpsertVersionsRow
 		if b.closed {
 			if f != nil {
-				f(t, id, ErrBatchAlreadyClosed)
+				f(t, i, ErrBatchAlreadyClosed)
 			}
 			continue
 		}
 		row := b.br.QueryRow()
-		err := row.Scan(&id)
+		err := row.Scan(&i.ID, &i.Inserted)
 		if f != nil {
-			f(t, id, err)
+			f(t, i, err)
 		}
 	}
 }

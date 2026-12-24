@@ -151,3 +151,34 @@ type Feed struct {
 	AttemptedAt    time.Time
 	LastError      string // of the last attempt; empty if it succeeded
 }
+
+// SourceOSV marks findings Airlock made by matching OSV advisories, as
+// opposed to findings ingested from scanners (later).
+const SourceOSV = "osv"
+
+// Finding states and reasons for resolving one.
+const (
+	StateOpen         = "open"
+	StateResolved     = "resolved"
+	ReasonWithdrawn   = "withdrawn"    // the advisory was withdrawn
+	ReasonNotAffected = "not_affected" // the advisory no longer names the version
+	ChangeCreated     = "created"
+	ChangeReopened    = "reopened"
+	ChangeResolved    = "resolved"
+)
+
+// Finding is one advisory affecting one catalog version.
+type Finding struct {
+	ID         string
+	AdvisoryID string
+	VersionID  int64
+	Package    string // versionless package URL
+	Version    string
+}
+
+// FindingChange is a finding that matching created, reopened or resolved.
+type FindingChange struct {
+	Finding
+	Change string // ChangeCreated, ChangeReopened or ChangeResolved
+	Reason string // for ChangeResolved: ReasonWithdrawn or ReasonNotAffected
+}
