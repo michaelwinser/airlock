@@ -7,12 +7,14 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/michaelwinser/airlock/internal/cp/catalog"
 	catalogstore "github.com/michaelwinser/airlock/internal/cp/catalog/store"
@@ -314,4 +316,146 @@ func TestPending(t *testing.T) {
 			t.Errorf("approval rule in the snapshot: %+v; want effect deny with the approval", r)
 		}
 	}
+}
+
+// TestApprovals: a pending version opens one request, with its rules and
+// groups; approving it allows it, exempts it in the snapshot and has it
+// decided again; denying it denies it; and asking for a version opens a
+// request with who asked.
+func TestApprovals(t *testing.T) {
+	e := setup(t, func(map[string]int64) advisories { return advisories{} })
+	h := &hooks{t: t}
+	e.policies.OnApprovalChange(h.changed)
+	e.policies.OnRedecide(h.redecided)
+	doc, err := policy.ParseDocument("org", approvals)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.policies.Apply(t.Context(), "admin", doc); err != nil {
+		t.Fatal(err)
+	}
+	e.run(decide.KindAll, decide.Payload{Cause: decide.CausePolicy})
+	e.run(decide.KindAll, decide.Payload{Cause: decide.CausePolicy}) // Again: no second request.
+	checkOpened(t, e, h)
+	checkApproved(t, e, h)
+	checkDenied(t, e)
+	checkAsked(t, e, h)
+}
+
+// hooks records what the store tells the rest of the control plane.
+type hooks struct {
+	t        *testing.T
+	changes  []policy.ApprovalChange
+	redecide []int64
+}
+
+func (h *hooks) changed(_ context.Context, _ pgx.Tx, cs []policy.ApprovalChange) error {
+	h.changes = append(h.changes, cs...)
+	return nil
+}
+
+func (h *hooks) redecided(_ context.Context, _ pgx.Tx, ids []int64, cause string) error {
+	if cause != decide.CauseApproval {
+		h.t.Errorf("redecide cause %q", cause)
+	}
+	h.redecide = append(h.redecide, ids...)
+	return nil
+}
+
+const okPURL = "pkg:npm/%40acme/ok@2.0.0"
+
+func checkOpened(t *testing.T, e *env, h *hooks) {
+	t.Helper()
+	ctx := t.Context()
+	open, next, err := e.policies.Approvals(ctx, policy.ApprovalOpen, "", 10)
+	// npm/evil is pending too: the approval rule matches it, and there
+	// are no advisories for it here.
+	if err != nil || next != "" || len(open) != 2 || open[0].Rules[0] != "org/approve-npm" || !cmp.Equal(open[0].Groups, []string{"security"}) {
+		t.Fatalf("open requests: %+v %q %v", open, next, err)
+	}
+	if len(h.changes) != 2 || !h.changes[0].Opened {
+		t.Errorf("events: %+v; want two opened", h.changes)
+	}
+	page, next, err := e.policies.Approvals(ctx, policy.ApprovalOpen, "", 1)
+	if err != nil || len(page) != 1 || next == "" {
+		t.Fatalf("page 1: %+v %q %v", page, next, err)
+	}
+	if page2, _, err := e.policies.Approvals(ctx, policy.ApprovalOpen, next, 1); err != nil || len(page2) != 1 || page2[0].ID == page[0].ID {
+		t.Errorf("page 2: %+v %v", page2, err)
+	}
+}
+
+func checkApproved(t *testing.T, e *env, h *hooks) {
+	t.Helper()
+	ctx := t.Context()
+	if _, err := e.policies.DecideApproval(ctx, "admin", policy.ApprovalDecision{PURL: okPURL, Approve: true}); !errors.Is(err, policy.ErrInvalidApproval) {
+		t.Errorf("approve without a name: %v", err)
+	}
+	got, err := e.policies.DecideApproval(ctx, "admin", policy.ApprovalDecision{PURL: okPURL, Approve: true, By: "alice", Reason: "reviewed"})
+	if err != nil || got.State != policy.ApprovalApproved || got.DecidedBy != "alice" || got.DecidedAt.IsZero() {
+		t.Fatalf("approve: %+v %v", got, err)
+	}
+	if len(h.redecide) != 1 || h.redecide[0] != e.ids[okPURL] || len(h.changes) != 3 || h.changes[2].Opened {
+		t.Errorf("after approve: redecide %v, events %+v", h.redecide, h.changes)
+	}
+	e.run(decide.KindVersions, decide.Payload{VersionIDs: h.redecide, Cause: decide.CauseApproval})
+	d, events := e.decision(okPURL)
+	if d.State != rules.Allowed || d.Matches[0].Satisfied != rules.SatisfiedApproved || events[len(events)-1].Cause != decide.CauseApproval {
+		t.Errorf("approved: %+v %+v", d, events)
+	}
+	snap := e.snapshot()
+	if !cmp.Equal(snap.Exemptions, []snapshot.Exemption{{PURL: okPURL, Approved: true, Reason: "approved by alice: reviewed"}}) {
+		t.Errorf("exemptions %+v", snap.Exemptions)
+	}
+	if _, ok := snap.Decisions.Denial(okPURL); ok {
+		t.Error("an approved version is still refused")
+	}
+}
+
+func checkDenied(t *testing.T, e *env) {
+	t.Helper()
+	ctx := t.Context()
+	if _, err := e.policies.DecideApproval(ctx, "admin", policy.ApprovalDecision{PURL: okPURL, By: "bob"}); !errors.Is(err, policy.ErrInvalidApproval) {
+		t.Errorf("deny without a reason: %v", err)
+	}
+	if _, err := e.policies.DecideApproval(ctx, "admin", policy.ApprovalDecision{PURL: okPURL, By: "bob", Reason: "typosquat"}); err != nil {
+		t.Fatal(err)
+	}
+	e.run(decide.KindVersions, decide.Payload{VersionIDs: []int64{e.ids[okPURL]}, Cause: decide.CauseApproval})
+	if d, _ := e.decision(okPURL); d.State != rules.Denied || !d.Matches[0].Rejected {
+		t.Errorf("denied: %+v", d)
+	}
+	if _, err := e.policies.DecideApproval(ctx, "admin", policy.ApprovalDecision{PURL: "pkg:pypi/crit@3.0", Approve: true, By: "a"}); !errors.Is(err, policy.ErrNotFound) {
+		t.Errorf("approve without a request: %v", err)
+	}
+}
+
+func checkAsked(t *testing.T, e *env, h *hooks) {
+	t.Helper()
+	ctx := t.Context()
+	const crit = "pkg:pypi/crit@3.0"
+	asked, err := e.policies.RequestApproval(ctx, "admin", policy.Ask{VersionID: e.ids[crit], PURL: crit, By: "carol", Reason: "urgent fix"})
+	if err != nil || asked.State != policy.ApprovalOpen || asked.RequestedBy != "carol" || len(asked.Rules) != 0 {
+		t.Fatalf("ask: %+v %v", asked, err)
+	}
+	again, err := e.policies.RequestApproval(ctx, "admin", policy.Ask{VersionID: e.ids[crit], PURL: crit, By: "dave", Reason: "me too"})
+	if err != nil || again.ID != asked.ID || again.RequestedBy != "dave" || len(h.changes) != 5 {
+		t.Errorf("ask again: %+v %v; %d events, want 5 (one opened by asking)", again, err, len(h.changes))
+	}
+	if byID, err := e.policies.Approval(ctx, asked.ID); err != nil || byID.PURL != crit {
+		t.Errorf("by ID: %+v %v", byID, err)
+	}
+}
+
+func (e *env) snapshot() snapshot.Snapshot {
+	e.t.Helper()
+	signed, err := e.policies.Snapshot(e.t.Context(), snapshot.SchemaV2)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	snap, err := snapshot.Open(signed.Envelope, e.key.Public().(ed25519.PublicKey)) //nolint:forcetypeassert // Always a PublicKey.
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return snap
 }

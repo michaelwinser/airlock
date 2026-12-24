@@ -398,3 +398,37 @@ func TestWebhooks(t *testing.T) {
 		t.Errorf("list %s", got)
 	}
 }
+
+func TestPublish(t *testing.T) {
+	t.Parallel()
+	s := newServer(t, testNow)
+	at := testNow.Add(time.Hour)
+	h := s.PublishHandler(func() time.Time { return at })
+	for _, body := range []string{
+		`{"ecosystem":"npm","name":"airlock-fixture-hello","version":"1.2.0"}`,
+		`{"ecosystem":"npm","name":"airlock-fixture-new","version":"0.1.0"}`,
+		`{"ecosystem":"npm","name":"airlock-fixture-new","version":"0.1.0"}`, // again: nothing changes
+	} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_fixture/publish", strings.NewReader(body)))
+		if w.Code != http.StatusNoContent {
+			t.Fatalf("publish %s: %d %s", body, w.Code, w.Body)
+		}
+	}
+	var doc struct {
+		DistTags map[string]string `json:"dist-tags"`
+		Time     map[string]string
+	}
+	decode(t, mustGet(t, s, "/npm/airlock-fixture-hello"), &doc)
+	if doc.DistTags["latest"] != "1.2.0" || doc.Time["1.2.0"] != rfc3339(at) {
+		t.Errorf("after publishing 1.2.0: %+v", doc)
+	}
+	if code, _, _ := get(t, s, "/npm/airlock-fixture-new/-/airlock-fixture-new-0.1.0.tgz", ""); code != http.StatusOK {
+		t.Errorf("new package's tarball: %d", code)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_fixture/publish", strings.NewReader(`{"ecosystem":"npm","name":"x","version":"not-semver"}`)))
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("bad version: %d", w.Code)
+	}
+}

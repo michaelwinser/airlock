@@ -28,6 +28,9 @@ type Match struct {
 	// Satisfied is set when the match does not count: SatisfiedApproved
 	// or SatisfiedWaived.
 	Satisfied string `json:"satisfied,omitempty"`
+	// Rejected is set on an approval rule's match when an approver denied
+	// the version: the rule then denies it.
+	Rejected bool `json:"rejected,omitempty"`
 }
 
 // Outcome is what a set of rules says about one version.
@@ -37,15 +40,17 @@ type Outcome struct {
 	Matches []Match // in rule order
 }
 
-// Exemption is what lifts rules for one version: an approval of it, and
-// the rules waivers of it waive.
+// Exemption is what an approver and waivers say about one version: it
+// was approved, which satisfies approval rules, or denied, which makes
+// them deny; and the rules waivers of it waive.
 type Exemption struct {
 	Approved bool
+	Rejected bool
 	Waived   []string // rule IDs
 }
 
-// Empty reports whether the exemption lifts nothing.
-func (e Exemption) Empty() bool { return !e.Approved && len(e.Waived) == 0 }
+// Empty reports whether the exemption changes nothing.
+func (e Exemption) Empty() bool { return !e.Approved && !e.Rejected && len(e.Waived) == 0 }
 
 func (e Exemption) satisfies(r *Compiled) string {
 	switch {
@@ -84,6 +89,7 @@ func DecideWith(rules []*Compiled, stage string, f Facts, ex Exemption) Outcome 
 		m := Match{Rule: r.ID, Mode: r.Mode, Effect: EffectDeny, Evidence: evidence(r, f), Satisfied: ex.satisfies(r)}
 		if r.Requires() {
 			m.Effect = EffectRequire
+			m.Rejected = ex.Rejected && m.Satisfied == ""
 		}
 		if err != nil {
 			m.Error = err.Error()
@@ -93,7 +99,7 @@ func DecideWith(rules []*Compiled, stage string, f Facts, ex Exemption) Outcome 
 			continue
 		}
 		state := Denied
-		if r.Requires() {
+		if r.Requires() && !m.Rejected {
 			state = Pending
 		}
 		out.Shadow = worse(out.Shadow, state)
@@ -148,13 +154,15 @@ func (o Outcome) Reason() string {
 	}
 	var parts []string
 	for _, m := range o.Matches {
-		if m.Mode != ModeEnforce || m.Satisfied != "" || m.Effect != want {
+		if m.Mode != ModeEnforce || m.Satisfied != "" || (m.Effect != want && (!m.Rejected || want != EffectDeny)) {
 			continue
 		}
 		s := "rule " + m.Rule
 		switch {
 		case m.Error != "":
 			s += " (could not be evaluated)"
+		case m.Rejected:
+			s += " (approval denied)"
 		case len(m.Evidence) > 0 && want == EffectDeny:
 			s += " (" + strings.Join(m.Evidence, ", ") + ")"
 		}

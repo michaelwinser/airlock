@@ -68,6 +68,7 @@ type Verdict struct {
 	VersionID int64
 	PURL      string
 	Outcome   rules.Outcome
+	Groups    []string // who the approval rules that matched want to approve
 }
 
 // Service is the policy module's interface to the rest of the control
@@ -103,7 +104,82 @@ type Service interface {
 	// Why reconstructs what the policy does to a versioned package URL
 	// (ARCH-POL-4).
 	Why(ctx context.Context, purl string) (Why, error)
+
+	// Approvals lists the requests in state (ApprovalOpen, ApprovalApproved
+	// or ApprovalDenied), oldest first.
+	Approvals(ctx context.Context, state string, after string, limit int) (reqs []ApprovalRequest, next string, err error)
+	// Approval returns the request for a versioned package URL, in the
+	// catalog's spelling, or by ID (ApprovalPrefix).
+	Approval(ctx context.Context, purlOrID string) (ApprovalRequest, error)
+	// RequestApproval opens a request for a catalog version, or records
+	// who asked and why on the one already open, audited as actor. A
+	// request already decided is returned as it is.
+	RequestApproval(ctx context.Context, actor string, r Ask) (ApprovalRequest, error)
+	// DecideApproval approves or denies a version, audited as actor with
+	// the approver's name, and has it decided again. It answers
+	// ErrNotFound if the version has no request: ask for it first.
+	DecideApproval(ctx context.Context, actor string, d ApprovalDecision) (ApprovalRequest, error)
 }
+
+// ApprovalPrefix starts every approval request ID shown outside the
+// control plane.
+const ApprovalPrefix = "apr_"
+
+// Approval request states.
+const (
+	ApprovalOpen     = "open"
+	ApprovalApproved = "approved"
+	ApprovalDenied   = "denied"
+)
+
+// ApprovalRequest is a request to approve one catalog version (DESIGN
+// §7.5): opened when its decision became pending, or when someone asked.
+type ApprovalRequest struct {
+	ID        string // ApprovalPrefix and a ULID
+	VersionID int64
+	PURL      string // versioned
+	State     string
+	Rules     []string // the approval rules that wanted it when it was opened
+	Groups    []string // who those rules want to approve
+	// RequestedBy and Reason are the name and reason of whoever asked for
+	// the version; empty when its decision opened the request.
+	RequestedBy, Reason string
+	OpenedAt            time.Time
+	// DecidedBy is the name the approver gave (until M9 any admin-token
+	// holder can approve, so it is asserted, not verified).
+	DecidedBy, DecidedReason string
+	DecidedAt                time.Time
+}
+
+// Ask is someone asking for a version to be approved.
+type Ask struct {
+	VersionID int64
+	PURL      string // versioned, in the catalog's spelling
+	By        string // their name
+	Reason    string
+}
+
+// ApprovalDecision is an approver's answer.
+type ApprovalDecision struct {
+	PURL    string // versioned, in the catalog's spelling
+	Approve bool
+	By      string // the approver's name
+	Reason  string
+}
+
+// ApprovalChange is a request opened or decided, for webhooks
+// (approval.requested, approval.decided).
+type ApprovalChange struct {
+	Request ApprovalRequest
+	Opened  bool // false: decided
+}
+
+// Errors from approvals.
+var (
+	// ErrInvalidApproval is a request or decision without a name or
+	// reason it needs.
+	ErrInvalidApproval = errors.New("invalid approval")
+)
 
 // Why is what the policy does to one version, and why (airlockctl why).
 type Why struct {

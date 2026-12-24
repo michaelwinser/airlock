@@ -5,11 +5,14 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/michaelwinser/airlock/internal/cp/api"
 	"github.com/michaelwinser/airlock/internal/cp/connectors"
 	"github.com/michaelwinser/airlock/internal/cp/connectors/webhook"
 	"github.com/michaelwinser/airlock/internal/cp/cpconfig"
 	"github.com/michaelwinser/airlock/internal/cp/jobs"
+	"github.com/michaelwinser/airlock/internal/cp/policy"
 	"github.com/michaelwinser/airlock/internal/cp/vuln"
 	"github.com/michaelwinser/airlock/internal/cp/vuln/match"
 	vulnstore "github.com/michaelwinser/airlock/internal/cp/vuln/store"
@@ -22,6 +25,8 @@ import (
 const (
 	eventFindingCreated  = "finding.created"
 	eventFindingResolved = "finding.resolved"
+	eventApprovalAsked   = "approval.requested"
+	eventApprovalDecided = "approval.decided"
 	eventPrefix          = "evt_"
 )
 
@@ -76,4 +81,26 @@ func findingEvent(c vuln.FindingChange, r vuln.Report, ulid string, at time.Time
 	}
 	body, err := api.WebhookEvent(eventPrefix+ulid, typ, at, r)
 	return connectors.Event{ID: eventPrefix + ulid, Type: typ, Body: body}, err //nolint:wrapcheck // Says what failed.
+}
+
+// approvalEvents tells n about approval requests opened and decided, in
+// the transaction that changed them.
+func approvalEvents(n connectors.Notifier, clk clock.Clock, ids id.Generator) func(ctx context.Context, tx pgx.Tx, changes []policy.ApprovalChange) error {
+	return func(ctx context.Context, tx pgx.Tx, changes []policy.ApprovalChange) error {
+		at := clk.Now()
+		events := make([]connectors.Event, 0, len(changes))
+		for _, c := range changes {
+			typ := eventApprovalDecided
+			if c.Opened {
+				typ = eventApprovalAsked
+			}
+			evid := eventPrefix + ids.New()
+			body, err := api.ApprovalWebhookEvent(evid, typ, at, c.Request)
+			if err != nil {
+				return err //nolint:wrapcheck // Says what failed.
+			}
+			events = append(events, connectors.Event{ID: evid, Type: typ, Body: body})
+		}
+		return n.Notify(ctx, tx, events)
+	}
 }

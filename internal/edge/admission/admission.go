@@ -2,7 +2,8 @@
 // miss (DESIGN §7.4 "Enforcement at the edge"): a version with a denied
 // decision is refused; otherwise the policy's admission-stage rules run
 // against the snapshot's facts, with the advisory index's advisories for
-// the version. An enforce deny refuses, as does an enforce approval rule,
+// the version, and the snapshot's exemptions of it (approvals and
+// waivers). An enforce deny refuses, as does an enforce approval rule,
 // whose refusal says approval has been requested. Otherwise, if the control plane
 // has not answered a snapshot poll within StaleAfter, a closed fail mode
 // refuses and an open one admits with a warning (ARCH-FAIL-2). With no
@@ -170,7 +171,7 @@ func (h *handler) Decide(req Request) (Verdict, string) {
 	}
 	p, ver := rules.FactsOf(pkg, version)
 	facts := rules.Facts{Package: p, Version: ver, Advisories: st.Index.Advisories(pkg, version), Now: h.opts.Clock.Now()}
-	switch out := rules.Decide(st.Rules, rules.StageAdmission, facts); out.State {
+	switch out := rules.DecideWith(st.Rules, rules.StageAdmission, facts, st.Snapshot.Exempt(pkg, version)); out.State {
 	case rules.Denied:
 		return Verdict{Reason: out.Explain(pkg + "@" + version)}, whyRule
 	case rules.Pending:

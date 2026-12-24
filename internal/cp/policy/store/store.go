@@ -32,6 +32,9 @@ type Store struct {
 	ids      id.Generator
 	key      ed25519.PrivateKey
 	changed  func(ctx context.Context, tx pgx.Tx) error
+
+	redecide        func(ctx context.Context, tx pgx.Tx, versionIDs []int64, cause string) error
+	approvalChanged func(ctx context.Context, tx pgx.Tx, changes []policy.ApprovalChange) error
 }
 
 // OnChange sets what runs in the transaction of every policy apply or
@@ -178,6 +181,14 @@ func (s *Store) compilePolicy(ctx context.Context, q *query.Queries, content *sn
 		content.Decisions.Denied = append(content.Decisions.Denied, snapshot.Denied{PURL: d.PURL, ID: d.ID, State: d.State, Reason: policy.DenialReason(d)})
 	}
 	policy.SortDenied(content.Decisions.Denied) // Byte order, whatever the database's collation.
+	ok, err := approved(ctx, q)
+	if err != nil {
+		return fmt.Errorf("compile snapshot: %w", err)
+	}
+	for _, a := range ok {
+		content.Exemptions = append(content.Exemptions, snapshot.Exemption{PURL: a.PURL, Approved: true, Reason: a.Reason})
+	}
+	snapshot.SortExemptions(content.Exemptions)
 	part, err := q.LatestPart(ctx, partAdvisories)
 	switch {
 	case err == nil:

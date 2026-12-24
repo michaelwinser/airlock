@@ -156,5 +156,25 @@ func cooldown(snap *snapshot.Snapshot) map[string]any {
 			}
 		}
 	}
-	return map[string]any{"ecosystems": eco}
+	out := map[string]any{"ecosystems": eco}
+	if exempt := cooldownExempt(snap); len(exempt) > 0 {
+		out["exempt"] = exempt
+	}
+	return out
+}
+
+// cooldownExempt is the approved versions, which leave cooldown at once
+// (ADR-0017). The engine never exempts a version its denylist names.
+func cooldownExempt(snap *snapshot.Snapshot) []entry {
+	var out []entry
+	if snap == nil {
+		return nil
+	}
+	for _, e := range snap.Exemptions {
+		if !e.Approved || Acceptable(e.PURL) != nil {
+			continue
+		}
+		out = append(out, entry{PURL: e.PURL, Reason: oneLine(e.Reason)})
+	}
+	return out
 }

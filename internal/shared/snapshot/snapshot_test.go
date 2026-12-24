@@ -234,3 +234,30 @@ func TestAdvisoryIndex(t *testing.T) {
 		t.Errorf("nil index: %+v", got)
 	}
 }
+
+func TestExempt(t *testing.T) {
+	t.Parallel()
+	s := sample()
+	s.Exemptions = []snapshot.Exemption{
+		{PURL: "pkg:npm/a", Waived: []string{"p/x"}},
+		{PURL: "pkg:npm/a@1.0.0", Approved: true, Waived: []string{"p/y"}},
+		{PURL: "pkg:npm/b@1.0.0", Approved: true},
+	}
+	if got := s.Exempt("pkg:npm/a", "1.0.0"); !got.Approved || !cmp.Equal(got.Waived, []string{"p/x", "p/y"}) {
+		t.Errorf("a@1.0.0: %+v", got)
+	}
+	if got := s.Exempt("pkg:npm/a", "2.0.0"); got.Approved || !cmp.Equal(got.Waived, []string{"p/x"}) {
+		t.Errorf("a@2.0.0: %+v; want the package waiver only", got)
+	}
+	if got := s.Exempt("pkg:npm/c", "1.0.0"); !got.Empty() {
+		t.Errorf("c: %+v", got)
+	}
+	s.Exemptions[0], s.Exemptions[2] = s.Exemptions[2], s.Exemptions[0]
+	env, err := snapshot.Sign(s, key(t, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := snapshot.Open(env, pub(key(t, 1))); !errors.Is(err, snapshot.ErrMalformed) {
+		t.Errorf("unsorted exemptions: %v", err)
+	}
+}

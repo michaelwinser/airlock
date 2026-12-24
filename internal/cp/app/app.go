@@ -119,6 +119,10 @@ func Run(ctx context.Context, opts Options) error {
 		Store: policies, Catalog: catalog, Advisories: vulns.advisories(), Queue: queue, Clock: opts.Clock, Log: opts.Log,
 	})
 	policies.OnChange(func(ctx context.Context, tx pgx.Tx) error { return decider.All(ctx, tx, decide.CausePolicy) })
+	policies.OnRedecide(decider.Versions)
+	if notifier != nil {
+		policies.OnApprovalChange(approvalEvents(notifier, opts.Clock, ids))
+	}
 	vulns.decideOnMatch(decider)
 	if err := vulns.indexAdvisories(ctx, pool, policies, opts.Log); err != nil {
 		return err
@@ -146,6 +150,7 @@ func Run(ctx context.Context, opts Options) error {
 			Ledger: ledgers, Decisions: policies, Clock: opts.Clock, IDs: ids, Tool: "airlock-" + buildinfo.Get().Version,
 		}),
 		Metrics: reg, Retention: retention(cfg.Ledger), Jobs: jobCounter{pool}, Vuln: vulns.feeds(), Reports: vulns.reports(),
+		Clock: opts.Clock,
 	}))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "ok\n") // Liveness only; nothing to do on a failed write.

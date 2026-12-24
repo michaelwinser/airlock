@@ -144,7 +144,7 @@ func TestMalwareIsRefused(t *testing.T) {
 	advisory(t, mal, "1.1.0", fs, true)
 	refused = false
 	for _, f := range fs {
-		waitCode(t, f.newer, 200, start)
+		waitOK(t, f.newer, start)
 	}
 	t.Logf("all five served again %s after the withdrawal", time.Since(start).Round(time.Second))
 }
@@ -165,15 +165,16 @@ func waitRefused(t *testing.T, path, advisory string, start time.Time) {
 	}
 }
 
-func waitCode(t *testing.T, path string, want int, start time.Time) {
+// waitOK polls path until it answers 200.
+func waitOK(t *testing.T, path string, start time.Time) {
 	t.Helper()
 	for {
 		code, body := fetchWith(t, path, "e2e/policy~b2")
-		if code == want {
+		if code == 200 {
 			return
 		}
 		if time.Since(start) > policyDeadline {
-			t.Fatalf("%s: %d %q after %s; want %d", path, code, body, time.Since(start).Round(time.Second), want)
+			t.Fatalf("%s: %d %q after %s; want 200", path, code, body, time.Since(start).Round(time.Second))
 		}
 		time.Sleep(time.Second)
 	}
@@ -264,7 +265,7 @@ func TestCooldown(t *testing.T) {
 		t.Fatalf("delete: %v", err)
 	}
 	for _, f := range fs {
-		waitCode(t, f.newer, 200, time.Now())
+		waitOK(t, f.newer, time.Now())
 	}
 }
 

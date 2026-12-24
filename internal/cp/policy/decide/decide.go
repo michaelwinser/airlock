@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -39,6 +40,7 @@ const (
 	CauseFindings   = "advisories changed"
 	CauseAdmission  = "admission"
 	CauseStartup    = "control plane started"
+	CauseApproval   = "approval" // an approver approved or denied the version
 )
 
 // page is how many versions one transaction decides.
@@ -66,6 +68,8 @@ type Advisories interface {
 type Store interface {
 	Policies(ctx context.Context) ([]policy.Policy, error)
 	Record(ctx context.Context, verdicts []policy.Verdict, cause string) (int, error)
+	// Exemptions returns what approvers and waivers say about versions.
+	Exemptions(ctx context.Context, versionIDs []int64) (map[int64]rules.Exemption, error)
 }
 
 // Options are a Decider's dependencies.
@@ -177,9 +181,18 @@ func (d *Decider) decide(ctx context.Context, rs []*rules.Compiled, vs []catalog
 	if err != nil {
 		return err
 	}
+	ids := make([]int64, len(vs))
+	for i, v := range vs {
+		ids[i] = v.ID
+	}
+	exempt, err := d.opts.Store.Exemptions(ctx, ids)
+	if err != nil {
+		return err //nolint:wrapcheck // Says what failed.
+	}
 	verdicts := make([]policy.Verdict, 0, len(vs))
 	for i, v := range vs {
-		verdicts = append(verdicts, policy.Verdict{VersionID: v.ID, PURL: facts[i].Version.PURL, Outcome: rules.Decide(rs, rules.StageContinuous, facts[i])})
+		out := rules.DecideWith(rs, rules.StageContinuous, facts[i], exempt[v.ID])
+		verdicts = append(verdicts, policy.Verdict{VersionID: v.ID, PURL: facts[i].Version.PURL, Outcome: out, Groups: groups(rs, out)})
 	}
 	n, err := d.opts.Store.Record(ctx, verdicts, cause)
 	if err != nil {
@@ -211,4 +224,22 @@ func (d *Decider) facts(ctx context.Context, vs []catalog.Version) ([]rules.Fact
 		out[i] = rules.Facts{Package: pkg, Version: ver, Advisories: advisories[v.ID], Now: now}
 	}
 	return out, nil
+}
+
+// groups is who the enforce approval rules that keep out a version want to
+// approve, sorted.
+func groups(rs []*rules.Compiled, out rules.Outcome) []string {
+	var gs []string
+	for _, m := range out.Matches {
+		if m.Effect != rules.EffectRequire || m.Mode != rules.ModeEnforce || m.Satisfied != "" {
+			continue
+		}
+		for _, r := range rs {
+			if r.ID == m.Rule && r.Approval != nil && r.Approval.Group != "" {
+				gs = append(gs, r.Approval.Group)
+			}
+		}
+	}
+	slices.Sort(gs)
+	return slices.Compact(gs)
 }

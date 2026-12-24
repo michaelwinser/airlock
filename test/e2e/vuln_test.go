@@ -56,7 +56,7 @@ func webhookFor(t *testing.T, typ, advisory string) (gen.WebhookEvent, bool) {
 		if err := json.Unmarshal(r.Body, &e); err != nil {
 			t.Fatalf("webhook body %s: %v", r.Body, err)
 		}
-		if r.Event == typ && string(e.Type) == typ && r.Delivery == e.Id && e.Finding.Advisory.Id == advisory {
+		if r.Event == typ && string(e.Type) == typ && r.Delivery == e.Id && e.Finding != nil && e.Finding.Advisory.Id == advisory {
 			return e, true
 		}
 	}
@@ -262,7 +262,7 @@ func sentFor(t *testing.T, typ string, advisories ...string) int {
 		if err := json.Unmarshal(r.Body, &e); err != nil {
 			t.Fatalf("webhook body %s: %v", r.Body, err)
 		}
-		if string(e.Type) == typ && slices.Contains(advisories, e.Finding.Advisory.Id) {
+		if string(e.Type) == typ && e.Finding != nil && slices.Contains(advisories, e.Finding.Advisory.Id) {
 			n++
 		}
 	}
