@@ -26,6 +26,14 @@ type Config struct {
 	Snapshot Snapshot `yaml:"snapshot"`
 	Jobs     Jobs     `yaml:"jobs"`
 	Vuln     Vuln     `yaml:"vuln"`
+	Webhooks Webhooks `yaml:"webhooks"`
+}
+
+// Webhooks configures outbound webhooks (docs/webhooks.md).
+type Webhooks struct {
+	// URL receives every event as a POST; empty sends none. It is a
+	// secret because receivers often put a token in it.
+	URL secret.String `yaml:"url"`
 }
 
 // Vuln configures vulnerability data (DESIGN §6.8).
@@ -170,11 +178,23 @@ func (c Config) Validate() error {
 		bad("jobs.poll_interval %s is out of range (100ms to 1m)", d)
 	}
 	errs = append(errs, c.Vuln.validate()...)
+	errs = append(errs, c.Webhooks.validate()...)
 	if n := len(c.Auth.AdminToken.Reveal()); n < minTokenLen {
 		bad("auth.admin_token must be at least %d characters (it has %d)", minTokenLen, n)
 	}
 	if len(errs) > 0 {
 		return fmt.Errorf("invalid control plane config: %w", errors.Join(errs...))
+	}
+	return nil
+}
+
+func (w Webhooks) validate() []error {
+	u := w.URL.Reveal()
+	if u == "" {
+		return nil
+	}
+	if p, err := url.Parse(u); err != nil || (p.Scheme != "https" && p.Scheme != "http") || p.Host == "" {
+		return []error{errors.New("webhooks.url is not an http or https URL")} // Not shown: it may hold a token.
 	}
 	return nil
 }

@@ -375,3 +375,26 @@ func TestOSV(t *testing.T) {
 		t.Errorf("index after publish %q", idx)
 	}
 }
+
+func TestWebhooks(t *testing.T) {
+	t.Parallel()
+	h := &Webhooks{}
+	post := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/webhooks/", strings.NewReader(`{"id":"evt_1"}`))
+	post.Header.Set("Airlock-Event", "finding.created")
+	post.Header.Set("Airlock-Delivery", "evt_1")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, post)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("post: %d", w.Code)
+	}
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/webhooks/", strings.NewReader("not json")))
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("bad body: %d", w.Code)
+	}
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/webhooks/", nil))
+	if got := w.Body.String(); got != `[{"event":"finding.created","delivery":"evt_1","body":{"id":"evt_1"}}]` {
+		t.Errorf("list %s", got)
+	}
+}

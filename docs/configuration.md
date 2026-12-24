@@ -90,6 +90,7 @@ On `admin_listen`, labels from closed sets only (ARCH-OBS-2):
 | `vuln.osv_url` | `https://osv-vulnerabilities.storage.googleapis.com` | Base URL of OSV's data export, or a mirror of it with the same layout (`<ecosystem>/all.zip`, `modified_id.csv`, `<ID>.json`). The fixtures stack points it at `test/fixtureregistry`. |
 | `vuln.ecosystems` | `[Go, crates.io, PyPI, RubyGems, npm]` | OSV ecosystems to sync, by OSV's names. YAML only. |
 | `vuln.sync_interval` | `15m` | How often to read what changed, 5s to 24h. The fixtures stack uses `10s`. |
+| `webhooks.url` | none (off) | An http or https URL that receives every event as a POST (docs/webhooks.md). Treated as a secret, since receivers often put a token in it: never logged or shown. The fixtures stack points it at `test/fixtureregistry`. |
 | `auth.admin_token` | none (required) | Bearer token with every permission, at least 32 characters. Until roles and per-user tokens arrive it is the only API credential. Set it with `AIRLOCK_AUTH_ADMIN_TOKEN`. Never logged. |
 
 The `ledger.*` settings are recorded and shown by `airlockctl status`, but

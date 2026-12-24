@@ -484,6 +484,18 @@ components:
           type: string
           enum: [withdrawn, not_affected]
           description: Why it was resolved; not_affected means the advisory no longer names the version.
+    WebhookEvent:
+      type: object
+      description: >-
+        What Airlock POSTs to webhooks.url (docs/webhooks.md). Not served by
+        any endpoint. finding is as it stood when the event happened; a
+        reopened finding is sent as finding.created.
+      required: [id, type, occurred_at, finding]
+      properties:
+        id: { type: string, description: "evt_ followed by a ULID; the same on every retry." }
+        type: { type: string, enum: [finding.created, finding.resolved] }
+        occurred_at: { type: string, format: date-time }
+        finding: { $ref: "#/components/schemas/Finding" }
     AdvisorySummary:
       type: object
       required: [id, summary, severity, aliases]

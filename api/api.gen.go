@@ -97,6 +97,24 @@ func (e FindingState) Valid() bool {
 	}
 }
 
+// Defines values for WebhookEventType.
+const (
+	FindingCreated  WebhookEventType = "finding.created"
+	FindingResolved WebhookEventType = "finding.resolved"
+)
+
+// Valid indicates whether the value is a known member of the WebhookEventType enum.
+func (e WebhookEventType) Valid() bool {
+	switch e {
+	case FindingCreated:
+		return true
+	case FindingResolved:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListFindingsParamsSeverity.
 const (
 	ListFindingsParamsSeverityCritical ListFindingsParamsSeverity = "critical"
@@ -592,6 +610,19 @@ type VulnStatus struct {
 	// Feeds One per configured ecosystem, including those never synced.
 	Feeds []VulnFeed `json:"feeds"`
 }
+
+// WebhookEvent What Airlock POSTs to webhooks.url (docs/webhooks.md). Not served by any endpoint. finding is as it stood when the event happened; a reopened finding is sent as finding.created.
+type WebhookEvent struct {
+	Finding Finding `json:"finding"`
+
+	// Id evt_ followed by a ULID; the same on every retry.
+	Id         string           `json:"id"`
+	OccurredAt time.Time        `json:"occurred_at"`
+	Type       WebhookEventType `json:"type"`
+}
+
+// WebhookEventType defines model for WebhookEvent.Type.
+type WebhookEventType string
 
 // Cursor defines model for Cursor.
 type Cursor = string

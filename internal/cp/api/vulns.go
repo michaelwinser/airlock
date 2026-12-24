@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	gen "github.com/michaelwinser/airlock/api"
 	"github.com/michaelwinser/airlock/internal/cp/identity"
@@ -179,4 +181,14 @@ func advisorySummary(a vuln.AdvisorySummary) gen.AdvisorySummary {
 		g.CvssScore = &score
 	}
 	return g
+}
+
+// WebhookEvent encodes a finding event as the API's WebhookEvent, so a
+// webhook says what GET /v1/findings would.
+func WebhookEvent(id, eventType string, at time.Time, r vuln.Report) ([]byte, error) {
+	b, err := json.Marshal(gen.WebhookEvent{Id: id, Type: gen.WebhookEventType(eventType), OccurredAt: at.UTC(), Finding: finding(r)})
+	if err != nil {
+		return nil, fmt.Errorf("encode webhook event: %w", err)
+	}
+	return b, nil
 }

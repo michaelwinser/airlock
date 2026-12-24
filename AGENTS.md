@@ -32,6 +32,7 @@ Standards rules have IDs (`ARCH-PLANE-1`, `CODE-ERR-2`). Cite them in commit mes
 make up                # start the dev stack (control plane, edge, engine, postgres, fixture registry; UPSTREAM=public for real registries)
 make down              # stop it, keeping volumes; `make reset` also deletes them
 make requests          # follow the edge's request log
+make webhooks          # what the fixtures stack's webhook receiver got (docs/webhooks.md)
 make check             # everything CI runs: fmt, lint, archtest, vet, unit tests (-race), generate-diff, govulncheck, licences
 make test              # unit tests only
 make test-integration  # tests tagged `integration`, against a throwaway PostgreSQL (needs Docker)

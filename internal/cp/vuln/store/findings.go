@@ -200,3 +200,36 @@ func (m *Matching) resolve(ctx context.Context, gone []vuln.Finding, reason func
 	}
 	return out, nil
 }
+
+// Reports reads findings in full, as they stand in this transaction, with
+// their advisories: what a webhook says about them.
+func (m *Matching) Reports(ctx context.Context, findingIDs []string) ([]vuln.Report, error) {
+	ids := make([]pgtype.UUID, 0, len(findingIDs))
+	for _, f := range findingIDs {
+		u, err := postgres.UUID(f)
+		if err != nil {
+			return nil, fmt.Errorf("finding ID %q: %w", f, err)
+		}
+		ids = append(ids, u)
+	}
+	rows, err := m.q.FindingsByIDs(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("read findings: %w", err)
+	}
+	advisories := map[string]vuln.Advisory{}
+	out := make([]vuln.Report, 0, len(rows))
+	for _, r := range rows {
+		a, ok := advisories[r.AdvisoryID]
+		if !ok {
+			if a, ok, err = m.Advisory(ctx, r.AdvisoryID); err != nil {
+				return nil, err
+			}
+			if !ok {
+				return nil, fmt.Errorf("finding %s: advisory %s is missing", postgres.ULID(r.ID), r.AdvisoryID)
+			}
+			advisories[r.AdvisoryID] = a
+		}
+		out = append(out, report(r.ID, r.VersionID, r.PackagePurl, r.Version, r.State, r.FirstSeenAt, r.ResolvedAt, r.ResolvedReason, a))
+	}
+	return out, nil
+}
