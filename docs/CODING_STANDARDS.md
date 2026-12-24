@@ -114,7 +114,7 @@ Rules have IDs (`CODE-ERR-1`). **MUST** rules are enforced by tooling where poss
 | ID | Rule |
 |---|---|
 | CODE-DEP-1 | Prefer, in order: the standard library; `golang.org/x/*`; the git-pkgs MIT libraries (`purl`, `vers`, `vulns`, `sbom`, `manifests`, `registries`, `enrichment`, `forge`, `cooldown`, `spdx`); then the approved list below. |
-| CODE-DEP-2 | **Approved list:** `jackc/pgx/v5`, `pressly/goose/v3`, `sqlc` (tool only), `google/cel-go`, `spf13/cobra`, `prometheus/client_golang`, `oapi-codegen/runtime` and `oapi-codegen` (tool), `oklog/ulid/v2`, `google/go-cmp`, `testcontainers/testcontainers-go` (tests only), `gopkg.in/yaml.v3` or `sigs.k8s.io/yaml`. |
+| CODE-DEP-2 | **Approved list:** `jackc/pgx/v5`, `pressly/goose/v3`, `sqlc` (tool only), `google/cel-go` (module path `cel.dev/cel-go` since v0.26), `spf13/cobra`, `prometheus/client_golang`, `oapi-codegen/runtime` and `oapi-codegen` (tool), `oklog/ulid/v2`, `google/go-cmp`, `testcontainers/testcontainers-go` (tests only), `gopkg.in/yaml.v3` or `sigs.k8s.io/yaml`. |
 | CODE-DEP-3 | Adding anything else requires a PR note covering why the standard library or the approved list is not enough, its licence, maintenance activity, and its transitive dependency count. **Allowed licences:** MIT, BSD-2/3-Clause, Apache-2.0, ISC, MPL-2.0 (unmodified). GPL, AGPL, LGPL, SSPL and unlicensed code are forbidden (Airlock is MIT; ARCH-ENG-2). A licence check runs in `make check`. |
 | CODE-DEP-4 | Keep `go.mod` tidy. `govulncheck` MUST be clean, or each finding must carry a documented, dated exception in `docs/security-exceptions.md`. |
 
