@@ -21,6 +21,7 @@ type Fake struct {
 	Decisions []FakeDecision
 	Parts     map[string][]byte // gzip-compressed, by digest
 	Whys      map[string]policy.Why
+	Requests  []policy.ApprovalRequest
 
 	LastSchema string
 
@@ -145,4 +146,64 @@ func (f *Fake) Why(_ context.Context, purl string) (policy.Why, error) {
 		return w, nil
 	}
 	return policy.Why{PURL: purl}, nil
+}
+
+// Approvals implements policy.Service: the requests in Requests in state.
+func (f *Fake) Approvals(_ context.Context, state, _ string, limit int) ([]policy.ApprovalRequest, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []policy.ApprovalRequest
+	for _, r := range f.Requests {
+		if r.State == state && len(out) < limit {
+			out = append(out, r)
+		}
+	}
+	return out, "", nil
+}
+
+// Approval implements policy.Service, from Requests.
+func (f *Fake) Approval(_ context.Context, purlOrID string) (policy.ApprovalRequest, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, r := range f.Requests {
+		if r.PURL == purlOrID || r.ID == purlOrID {
+			return r, nil
+		}
+	}
+	return policy.ApprovalRequest{}, policy.ErrNotFound
+}
+
+// RequestApproval implements policy.Service: it adds an open request to
+// Requests, unless the version has one.
+func (f *Fake) RequestApproval(_ context.Context, _ string, a policy.Ask) (policy.ApprovalRequest, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, r := range f.Requests {
+		if r.PURL == a.PURL {
+			if r.State == policy.ApprovalOpen {
+				f.Requests[i].RequestedBy, f.Requests[i].Reason = a.By, a.Reason
+			}
+			return f.Requests[i], nil
+		}
+	}
+	r := policy.ApprovalRequest{
+		ID: fmt.Sprintf("%s%026d", policy.ApprovalPrefix, len(f.Requests)+1), VersionID: a.VersionID, PURL: a.PURL, State: policy.ApprovalOpen,
+		Rules: []string{}, Groups: []string{}, RequestedBy: a.By, Reason: a.Reason, OpenedAt: f.Now,
+	}
+	f.Requests = append(f.Requests, r)
+	return r, nil
+}
+
+// DecideApproval implements policy.Service, on Requests.
+func (f *Fake) DecideApproval(_ context.Context, _ string, d policy.ApprovalDecision) (policy.ApprovalRequest, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, r := range f.Requests {
+		if r.PURL == d.PURL {
+			f.Requests[i].State = map[bool]string{true: policy.ApprovalApproved, false: policy.ApprovalDenied}[d.Approve]
+			f.Requests[i].DecidedBy, f.Requests[i].DecidedReason, f.Requests[i].DecidedAt = d.By, d.Reason, f.Now
+			return f.Requests[i], nil
+		}
+	}
+	return policy.ApprovalRequest{}, policy.ErrNotFound
 }

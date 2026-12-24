@@ -71,6 +71,94 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/PolicyList" }
         default: { $ref: "#/components/responses/Problem" }
+  /v1/approvals:
+    get:
+      operationId: listApprovals
+      summary: Approval requests in a state
+      description: >-
+        Requests to approve a version (DESIGN §7.5), oldest first: open
+        ones by default. A request is opened when a version's decision
+        becomes pending, or when someone asks for the version.
+      tags: [policy]
+      parameters:
+        - name: state
+          in: query
+          schema: { type: string, enum: [open, approved, denied], default: open }
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: A page of requests.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApprovalList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: requestApproval
+      summary: Ask for a version to be approved
+      description: >-
+        Puts the version in the catalog, which decides it, and opens a
+        request for it, or records who asked on the one already open. A
+        request already decided is returned as it is. Use it to ask for a
+        version before a build needs it, such as one still in cooldown.
+        Audited as approval.request.
+      tags: [policy]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ApprovalAsk" }
+      responses:
+        "200":
+          description: The request.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApprovalRequest" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/approvals:decide:
+    post:
+      operationId: decideApproval
+      summary: Approve or deny a version
+      description: >-
+        Approving satisfies the version's approval rules and lifts its
+        cooldown; denying makes its approval rules deny it. The version is
+        decided again, and edges apply the result from their next
+        snapshot. Either can be done again to change the answer. Audited
+        as approval.approve or approval.deny, with the approver's name:
+        until M9 any admin-token holder can approve, so the name is
+        asserted. A version without a request is not-found: ask for it
+        first.
+      tags: [policy]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ApprovalDecision" }
+      responses:
+        "200":
+          description: The request, decided.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApprovalRequest" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/approvals/{id}:
+    get:
+      operationId: getApproval
+      summary: An approval request, by ID or versioned package URL
+      tags: [policy]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: "apr_ and a ULID, or a versioned package URL (escaped)."
+          schema: { type: string }
+      responses:
+        "200":
+          description: The request.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApprovalRequest" }
+        default: { $ref: "#/components/responses/Problem" }
   /v1/policies:dryRun:
     post:
       operationId: dryRunPolicy
@@ -760,6 +848,52 @@ components:
           type: array
           description: The age rules that apply to the version's ecosystem. Enforce rules hide versions younger than their age.
           items: { $ref: "#/components/schemas/AgeRule" }
+    ApprovalList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ApprovalRequest" }
+        next_cursor: { type: string }
+    ApprovalRequest:
+      type: object
+      required: [id, purl, state, rules, groups, opened_at]
+      properties:
+        id: { type: string, description: "apr_ and a ULID." }
+        purl: { type: string, description: The versioned package URL. }
+        state: { type: string, enum: [open, approved, denied] }
+        rules:
+          type: array
+          description: The approval rules that wanted it when the request was opened; empty when someone asked for it.
+          items: { type: string }
+        groups:
+          type: array
+          description: Who those rules want to approve. Shown, not enforced.
+          items: { type: string }
+        requested_by: { type: string, description: "The name of whoever asked for the version; absent when its decision opened the request." }
+        reason: { type: string, description: Why they asked. }
+        opened_at: { type: string, format: date-time }
+        decided_by: { type: string, description: "The name the approver gave." }
+        decided_reason: { type: string }
+        decided_at: { type: string, format: date-time }
+    ApprovalAsk:
+      type: object
+      additionalProperties: false
+      required: [purl, by, reason]
+      properties:
+        purl: { type: string, description: "The versioned package URL, such as pkg:npm/lodash@4.17.21." }
+        by: { type: string, description: Your name. }
+        reason: { type: string, description: Why the version is needed. }
+    ApprovalDecision:
+      type: object
+      additionalProperties: false
+      required: [purl, decision, by]
+      properties:
+        purl: { type: string, description: The versioned package URL. }
+        decision: { type: string, enum: [approve, deny] }
+        by: { type: string, description: "The approver's name, for the audit log." }
+        reason: { type: string, description: Required to deny. }
     PolicyDryRunRequest:
       type: object
       required: [name, source]
@@ -940,14 +1074,17 @@ components:
       type: object
       description: >-
         What Airlock POSTs to webhooks.url (docs/webhooks.md). Not served by
-        any endpoint. finding is as it stood when the event happened; a
-        reopened finding is sent as finding.created.
-      required: [id, type, occurred_at, finding]
+        any endpoint. finding is set for finding.* events, as it stood when
+        the event happened; a reopened finding is sent as finding.created.
+        approval is set for approval.* events (from M6). Receivers must
+        tolerate types they do not know.
+      required: [id, type, occurred_at]
       properties:
         id: { type: string, description: "evt_ followed by a ULID; the same on every retry." }
-        type: { type: string, enum: [finding.created, finding.resolved] }
+        type: { type: string, enum: [finding.created, finding.resolved, approval.requested, approval.decided] }
         occurred_at: { type: string, format: date-time }
         finding: { $ref: "#/components/schemas/Finding" }
+        approval: { $ref: "#/components/schemas/ApprovalRequest" }
     AdvisorySummary:
       type: object
       required: [id, summary, severity, aliases]

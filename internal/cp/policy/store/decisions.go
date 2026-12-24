@@ -20,7 +20,8 @@ import (
 // Record stores verdicts as decisions in one transaction (ARCH-POL-2): a
 // version without a decision gets one, and a decision whose state, shadow
 // state or matches differ is updated. Each creation and change is a
-// decision event with cause. It returns how many decisions changed.
+// decision event with cause. A pending version without an approval
+// request gets one. It returns how many decisions changed.
 func (s *Store) Record(ctx context.Context, verdicts []policy.Verdict, cause string) (int, error) {
 	if len(verdicts) == 0 {
 		return 0, nil
@@ -50,7 +51,11 @@ func (s *Store) Record(ctx context.Context, verdicts []policy.Verdict, cause str
 				changed++
 			}
 		}
-		return nil
+		opened, err := s.openApprovals(ctx, q, verdicts, now)
+		if err != nil {
+			return err
+		}
+		return s.tellApprovals(ctx, tx, opened)
 	})
 	if err != nil {
 		return 0, err //nolint:wrapcheck // Wrapped inside.
@@ -108,7 +113,8 @@ func sameMatches(stored []byte, matches []rules.Match) bool {
 	}
 	for i := range old {
 		a, b := old[i], matches[i]
-		if a.Rule != b.Rule || a.Mode != b.Mode || a.Effect != b.Effect || a.Error != b.Error || !slices.Equal(a.Evidence, b.Evidence) {
+		if a.Rule != b.Rule || a.Mode != b.Mode || a.Effect != b.Effect || a.Error != b.Error || a.Satisfied != b.Satisfied ||
+			a.Rejected != b.Rejected || !slices.Equal(a.Evidence, b.Evidence) {
 			return false
 		}
 	}

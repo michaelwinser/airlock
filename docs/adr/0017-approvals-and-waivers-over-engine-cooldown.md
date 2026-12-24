@@ -32,4 +32,4 @@ M6 brings asynchronous requirements: a version can be `pending` until something 
 - The snapshot gains additive fields, which an edge from before M6 handles by refusing (failing closed):
   - pending versions travel in `decisions.denied` with `state: pending`, so such an edge refuses them as denied;
   - approval rules travel as `effect: deny` rules with an `approval` field, so it refuses what they match;
-  - it ignores `exemptions`, `cooldown.exempt` and `cooldown.packages`, so it lifts no approval and no cooldown.
+  - it ignores `exemptions`, from which a newer edge renders the engine's `cooldown.exempt` and `cooldown.packages`, so it lifts no approval and no cooldown.

@@ -53,10 +53,15 @@ type Snapshot struct {
 
 	// From v2. Policy is nil when no policy is in force: then nothing is
 	// refused by policy.
-	Policy     *Policy    `json:"policy,omitempty"`
-	Decisions  *Decisions `json:"decisions,omitempty"`
-	Cooldown   *Cooldown  `json:"cooldown,omitempty"`
-	Advisories *PartRef   `json:"advisories,omitempty"` // the advisory index (AdvisoryIndex), fetched separately
+	Policy    *Policy    `json:"policy,omitempty"`
+	Decisions *Decisions `json:"decisions,omitempty"`
+	Cooldown  *Cooldown  `json:"cooldown,omitempty"`
+	// Exemptions, from M6, are the versions approvers approved and the
+	// versions and packages waivers cover, sorted by PURL: admission
+	// applies them, and an approved version leaves cooldown. An edge from
+	// before M6 ignores them, and goes on refusing (ARCH-FAIL-2).
+	Exemptions []Exemption `json:"exemptions,omitempty"`
+	Advisories *PartRef    `json:"advisories,omitempty"` // the advisory index (AdvisoryIndex), fetched separately
 }
 
 // Policy is the compiled policy in force: every policy document's rules,
@@ -80,6 +85,15 @@ type Denied struct {
 	ID     string `json:"id"`              // decision ID
 	State  string `json:"state,omitempty"` // denied or pending (from M6)
 	Reason string `json:"reason"`
+}
+
+// Exemption lifts rules for a version, or for every version of a
+// package (DESIGN §7.5).
+type Exemption struct {
+	PURL     string   `json:"purl"`               // versioned, or versionless for every version
+	Approved bool     `json:"approved,omitempty"` // an approver approved the version
+	Waived   []string `json:"waived,omitempty"`   // rule IDs waivers waive
+	Reason   string   `json:"reason,omitempty"`   // who exempted it and why, for the engine's cooldown exemption
 }
 
 // Cooldown is the minimum age of new versions, per ecosystem (package URL
@@ -216,10 +230,13 @@ func Open(envelope []byte, pub ed25519.PublicKey) (Snapshot, error) {
 		return Snapshot{}, fmt.Errorf("%w: %q (this edge reads %s and %s)", ErrSchema, s.Schema, SchemaV1, SchemaV2)
 	}
 	if s.Schema == SchemaV1 { // Whatever else it carries, v1 has no policy.
-		s.Policy, s.Decisions, s.Cooldown, s.Advisories = nil, nil, nil, nil
+		s.Policy, s.Decisions, s.Cooldown, s.Advisories, s.Exemptions = nil, nil, nil, nil, nil
 	}
 	if s.Decisions != nil && !slices.IsSortedFunc(s.Decisions.Denied, func(a, b Denied) int { return strings.Compare(a.PURL, b.PURL) }) {
 		return Snapshot{}, fmt.Errorf("%w: denied decisions are not sorted", ErrMalformed)
+	}
+	if !slices.IsSortedFunc(s.Exemptions, func(a, b Exemption) int { return strings.Compare(a.PURL, b.PURL) }) {
+		return Snapshot{}, fmt.Errorf("%w: exemptions are not sorted", ErrMalformed)
 	}
 	if !slices.IsSorted(s.Identity.RegisteredProjects) {
 		return Snapshot{}, fmt.Errorf("%w: registered projects are not sorted", ErrMalformed)
@@ -305,6 +322,28 @@ func (d *Decisions) Denial(purl string) (Denied, bool) {
 		return Denied{}, false
 	}
 	return d.Denied[i], true
+}
+
+// Exempt returns what exemptions say about a version: those of the
+// versioned package URL and of its package, combined. pkg is the
+// versionless package URL.
+func (s *Snapshot) Exempt(pkg, version string) rules.Exemption {
+	var ex rules.Exemption
+	for _, p := range []string{pkg, pkg + "@" + version} {
+		i, ok := slices.BinarySearchFunc(s.Exemptions, p, func(e Exemption, p string) int { return strings.Compare(e.PURL, p) })
+		if !ok {
+			continue
+		}
+		e := s.Exemptions[i]
+		ex.Approved = ex.Approved || e.Approved
+		ex.Waived = append(ex.Waived, e.Waived...)
+	}
+	return ex
+}
+
+// SortExemptions sorts exemptions as snapshots carry them.
+func SortExemptions(es []Exemption) {
+	slices.SortFunc(es, func(a, b Exemption) int { return strings.Compare(a.PURL, b.PURL) })
 }
 
 // V1 returns the snapshot as a v1 snapshot: its identity part, for edges

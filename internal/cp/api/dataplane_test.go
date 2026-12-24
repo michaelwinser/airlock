@@ -209,8 +209,12 @@ type fakeCatalog struct {
 func (f *fakeCatalog) Record(_ context.Context, seen []catalog.Seen) (map[catalog.VersionKey]int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.seen = append(f.seen, seen...)
-	return map[catalog.VersionKey]int64{}, nil
+	out := map[catalog.VersionKey]int64{}
+	for _, v := range seen {
+		f.seen = append(f.seen, v)
+		out[catalog.VersionKey{Package: v.Package, Version: v.Version}] = int64(len(f.seen))
+	}
+	return out, nil
 }
 
 // TestAdmissionNotices: an admission.notice puts its version in the

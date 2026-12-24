@@ -17,6 +17,7 @@ import (
 	"github.com/michaelwinser/airlock/internal/cp/ledger"
 	"github.com/michaelwinser/airlock/internal/cp/policy"
 	"github.com/michaelwinser/airlock/internal/cp/vuln"
+	"github.com/michaelwinser/airlock/internal/shared/clock"
 	"github.com/michaelwinser/airlock/internal/shared/obs"
 	"github.com/michaelwinser/airlock/internal/shared/secret"
 )
@@ -59,6 +60,9 @@ type Options struct {
 	// SBOM assembles SBOMs; nil makes the SBOM endpoints say they are
 	// unavailable.
 	SBOM sbom.Service
+	// Clock is the time for what the API records itself; nil is the real
+	// clock.
+	Clock clock.Clock
 }
 
 // CatalogRecorder records versions in the catalog.
@@ -99,6 +103,7 @@ type server struct {
 	dryRun    DryRunner
 	catalog   CatalogRecorder
 	sbom      sbom.Service
+	clock     clock.Clock
 }
 
 var _ gen.StrictServerInterface = (*server)(nil)
@@ -106,7 +111,10 @@ var _ gen.StrictServerInterface = (*server)(nil)
 // Handler returns the /v1 API, authenticated.
 func Handler(opts Options) http.Handler {
 	p := problems{log: opts.Log}
-	s := &server{version: opts.Version, db: opts.Database, identity: opts.Identity, ledger: opts.Ledger, policy: opts.Policy, log: opts.Log, retention: opts.Retention, jobs: opts.Jobs, vuln: opts.Vuln, reports: opts.Reports, dryRun: opts.DryRun, catalog: opts.Catalog, sbom: opts.SBOM}
+	s := &server{version: opts.Version, db: opts.Database, identity: opts.Identity, ledger: opts.Ledger, policy: opts.Policy, log: opts.Log, retention: opts.Retention, jobs: opts.Jobs, vuln: opts.Vuln, reports: opts.Reports, dryRun: opts.DryRun, catalog: opts.Catalog, sbom: opts.SBOM, clock: opts.Clock}
+	if s.clock == nil {
+		s.clock = clock.Real{}
+	}
 	s.events = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "airlock_cp_events_total",
 		Help: "Usage events received from edges, by what became of them: accepted, duplicate or rejected.",

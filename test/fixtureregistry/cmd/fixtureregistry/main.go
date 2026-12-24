@@ -44,6 +44,7 @@ func run(listen, baseURL string, logger *slog.Logger) error {
 	mux := http.NewServeMux()
 	mux.Handle("/osv/", osv)
 	mux.Handle("/webhooks/", &fixtureregistry.Webhooks{})
+	mux.Handle("/_fixture/publish", srv.PublishHandler(time.Now))
 	mux.Handle("/", srv)
 	httpSrv := &http.Server{
 		Addr:              listen,

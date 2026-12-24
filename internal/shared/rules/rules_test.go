@@ -174,6 +174,10 @@ func TestDecideApproval(t *testing.T) {
 	if got := DecideWith(rs, StageAdmission, of("new", Advisory{ID: "MAL-9"}), Exemption{Waived: []string{"p/malware"}}); got.State != Pending || got.Matches[0].Satisfied != SatisfiedWaived {
 		t.Errorf("waived deny, approval still wanted: %+v", got)
 	}
+	if got := DecideWith(rs, StageAdmission, of("new"), Exemption{Rejected: true}); got.State != Denied || !got.Matches[0].Rejected ||
+		got.Reason() != "denied by policy: rule p/approve (approval denied)" {
+		t.Errorf("rejected: %+v %q; want denied by the approval rule", got, got.Reason())
+	}
 	if got := Decide(rs, StageAdmission, of("watched")); got.State != Allowed || got.Shadow != Pending {
 		t.Errorf("monitor approval rule: %+v; want allowed, shadow pending", got)
 	}

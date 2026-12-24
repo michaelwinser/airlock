@@ -65,6 +65,23 @@ current state (edges enforce it from then on), and the age rules that apply
 to the version's ecosystem. A version the control plane has not seen
 answers 200 with no `decision`, so its cooldown still shows.
 
+**Approvals** (DESIGN §7.5). A version an enforce approval rule matches
+is `pending`, and gets one approval request (`apr_…`): `GET /v1/approvals`
+lists them by state (`open` by default; `airlockctl pending`), and
+`GET /v1/approvals/{id}` returns one by ID or versioned package URL.
+`POST /v1/approvals:decide` takes `{purl, decision: approve|deny, by,
+reason}` (`airlockctl approve|deny`): approving satisfies the version's
+approval rules and lifts its cooldown, denying makes the rules deny it (a
+reason is required), and either can be given again to change the answer.
+`POST /v1/approvals` takes `{purl, by, reason}` (`airlockctl request`): it
+puts the version in the catalog and opens a request for it, for a version
+needed before any build fetched it, such as one still in cooldown. `by` is
+the name of the person; until M9 any admin-token holder can approve, so it
+is recorded, not verified. All three changes are audited
+(`approval.request`, `approval.approve`, `approval.deny`) and sent as
+webhooks (docs/webhooks.md). A version without a request cannot be
+decided: ask for it first.
+
 `POST /v1/policies:dryRun` (`airlockctl policy dry-run <file>`) takes
 `{name, source}`, evaluates every catalog version under the policies in
 force and under them with the candidate in place of the policy of that
@@ -203,7 +220,8 @@ page. `limit` is 1 to 500 (default 100). Cursors are opaque (ARCH-API-8).
 
 IDs are ULIDs with a type prefix (ARCH-DATA-6): `prj_` for projects,
 `bld_` for builds, `edg_` for edges, `tok_` for tokens, `anm_` for
-anomalies, `d_` for decisions and `fnd_` for findings. Wherever an endpoint takes a
+anomalies, `d_` for decisions, `apr_` for approval requests and `fnd_` for
+findings. Wherever an endpoint takes a
 project, it also takes the project's path, with `/` written as `%2F`; an
 edge is named by its name.
 

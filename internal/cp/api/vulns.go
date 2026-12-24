@@ -189,7 +189,8 @@ func advisorySummary(a vuln.AdvisorySummary) gen.AdvisorySummary {
 // WebhookEvent encodes a finding event as the API's WebhookEvent, so a
 // webhook says what GET /v1/findings would.
 func WebhookEvent(id, eventType string, at time.Time, r vuln.Report) ([]byte, error) {
-	b, err := json.Marshal(gen.WebhookEvent{Id: id, Type: gen.WebhookEventType(eventType), OccurredAt: at.UTC(), Finding: finding(r)})
+	f := finding(r)
+	b, err := json.Marshal(gen.WebhookEvent{Id: id, Type: gen.WebhookEventType(eventType), OccurredAt: at.UTC(), Finding: &f})
 	if err != nil {
 		return nil, fmt.Errorf("encode webhook event: %w", err)
 	}

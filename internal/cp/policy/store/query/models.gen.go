@@ -8,6 +8,21 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type PolicyApprovalRequest struct {
+	ID            pgtype.UUID
+	VersionID     int64
+	Purl          string
+	State         string
+	Rules         []string
+	Groups        []string
+	RequestedBy   pgtype.Text
+	Reason        pgtype.Text
+	OpenedAt      pgtype.Timestamptz
+	DecidedBy     pgtype.Text
+	DecidedReason pgtype.Text
+	DecidedAt     pgtype.Timestamptz
+}
+
 type PolicyDecision struct {
 	ID          pgtype.UUID
 	VersionID   int64
