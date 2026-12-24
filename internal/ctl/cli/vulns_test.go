@@ -55,6 +55,11 @@ func TestVulnsCommands(t *testing.T) {
 				"team-a/api  pkg:golang/golang.org/x/text  v0.0.0-20170915032832-14c0d48ead0c  open     3       b3\n",
 			"/v1/advisories/GO-2020-0015",
 		},
+		{
+			[]string{"advisory", "affected", "GO-2020-0015", "-o", "csv"},
+			"PROJECT,PACKAGE,VERSION,FINDING,BUILDS,LAST BUILD\nteam-a/api,pkg:golang/golang.org/x/text,v0.0.0-20170915032832-14c0d48ead0c,open,3,b3\n",
+			"/v1/advisories/GO-2020-0015",
+		},
 	} {
 		seen = nil
 		got := airlockctl(t, vars, tc.args...)
