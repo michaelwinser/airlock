@@ -97,7 +97,10 @@ SELECT EXISTS (SELECT 1 FROM vuln.findings WHERE group_id IS NULL)::boolean;
 -- The advisories of the versions' open findings: the facts policy rules
 -- test (internal/shared/rules). Once per advisory, however many sources
 -- report it.
-SELECT DISTINCT f.version_id, a.id, a.aliases, a.severity, a.cvss_score, (a.withdrawn IS NOT NULL)::bool AS withdrawn
+-- With each, its finding group and the version's package and version,
+-- for the VEX statements that apply (migration 0023).
+SELECT DISTINCT f.version_id, a.id, a.aliases, a.severity, a.cvss_score, (a.withdrawn IS NOT NULL)::bool AS withdrawn,
+       COALESCE(f.group_id, f.id)::uuid AS group_id, f.package_purl, f.version
 FROM vuln.findings f JOIN vuln.advisories a ON a.id = f.advisory_id
 WHERE f.version_id = ANY(@version_ids::bigint[]) AND f.state = 'open'
 ORDER BY f.version_id, a.id;

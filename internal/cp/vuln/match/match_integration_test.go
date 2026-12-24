@@ -48,7 +48,7 @@ func newEnv(t *testing.T) *env {
 			e.changes = append(e.changes, cs...)
 			return nil
 		},
-		Considered: func(_ context.Context, _ pgx.Tx, ids []int64) error {
+		Considered: func(_ context.Context, _ pgx.Tx, ids []int64, _ string) error {
 			e.considered = append(e.considered, ids)
 			return nil
 		},

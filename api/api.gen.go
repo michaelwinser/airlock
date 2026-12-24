@@ -289,16 +289,16 @@ func (e DecisionEventToState) Valid() bool {
 
 // Defines values for FindingResolvedReason.
 const (
-	NotAffected FindingResolvedReason = "not_affected"
-	Withdrawn   FindingResolvedReason = "withdrawn"
+	FindingResolvedReasonNotAffected FindingResolvedReason = "not_affected"
+	FindingResolvedReasonWithdrawn   FindingResolvedReason = "withdrawn"
 )
 
 // Valid indicates whether the value is a known member of the FindingResolvedReason enum.
 func (e FindingResolvedReason) Valid() bool {
 	switch e {
-	case NotAffected:
+	case FindingResolvedReasonNotAffected:
 		return true
-	case Withdrawn:
+	case FindingResolvedReasonWithdrawn:
 		return true
 	default:
 		return false
@@ -317,6 +317,30 @@ func (e FindingState) Valid() bool {
 	case FindingStateOpen:
 		return true
 	case FindingStateResolved:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for FindingVEXStatus.
+const (
+	FindingVEXStatusAffected           FindingVEXStatus = "affected"
+	FindingVEXStatusFixed              FindingVEXStatus = "fixed"
+	FindingVEXStatusNotAffected        FindingVEXStatus = "not_affected"
+	FindingVEXStatusUnderInvestigation FindingVEXStatus = "under_investigation"
+)
+
+// Valid indicates whether the value is a known member of the FindingVEXStatus enum.
+func (e FindingVEXStatus) Valid() bool {
+	switch e {
+	case FindingVEXStatusAffected:
+		return true
+	case FindingVEXStatusFixed:
+		return true
+	case FindingVEXStatusNotAffected:
+		return true
+	case FindingVEXStatusUnderInvestigation:
 		return true
 	default:
 		return false
@@ -491,21 +515,87 @@ func (e RuleMatchSatisfied) Valid() bool {
 	}
 }
 
+// Defines values for VEXCreateStatus.
+const (
+	VEXCreateStatusAffected           VEXCreateStatus = "affected"
+	VEXCreateStatusFixed              VEXCreateStatus = "fixed"
+	VEXCreateStatusNotAffected        VEXCreateStatus = "not_affected"
+	VEXCreateStatusUnderInvestigation VEXCreateStatus = "under_investigation"
+)
+
+// Valid indicates whether the value is a known member of the VEXCreateStatus enum.
+func (e VEXCreateStatus) Valid() bool {
+	switch e {
+	case VEXCreateStatusAffected:
+		return true
+	case VEXCreateStatusFixed:
+		return true
+	case VEXCreateStatusNotAffected:
+		return true
+	case VEXCreateStatusUnderInvestigation:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for VEXStatementState.
+const (
+	VEXStatementStateActive  VEXStatementState = "active"
+	VEXStatementStateRevoked VEXStatementState = "revoked"
+)
+
+// Valid indicates whether the value is a known member of the VEXStatementState enum.
+func (e VEXStatementState) Valid() bool {
+	switch e {
+	case VEXStatementStateActive:
+		return true
+	case VEXStatementStateRevoked:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for VEXStatementStatus.
+const (
+	VEXStatementStatusAffected           VEXStatementStatus = "affected"
+	VEXStatementStatusFixed              VEXStatementStatus = "fixed"
+	VEXStatementStatusNotAffected        VEXStatementStatus = "not_affected"
+	VEXStatementStatusUnderInvestigation VEXStatementStatus = "under_investigation"
+)
+
+// Valid indicates whether the value is a known member of the VEXStatementStatus enum.
+func (e VEXStatementStatus) Valid() bool {
+	switch e {
+	case VEXStatementStatusAffected:
+		return true
+	case VEXStatementStatusFixed:
+		return true
+	case VEXStatementStatusNotAffected:
+		return true
+	case VEXStatementStatusUnderInvestigation:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WaiverState.
 const (
-	Active  WaiverState = "active"
-	Expired WaiverState = "expired"
-	Revoked WaiverState = "revoked"
+	WaiverStateActive  WaiverState = "active"
+	WaiverStateExpired WaiverState = "expired"
+	WaiverStateRevoked WaiverState = "revoked"
 )
 
 // Valid indicates whether the value is a known member of the WaiverState enum.
 func (e WaiverState) Valid() bool {
 	switch e {
-	case Active:
+	case WaiverStateActive:
 		return true
-	case Expired:
+	case WaiverStateExpired:
 		return true
-	case Revoked:
+	case WaiverStateRevoked:
 		return true
 	default:
 		return false
@@ -665,6 +755,24 @@ func (e ListFindingsParamsState) Valid() bool {
 	case ListFindingsParamsStateOpen:
 		return true
 	case ListFindingsParamsStateResolved:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListFindingsParamsNotAffected.
+const (
+	Hide ListFindingsParamsNotAffected = "hide"
+	Show ListFindingsParamsNotAffected = "show"
+)
+
+// Valid indicates whether the value is a known member of the ListFindingsParamsNotAffected enum.
+func (e ListFindingsParamsNotAffected) Valid() bool {
+	switch e {
+	case Hide:
+		return true
+	case Show:
 		return true
 	default:
 		return false
@@ -1150,6 +1258,9 @@ type Finding struct {
 	// Summary What the vulnerability is: advisory's own summary or, where it has none, that of another advisory of the same vulnerability; failing both, advisory.summary (made from its details).
 	Summary string `json:"summary"`
 	Version string `json:"version"`
+
+	// Vex The VEX statement in force for a finding.
+	Vex *FindingVEX `json:"vex,omitempty"`
 }
 
 // FindingResolvedReason Why it was resolved; not_affected means the advisory, or the report's source, no longer names the version.
@@ -1165,6 +1276,18 @@ type FindingList struct {
 	// NextCursor Pass as cursor for the next page; absent on the last page.
 	NextCursor *string `json:"next_cursor,omitempty"`
 }
+
+// FindingVEX The VEX statement in force for a finding.
+type FindingVEX struct {
+	Author        string           `json:"author"`
+	Detail        string           `json:"detail"`
+	Id            string           `json:"id"`
+	Justification string           `json:"justification"`
+	Status        FindingVEXStatus `json:"status"`
+}
+
+// FindingVEXStatus defines model for FindingVEX.Status.
+type FindingVEXStatus string
 
 // FindingsIngestResult defines model for FindingsIngestResult.
 type FindingsIngestResult struct {
@@ -1562,6 +1685,75 @@ type UsageList struct {
 	NextCursor *string `json:"next_cursor,omitempty"`
 }
 
+// VEXCreate defines model for VEXCreate.
+type VEXCreate struct {
+	Advisory string `json:"advisory"`
+
+	// By Your name
+	By            string  `json:"by"`
+	Detail        *string `json:"detail,omitempty"`
+	Justification *string `json:"justification,omitempty"`
+
+	// Purl A versionless package URL, for every version, or a versioned one for that version.
+	Purl   string          `json:"purl"`
+	Status VEXCreateStatus `json:"status"`
+
+	// Versions A vers range instead (with a versionless purl). Go versions without their v.
+	Versions *string `json:"versions,omitempty"`
+}
+
+// VEXCreateStatus defines model for VEXCreate.Status.
+type VEXCreateStatus string
+
+// VEXList defines model for VEXList.
+type VEXList struct {
+	Items []VEXStatement `json:"items"`
+}
+
+// VEXRevoke defines model for VEXRevoke.
+type VEXRevoke struct {
+	// By Your name
+	By string `json:"by"`
+}
+
+// VEXStatement defines model for VEXStatement.
+type VEXStatement struct {
+	// Advisory The vulnerability, by any of its IDs.
+	Advisory string `json:"advisory"`
+
+	// Author Who said it: the name given, or a report's source.
+	Author    string    `json:"author"`
+	CreatedAt time.Time `json:"created_at"`
+	Detail    string    `json:"detail"`
+
+	// Id vex_ and a ULID.
+	Id string `json:"id"`
+
+	// Justification Why, as VEX names it, such as vulnerable_code_not_in_execute_path.
+	Justification string `json:"justification"`
+
+	// Purl Versionless package URL.
+	Purl      string     `json:"purl"`
+	RevokedAt *time.Time `json:"revoked_at,omitempty"`
+
+	// RevokedBy Who revoked it, or the source whose newer statement replaced it.
+	RevokedBy *string `json:"revoked_by,omitempty"`
+
+	// Source manual for statements made here; else the report's source.
+	Source string             `json:"source"`
+	State  VEXStatementState  `json:"state"`
+	Status VEXStatementStatus `json:"status"`
+
+	// Versions Empty for every version; one version; or a vers range, such as vers:npm/>=1.0.0|<2.0.0.
+	Versions string `json:"versions"`
+}
+
+// VEXStatementState defines model for VEXStatement.State.
+type VEXStatementState string
+
+// VEXStatementStatus defines model for VEXStatement.Status.
+type VEXStatementStatus string
+
 // VulnFeed defines model for VulnFeed.
 type VulnFeed struct {
 	// Ecosystem OSV's name for it, such as crates.io.
@@ -1769,6 +1961,9 @@ type ListFindingsParams struct {
 	// Source Only findings this source reported (osv for Airlock's own matching, or a report's source).
 	Source *string `form:"source,omitempty" json:"source,omitempty"`
 
+	// NotAffected Findings a VEX statement says are not_affected are hidden; show lists them too.
+	NotAffected *ListFindingsParamsNotAffected `form:"not_affected,omitempty" json:"not_affected,omitempty"`
+
 	// Cursor The next_cursor of the previous page; omit for the first page.
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 
@@ -1781,6 +1976,9 @@ type ListFindingsParamsSeverity string
 
 // ListFindingsParamsState defines parameters for ListFindings.
 type ListFindingsParamsState string
+
+// ListFindingsParamsNotAffected defines parameters for ListFindings.
+type ListFindingsParamsNotAffected string
 
 // IngestFindingsParams defines parameters for IngestFindings.
 type IngestFindingsParams struct {
@@ -1846,6 +2044,15 @@ type ListProjectUsageParams struct {
 	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// ListVEXParams defines parameters for ListVEX.
+type ListVEXParams struct {
+	// All List revoked and replaced statements too.
+	All *bool `form:"all,omitempty" json:"all,omitempty"`
+
+	// Package Only this package's, as a versionless package URL.
+	Package *string `form:"package,omitempty" json:"package,omitempty"`
+}
+
 // ListWaiversParams defines parameters for ListWaivers.
 type ListWaiversParams struct {
 	// All List expired and revoked waivers too.
@@ -1875,6 +2082,12 @@ type CreateProjectJSONRequestBody = ProjectCreate
 
 // UpdateSettingsJSONRequestBody defines body for UpdateSettings for application/json ContentType.
 type UpdateSettingsJSONRequestBody = SettingsUpdate
+
+// AddVEXJSONRequestBody defines body for AddVEX for application/json ContentType.
+type AddVEXJSONRequestBody = VEXCreate
+
+// RevokeVEXJSONRequestBody defines body for RevokeVEX for application/json ContentType.
+type RevokeVEXJSONRequestBody = VEXRevoke
 
 // AddWaiverJSONRequestBody defines body for AddWaiver for application/json ContentType.
 type AddWaiverJSONRequestBody = WaiverCreate
@@ -2273,6 +2486,52 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /v1/status (the `GetStatus` operationId).
 	GetStatus(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListVEX VEX statements in force, or all of them
+	//
+	// Corresponds with GET /v1/vex (the `ListVEX` operationId).
+	ListVEX(ctx context.Context, params *ListVEXParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AddVEXWithBody State whether a vulnerability affects some versions of a package
+	//
+	// Records a VEX statement (DESIGN §7.6). It names the vulnerability by any of its IDs and applies to its findings in the versions it covers, whichever source reported them; the newest statement that applies is the one in force. Reports show it, and leave out findings it says are not_affected unless asked. Policy rules see its status as the advisories' vex, and are relaxed only where a rule tests it. A not_affected statement must say why. The versions it covers are decided again. Audited as vex.add.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/vex (the `AddVEX` operationId).
+	AddVEXWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AddVEX State whether a vulnerability affects some versions of a package
+	//
+	// Records a VEX statement (DESIGN §7.6). It names the vulnerability by any of its IDs and applies to its findings in the versions it covers, whichever source reported them; the newest statement that applies is the one in force. Reports show it, and leave out findings it says are not_affected unless asked. Policy rules see its status as the advisories' vex, and are relaxed only where a rule tests it. A not_affected statement must say why. The versions it covers are decided again. Audited as vex.add.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/vex (the `AddVEX` operationId).
+	AddVEX(ctx context.Context, body AddVEXJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetVEX A VEX statement
+	//
+	// Corresponds with GET /v1/vex/{id} (the `GetVEX` operationId).
+	GetVEX(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RevokeVEXWithBody Take a VEX statement out of force
+	//
+	// The versions it covered are decided again. Audited as vex.revoke.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/vex/{id}/revoke (the `RevokeVEX` operationId).
+	RevokeVEXWithBody(ctx context.Context, id string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RevokeVEX Take a VEX statement out of force
+	//
+	// The versions it covered are decided again. Audited as vex.revoke.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/vex/{id}/revoke (the `RevokeVEX` operationId).
+	RevokeVEX(ctx context.Context, id string, body RevokeVEXJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListWaivers Waivers in force, or all of them
 	//
@@ -3049,6 +3308,112 @@ func (c *Client) UpdateSettings(ctx context.Context, body UpdateSettingsJSONRequ
 // Corresponds with GET /v1/status (the `GetStatus` operationId).
 func (c *Client) GetStatus(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetStatusRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListVEX VEX statements in force, or all of them
+//
+// Corresponds with GET /v1/vex (the `ListVEX` operationId).
+func (c *Client) ListVEX(ctx context.Context, params *ListVEXParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListVEXRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AddVEXWithBody State whether a vulnerability affects some versions of a package
+//
+// Records a VEX statement (DESIGN §7.6). It names the vulnerability by any of its IDs and applies to its findings in the versions it covers, whichever source reported them; the newest statement that applies is the one in force. Reports show it, and leave out findings it says are not_affected unless asked. Policy rules see its status as the advisories' vex, and are relaxed only where a rule tests it. A not_affected statement must say why. The versions it covers are decided again. Audited as vex.add.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/vex (the `AddVEX` operationId).
+func (c *Client) AddVEXWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAddVEXRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AddVEX State whether a vulnerability affects some versions of a package
+//
+// Records a VEX statement (DESIGN §7.6). It names the vulnerability by any of its IDs and applies to its findings in the versions it covers, whichever source reported them; the newest statement that applies is the one in force. Reports show it, and leave out findings it says are not_affected unless asked. Policy rules see its status as the advisories' vex, and are relaxed only where a rule tests it. A not_affected statement must say why. The versions it covers are decided again. Audited as vex.add.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/vex (the `AddVEX` operationId).
+func (c *Client) AddVEX(ctx context.Context, body AddVEXJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAddVEXRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetVEX A VEX statement
+//
+// Corresponds with GET /v1/vex/{id} (the `GetVEX` operationId).
+func (c *Client) GetVEX(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetVEXRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RevokeVEXWithBody Take a VEX statement out of force
+//
+// The versions it covered are decided again. Audited as vex.revoke.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/vex/{id}/revoke (the `RevokeVEX` operationId).
+func (c *Client) RevokeVEXWithBody(ctx context.Context, id string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRevokeVEXRequestWithBody(c.Server, id, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RevokeVEX Take a VEX statement out of force
+//
+// The versions it covered are decided again. Audited as vex.revoke.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/vex/{id}/revoke (the `RevokeVEX` operationId).
+func (c *Client) RevokeVEX(ctx context.Context, id string, body RevokeVEXJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRevokeVEXRequest(c.Server, id, body)
 	if err != nil {
 		return nil, err
 	}
@@ -3981,6 +4346,18 @@ func NewListFindingsRequest(server string, params *ListFindingsParams) (*http.Re
 
 		}
 
+		if params.NotAffected != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "not_affected", *params.NotAffected, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
 		if params.Cursor != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
@@ -4879,6 +5256,193 @@ func NewGetStatusRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewListVEXRequest constructs an http.Request for the ListVEX method
+func NewListVEXRequest(server string, params *ListVEXParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/vex"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.All != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "all", *params.All, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Package != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "package", *params.Package, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewAddVEXRequest calls the generic AddVEX builder with application/json body
+func NewAddVEXRequest(server string, body AddVEXJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewAddVEXRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewAddVEXRequestWithBody constructs an http.Request for the AddVEX method, with any body, and a specified content type
+func NewAddVEXRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/vex"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetVEXRequest constructs an http.Request for the GetVEX method
+func NewGetVEXRequest(server string, id string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/vex/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewRevokeVEXRequest calls the generic RevokeVEX builder with application/json body
+func NewRevokeVEXRequest(server string, id string, body RevokeVEXJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRevokeVEXRequestWithBody(server, id, "application/json", bodyReader)
+}
+
+// NewRevokeVEXRequestWithBody constructs an http.Request for the RevokeVEX method, with any body, and a specified content type
+func NewRevokeVEXRequestWithBody(server string, id string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/vex/" + pathParam0 + "/revoke"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewListWaiversRequest constructs an http.Request for the ListWaivers method
 func NewListWaiversRequest(server string, params *ListWaiversParams) (*http.Request, error) {
 	var err error
@@ -5465,6 +6029,56 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /v1/status (the `GetStatus` operationId).
 	GetStatusWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetStatusResponse, error)
+
+	// ListVEXWithResponse VEX statements in force, or all of them
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/vex (the `ListVEX` operationId).
+	ListVEXWithResponse(ctx context.Context, params *ListVEXParams, reqEditors ...RequestEditorFn) (*ListVEXResponse, error)
+
+	// AddVEXWithBodyWithResponse State whether a vulnerability affects some versions of a package
+	//
+	// Records a VEX statement (DESIGN §7.6). It names the vulnerability by any of its IDs and applies to its findings in the versions it covers, whichever source reported them; the newest statement that applies is the one in force. Reports show it, and leave out findings it says are not_affected unless asked. Policy rules see its status as the advisories' vex, and are relaxed only where a rule tests it. A not_affected statement must say why. The versions it covers are decided again. Audited as vex.add.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/vex (the `AddVEX` operationId).
+	AddVEXWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddVEXResponse, error)
+
+	// AddVEXWithResponse State whether a vulnerability affects some versions of a package
+	//
+	// Records a VEX statement (DESIGN §7.6). It names the vulnerability by any of its IDs and applies to its findings in the versions it covers, whichever source reported them; the newest statement that applies is the one in force. Reports show it, and leave out findings it says are not_affected unless asked. Policy rules see its status as the advisories' vex, and are relaxed only where a rule tests it. A not_affected statement must say why. The versions it covers are decided again. Audited as vex.add.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/vex (the `AddVEX` operationId).
+	AddVEXWithResponse(ctx context.Context, body AddVEXJSONRequestBody, reqEditors ...RequestEditorFn) (*AddVEXResponse, error)
+
+	// GetVEXWithResponse A VEX statement
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/vex/{id} (the `GetVEX` operationId).
+	GetVEXWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*GetVEXResponse, error)
+
+	// RevokeVEXWithBodyWithResponse Take a VEX statement out of force
+	//
+	// The versions it covered are decided again. Audited as vex.revoke.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/vex/{id}/revoke (the `RevokeVEX` operationId).
+	RevokeVEXWithBodyWithResponse(ctx context.Context, id string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RevokeVEXResponse, error)
+
+	// RevokeVEXWithResponse Take a VEX statement out of force
+	//
+	// The versions it covered are decided again. Audited as vex.revoke.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/vex/{id}/revoke (the `RevokeVEX` operationId).
+	RevokeVEXWithResponse(ctx context.Context, id string, body RevokeVEXJSONRequestBody, reqEditors ...RequestEditorFn) (*RevokeVEXResponse, error)
 
 	// ListWaiversWithResponse Waivers in force, or all of them
 	//
@@ -7170,6 +7784,198 @@ func (r GetStatusResponse) ContentType() string {
 	return ""
 }
 
+type ListVEXResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *VEXList
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListVEXResponse) GetJSON200() *VEXList {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListVEXResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListVEXResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListVEXResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListVEXResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListVEXResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type AddVEXResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *VEXStatement
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r AddVEXResponse) GetJSON201() *VEXStatement {
+	return r.JSON201
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r AddVEXResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r AddVEXResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r AddVEXResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AddVEXResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r AddVEXResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetVEXResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *VEXStatement
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetVEXResponse) GetJSON200() *VEXStatement {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetVEXResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetVEXResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetVEXResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetVEXResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetVEXResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RevokeVEXResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *VEXStatement
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RevokeVEXResponse) GetJSON200() *VEXStatement {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r RevokeVEXResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RevokeVEXResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RevokeVEXResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RevokeVEXResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RevokeVEXResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListWaiversResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -7980,6 +8786,92 @@ func (c *ClientWithResponses) GetStatusWithResponse(ctx context.Context, reqEdit
 		return nil, err
 	}
 	return ParseGetStatusResponse(rsp)
+}
+
+// ListVEXWithResponse VEX statements in force, or all of them
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/vex (the `ListVEX` operationId).
+func (c *ClientWithResponses) ListVEXWithResponse(ctx context.Context, params *ListVEXParams, reqEditors ...RequestEditorFn) (*ListVEXResponse, error) {
+	rsp, err := c.ListVEX(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListVEXResponse(rsp)
+}
+
+// AddVEXWithBodyWithResponse State whether a vulnerability affects some versions of a package
+//
+// Records a VEX statement (DESIGN §7.6). It names the vulnerability by any of its IDs and applies to its findings in the versions it covers, whichever source reported them; the newest statement that applies is the one in force. Reports show it, and leave out findings it says are not_affected unless asked. Policy rules see its status as the advisories' vex, and are relaxed only where a rule tests it. A not_affected statement must say why. The versions it covers are decided again. Audited as vex.add.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/vex (the `AddVEX` operationId).
+func (c *ClientWithResponses) AddVEXWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddVEXResponse, error) {
+	rsp, err := c.AddVEXWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAddVEXResponse(rsp)
+}
+
+// AddVEXWithResponse State whether a vulnerability affects some versions of a package
+//
+// Records a VEX statement (DESIGN §7.6). It names the vulnerability by any of its IDs and applies to its findings in the versions it covers, whichever source reported them; the newest statement that applies is the one in force. Reports show it, and leave out findings it says are not_affected unless asked. Policy rules see its status as the advisories' vex, and are relaxed only where a rule tests it. A not_affected statement must say why. The versions it covers are decided again. Audited as vex.add.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/vex (the `AddVEX` operationId).
+func (c *ClientWithResponses) AddVEXWithResponse(ctx context.Context, body AddVEXJSONRequestBody, reqEditors ...RequestEditorFn) (*AddVEXResponse, error) {
+	rsp, err := c.AddVEX(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAddVEXResponse(rsp)
+}
+
+// GetVEXWithResponse A VEX statement
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/vex/{id} (the `GetVEX` operationId).
+func (c *ClientWithResponses) GetVEXWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*GetVEXResponse, error) {
+	rsp, err := c.GetVEX(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetVEXResponse(rsp)
+}
+
+// RevokeVEXWithBodyWithResponse Take a VEX statement out of force
+//
+// The versions it covered are decided again. Audited as vex.revoke.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/vex/{id}/revoke (the `RevokeVEX` operationId).
+func (c *ClientWithResponses) RevokeVEXWithBodyWithResponse(ctx context.Context, id string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RevokeVEXResponse, error) {
+	rsp, err := c.RevokeVEXWithBody(ctx, id, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRevokeVEXResponse(rsp)
+}
+
+// RevokeVEXWithResponse Take a VEX statement out of force
+//
+// The versions it covered are decided again. Audited as vex.revoke.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/vex/{id}/revoke (the `RevokeVEX` operationId).
+func (c *ClientWithResponses) RevokeVEXWithResponse(ctx context.Context, id string, body RevokeVEXJSONRequestBody, reqEditors ...RequestEditorFn) (*RevokeVEXResponse, error) {
+	rsp, err := c.RevokeVEX(ctx, id, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRevokeVEXResponse(rsp)
 }
 
 // ListWaiversWithResponse Waivers in force, or all of them
@@ -9226,6 +10118,138 @@ func ParseGetStatusResponse(rsp *http.Response) (*GetStatusResponse, error) {
 	return response, nil
 }
 
+// ParseListVEXResponse parses an HTTP response from a ListVEXWithResponse call
+func ParseListVEXResponse(rsp *http.Response) (*ListVEXResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListVEXResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest VEXList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseAddVEXResponse parses an HTTP response from a AddVEXWithResponse call
+func ParseAddVEXResponse(rsp *http.Response) (*AddVEXResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &AddVEXResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest VEXStatement
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetVEXResponse parses an HTTP response from a GetVEXWithResponse call
+func ParseGetVEXResponse(rsp *http.Response) (*GetVEXResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetVEXResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest VEXStatement
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRevokeVEXResponse parses an HTTP response from a RevokeVEXWithResponse call
+func ParseRevokeVEXResponse(rsp *http.Response) (*RevokeVEXResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RevokeVEXResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest VEXStatement
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListWaiversResponse parses an HTTP response from a ListWaiversWithResponse call
 func ParseListWaiversResponse(rsp *http.Response) (*ListWaiversResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -9462,6 +10486,18 @@ type ServerInterface interface {
 	// GetStatus Control-plane status
 	// (GET /v1/status)
 	GetStatus(w http.ResponseWriter, r *http.Request)
+	// ListVEX VEX statements in force, or all of them
+	// (GET /v1/vex)
+	ListVEX(w http.ResponseWriter, r *http.Request, params ListVEXParams)
+	// AddVEX State whether a vulnerability affects some versions of a package
+	// (POST /v1/vex)
+	AddVEX(w http.ResponseWriter, r *http.Request)
+	// GetVEX A VEX statement
+	// (GET /v1/vex/{id})
+	GetVEX(w http.ResponseWriter, r *http.Request, id string)
+	// RevokeVEX Take a VEX statement out of force
+	// (POST /v1/vex/{id}/revoke)
+	RevokeVEX(w http.ResponseWriter, r *http.Request, id string)
 	// ListWaivers Waivers in force, or all of them
 	// (GET /v1/waivers)
 	ListWaivers(w http.ResponseWriter, r *http.Request, params ListWaiversParams)
@@ -10040,6 +11076,19 @@ func (siw *ServerInterfaceWrapper) ListFindings(w http.ResponseWriter, r *http.R
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "source"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "source", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "not_affected" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "not_affected", r.URL.Query(), &params.NotAffected, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "not_affected"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "not_affected", Err: err})
 		}
 		return
 	}
@@ -10659,6 +11708,118 @@ func (siw *ServerInterfaceWrapper) GetStatus(w http.ResponseWriter, r *http.Requ
 	handler.ServeHTTP(w, r)
 }
 
+// ListVEX operation middleware
+func (siw *ServerInterfaceWrapper) ListVEX(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListVEXParams
+
+	// ------------- Optional query parameter "all" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "all", r.URL.Query(), &params.All, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "all"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "all", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "package" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "package", r.URL.Query(), &params.Package, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "package"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "package", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListVEX(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AddVEX operation middleware
+func (siw *ServerInterfaceWrapper) AddVEX(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddVEX(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetVEX operation middleware
+func (siw *ServerInterfaceWrapper) GetVEX(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetVEX(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RevokeVEX operation middleware
+func (siw *ServerInterfaceWrapper) RevokeVEX(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RevokeVEX(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListWaivers operation middleware
 func (siw *ServerInterfaceWrapper) ListWaivers(w http.ResponseWriter, r *http.Request) {
 
@@ -10915,6 +12076,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/dataplane/events", wrapper.IngestEvents)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/findings", wrapper.ListFindings)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/findings:ingest", wrapper.IngestFindings)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/vex", wrapper.ListVEX)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/vex", wrapper.AddVEX)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/vex/{id}", wrapper.GetVEX)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/vex/{id}/revoke", wrapper.RevokeVEX)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/advisories/{advisory}", wrapper.GetAdvisory)
 
 	return m
@@ -12312,6 +13477,163 @@ func (response GetStatusdefaultApplicationProblemPlusJSONResponse) VisitGetStatu
 	return err
 }
 
+type ListVEXRequestObject struct {
+	Params ListVEXParams
+}
+
+type ListVEXResponseObject interface {
+	VisitListVEXResponse(w http.ResponseWriter) error
+}
+
+type ListVEX200JSONResponse VEXList
+
+func (response ListVEX200JSONResponse) VisitListVEXResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListVEXdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListVEXdefaultApplicationProblemPlusJSONResponse) VisitListVEXResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddVEXRequestObject struct {
+	Body *AddVEXJSONRequestBody
+}
+
+type AddVEXResponseObject interface {
+	VisitAddVEXResponse(w http.ResponseWriter) error
+}
+
+type AddVEX201JSONResponse VEXStatement
+
+func (response AddVEX201JSONResponse) VisitAddVEXResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddVEXdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response AddVEXdefaultApplicationProblemPlusJSONResponse) VisitAddVEXResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetVEXRequestObject struct {
+	Id string `json:"id"`
+}
+
+type GetVEXResponseObject interface {
+	VisitGetVEXResponse(w http.ResponseWriter) error
+}
+
+type GetVEX200JSONResponse VEXStatement
+
+func (response GetVEX200JSONResponse) VisitGetVEXResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetVEXdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetVEXdefaultApplicationProblemPlusJSONResponse) VisitGetVEXResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeVEXRequestObject struct {
+	Id   string `json:"id"`
+	Body *RevokeVEXJSONRequestBody
+}
+
+type RevokeVEXResponseObject interface {
+	VisitRevokeVEXResponse(w http.ResponseWriter) error
+}
+
+type RevokeVEX200JSONResponse VEXStatement
+
+func (response RevokeVEX200JSONResponse) VisitRevokeVEXResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeVEXdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RevokeVEXdefaultApplicationProblemPlusJSONResponse) VisitRevokeVEXResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListWaiversRequestObject struct {
 	Params ListWaiversParams
 }
@@ -12573,6 +13895,18 @@ type StrictServerInterface interface {
 	// GetStatus Control-plane status
 	// (GET /v1/status)
 	GetStatus(ctx context.Context, request GetStatusRequestObject) (GetStatusResponseObject, error)
+	// ListVEX VEX statements in force, or all of them
+	// (GET /v1/vex)
+	ListVEX(ctx context.Context, request ListVEXRequestObject) (ListVEXResponseObject, error)
+	// AddVEX State whether a vulnerability affects some versions of a package
+	// (POST /v1/vex)
+	AddVEX(ctx context.Context, request AddVEXRequestObject) (AddVEXResponseObject, error)
+	// GetVEX A VEX statement
+	// (GET /v1/vex/{id})
+	GetVEX(ctx context.Context, request GetVEXRequestObject) (GetVEXResponseObject, error)
+	// RevokeVEX Take a VEX statement out of force
+	// (POST /v1/vex/{id}/revoke)
+	RevokeVEX(ctx context.Context, request RevokeVEXRequestObject) (RevokeVEXResponseObject, error)
 	// ListWaivers Waivers in force, or all of them
 	// (GET /v1/waivers)
 	ListWaivers(ctx context.Context, request ListWaiversRequestObject) (ListWaiversResponseObject, error)
@@ -13549,6 +14883,122 @@ func (sh *strictHandler) GetStatus(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetStatusResponseObject); ok {
 		if err := validResponse.VisitGetStatusResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListVEX operation middleware
+func (sh *strictHandler) ListVEX(w http.ResponseWriter, r *http.Request, params ListVEXParams) {
+	var request ListVEXRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListVEX(ctx, request.(ListVEXRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListVEX")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListVEXResponseObject); ok {
+		if err := validResponse.VisitListVEXResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AddVEX operation middleware
+func (sh *strictHandler) AddVEX(w http.ResponseWriter, r *http.Request) {
+	var request AddVEXRequestObject
+
+	var body AddVEXJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.AddVEX(ctx, request.(AddVEXRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AddVEX")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AddVEXResponseObject); ok {
+		if err := validResponse.VisitAddVEXResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetVEX operation middleware
+func (sh *strictHandler) GetVEX(w http.ResponseWriter, r *http.Request, id string) {
+	var request GetVEXRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetVEX(ctx, request.(GetVEXRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetVEX")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetVEXResponseObject); ok {
+		if err := validResponse.VisitGetVEXResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RevokeVEX operation middleware
+func (sh *strictHandler) RevokeVEX(w http.ResponseWriter, r *http.Request, id string) {
+	var request RevokeVEXRequestObject
+
+	request.Id = id
+
+	var body RevokeVEXJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RevokeVEX(ctx, request.(RevokeVEXRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RevokeVEX")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RevokeVEXResponseObject); ok {
+		if err := validResponse.VisitRevokeVEXResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

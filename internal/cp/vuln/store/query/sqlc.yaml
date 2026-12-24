@@ -3,8 +3,8 @@
 version: "2"
 sql:
   - engine: postgresql
-    queries: [advisories.sql, findings.sql]
-    schema: [../../../../../migrations/0010_vuln_advisories.sql, ../../../../../migrations/0011_vuln_findings.sql, ../../../../../migrations/0012_vuln_finding_groups.sql, ../../../../../migrations/0022_vuln_external_findings.sql] # Only this module's migrations (ARCH-MOD-3).
+    queries: [advisories.sql, findings.sql, vex.sql]
+    schema: [../../../../../migrations/0010_vuln_advisories.sql, ../../../../../migrations/0011_vuln_findings.sql, ../../../../../migrations/0012_vuln_finding_groups.sql, ../../../../../migrations/0022_vuln_external_findings.sql, ../../../../../migrations/0023_vuln_vex.sql] # Only this module's migrations (ARCH-MOD-3).
     gen:
       go:
         package: query

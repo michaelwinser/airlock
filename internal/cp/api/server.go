@@ -54,6 +54,9 @@ type Options struct {
 	// Ingest stores reports from other tools; nil (vuln disabled) makes
 	// the endpoint say so.
 	Ingest vuln.Ingester
+	// VEX records VEX statements; nil (vuln disabled) makes those
+	// endpoints say so.
+	VEX vuln.VEXService
 	// DryRun evaluates a candidate policy; nil makes the endpoint say it
 	// is unavailable.
 	DryRun DryRunner
@@ -106,6 +109,7 @@ type server struct {
 	vuln      VulnFeeds
 	reports   vuln.Reports
 	ingest    vuln.Ingester
+	vex       vuln.VEXService
 	dryRun    DryRunner
 	catalog   CatalogRecorder
 	sbom      sbom.Service
@@ -117,7 +121,7 @@ var _ gen.StrictServerInterface = (*server)(nil)
 // Handler returns the /v1 API, authenticated.
 func Handler(opts Options) http.Handler {
 	p := problems{log: opts.Log}
-	s := &server{version: opts.Version, db: opts.Database, identity: opts.Identity, ledger: opts.Ledger, policy: opts.Policy, log: opts.Log, retention: opts.Retention, jobs: opts.Jobs, vuln: opts.Vuln, reports: opts.Reports, ingest: opts.Ingest, dryRun: opts.DryRun, catalog: opts.Catalog, sbom: opts.SBOM, clock: opts.Clock}
+	s := &server{version: opts.Version, db: opts.Database, identity: opts.Identity, ledger: opts.Ledger, policy: opts.Policy, log: opts.Log, retention: opts.Retention, jobs: opts.Jobs, vuln: opts.Vuln, reports: opts.Reports, ingest: opts.Ingest, vex: opts.VEX, dryRun: opts.DryRun, catalog: opts.Catalog, sbom: opts.SBOM, clock: opts.Clock}
 	if s.clock == nil {
 		s.clock = clock.Real{}
 	}

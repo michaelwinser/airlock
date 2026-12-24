@@ -263,6 +263,8 @@ type Report struct {
 	// Sources are who reported it: SourceOSV for Airlock's own matching,
 	// and the source of each report that did (Merge), sorted.
 	Sources []string
+	// VEX is the statement in force for it, if any (EffectiveVEX).
+	VEX *VEX
 }
 
 // AdvisorySummary is what reports show of an advisory.
@@ -287,6 +289,9 @@ type Filter struct {
 	Severity   string   // the lowest severity to include, or empty for all
 	States     []string // StateOpen, StateResolved; empty means open
 	Source     string   // only findings this source reported, or empty for any
+	// NotAffected keeps findings a VEX statement says are not_affected,
+	// which are left out otherwise.
+	NotAffected bool
 }
 
 // Page asks for one page: Cursor is the previous page's next cursor.

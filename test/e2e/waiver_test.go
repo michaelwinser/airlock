@@ -72,7 +72,7 @@ func TestWaiverExpires(t *testing.T) {
 	if why.JSON200.Decision.State != gen.DecisionStateDenied || h[len(h)-1].Cause != "waiver "+w.Id+" expired" {
 		t.Errorf("why after expiry: %s", why.Body)
 	}
-	if got, err := c.GetWaiverWithResponse(t.Context(), w.Id); err != nil || got.JSON200 == nil || got.JSON200.State != gen.Expired {
+	if got, err := c.GetWaiverWithResponse(t.Context(), w.Id); err != nil || got.JSON200 == nil || got.JSON200.State != gen.WaiverStateExpired {
 		t.Errorf("waiver after expiry: %v %s", err, got.Body)
 	}
 	if !strings.Contains(string(why.Body), "waiver "+w.Id+" added") {

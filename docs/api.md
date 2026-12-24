@@ -159,7 +159,9 @@ these endpoints answer `bad-request`.
   advisory, or the report's source, no longer names the version.
   `sources` says who reported it (from M7): `osv` for Airlock's own
   matching, and each report's source; `?source=` keeps findings a source
-  reported.
+  reported. `vex` is the VEX statement in force for it, if any; findings
+  a statement says are `not_affected` are left out unless
+  `?not_affected=show`.
 - `POST /v1/findings:ingest?source=&format=`: a report from another tool,
   as the raw body (`application/octet-stream`, at most 16 MiB). `format` is
   `osv` (osv-scanner's JSON output, or OSV records whose `affected` entries
@@ -180,6 +182,25 @@ these endpoints answer `bad-request`.
   `advisories`, like Airlock's own. Answers what changed:
   `{source, versions, opened, resolved}`. Audited as `findings.ingest`.
   `source` is lower-case letters, digits and hyphens, and not `osv`.
+- `POST /v1/vex`: records a VEX statement, `{advisory, purl, versions?,
+  status, justification?, detail?, by}`. `advisory` is any ID of the
+  vulnerability; the statement covers its findings whichever ID or source
+  reported them. `purl` is versionless for every version, or versioned for
+  one; or give a versionless one and `versions`, a vers range such as
+  `vers:npm/>=1.0.0|<2.0.0` (Go versions without their `v`). `status` is
+  `not_affected` (which needs a `justification` or `detail`), `affected`,
+  `fixed` or `under_investigation`. The newest statement that covers a
+  version is the one in force. The versions it covers are decided again
+  (cause `vex statement`). Policy rules see the status as an advisory's
+  `vex` and are relaxed only where one tests it. Audited as `vex.add`.
+  CycloneDX reports sent to `findings:ingest` make statements from their
+  `analysis` too (author and source are the report's source), each
+  replacing that source's earlier statement of the same vulnerability and
+  version.
+- `GET /v1/vex?all=&package=`: statements in force (or all, with revoked
+  and replaced ones), newest first. `GET /v1/vex/{id}`: one.
+- `POST /v1/vex/{id}/revoke` `{by}`: takes one out of force; the versions it
+  covered are decided again. Audited as `vex.revoke`.
 - `GET /v1/advisories/{advisory}`: one advisory by OSV ID or by any alias,
   such as `CVE-2021-25900` (where several advisories have the alias, the
   most severe), with every version the vulnerability affects or affected,
