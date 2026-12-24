@@ -26,3 +26,30 @@ jobs:
         run: make logs-dump UPSTREAM=public
       - if: always()
         run: make reset UPSTREAM=public
+
+  # The Dependency-Track connector against the real thing (ADR-0018); PR CI
+  # uses the fake in test/fixtureregistry. Keep the image's version in step
+  # with docs/configuration.md.
+  dtrack-nightly:
+    name: Dependency-Track 4.14
+    runs-on: ubuntu-latest
+    services:
+      dtrack:
+        image: dependencytrack/apiserver:4.14.8
+        ports:
+          - 8080:8080
+        env:
+          ALPINE_VULNERABILITY_SOURCE_NVD_ENABLED: "false"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Bootstrap Dependency-Track
+        run: echo "DTRACK_API_KEY=$(test/dtrack/bootstrap.sh http://localhost:8080 "$DTRACK_ADMIN_PASSWORD")" >> "$GITHUB_ENV"
+        env:
+          DTRACK_ADMIN_PASSWORD: airlock-nightly-0
+      - run: go test -tags dtrack -count=1 -run TestRealDependencyTrack -v ./internal/cp/connectors/dtrack/
+        env:
+          DTRACK_URL: http://localhost:8080
+          DTRACK_ADMIN_PASSWORD: airlock-nightly-0

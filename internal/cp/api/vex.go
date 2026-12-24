@@ -125,3 +125,16 @@ func cutVersion(purl string) (pkg, version string, ok bool) {
 	}
 	return purl[:i], purl[i+1:], true
 }
+
+var errNoDTrack = errors.New("Dependency-Track is not configured on this control plane: set dtrack.url and dtrack.api_key (docs/configuration.md)")
+
+// SyncDTrack implements gen.StrictServerInterface.
+func (s *server) SyncDTrack(ctx context.Context, _ gen.SyncDTrackRequestObject) (gen.SyncDTrackResponseObject, error) {
+	if s.dtrack == nil {
+		return nil, &badRequest{errNoDTrack}
+	}
+	if err := s.dtrack.Sync(ctx); err != nil {
+		return nil, err //nolint:wrapcheck // Mapped to a problem by classify.
+	}
+	return gen.SyncDTrack202Response{}, nil
+}

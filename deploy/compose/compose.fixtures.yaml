@@ -48,3 +48,9 @@ services:
       AIRLOCK_UPSTREAM_REGISTRIES_CARGO: http://fixtureregistry:8081/cargo
       AIRLOCK_UPSTREAM_REGISTRIES_GEM: http://fixtureregistry:8081/gem
       AIRLOCK_UPSTREAM_REGISTRIES_GO: http://fixtureregistry:8081/go
+      # The fake Dependency-Track (test/fixtureregistry/dtrack.go), and its
+      # development-only API key.
+      AIRLOCK_DTRACK_URL: http://fixtureregistry:8081/dtrack
+      AIRLOCK_DTRACK_API_KEY: odt_fixture-0123456789abcdef
+      AIRLOCK_DTRACK_PULL_EVERY: 10s
+      AIRLOCK_DTRACK_UPLOAD_DELAY: 2s

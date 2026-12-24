@@ -30,7 +30,26 @@ type Config struct {
 	Vuln     Vuln     `yaml:"vuln"`
 	Webhooks Webhooks `yaml:"webhooks"`
 	Upstream Upstream `yaml:"upstream"`
+	DTrack   DTrack   `yaml:"dtrack"`
 }
+
+// DTrack connects Dependency-Track (DESIGN §7.6): build SBOMs go to it,
+// and its findings and analyses come back as source dtrack. Off while URL
+// is empty.
+type DTrack struct {
+	URL secret.String `yaml:"url"`
+	// APIKey is a Dependency-Track team's API key, with the BOM_UPLOAD,
+	// PROJECT_CREATION_UPLOAD and VIEW_VULNERABILITY permissions.
+	APIKey secret.String `yaml:"api_key"`
+	// PullEvery is how often findings are read back.
+	PullEvery config.Duration `yaml:"pull_every"`
+	// UploadDelay is how long after a build says it finished its SBOM is
+	// uploaded, so that what it fetched last has reached the ledger.
+	UploadDelay config.Duration `yaml:"upload_delay"`
+}
+
+// Enabled reports whether Dependency-Track is configured.
+func (d DTrack) Enabled() bool { return !d.URL.Empty() }
 
 // Upstream configures reading release data from registries (DESIGN §7.5,
 // ADR-0017): publish times, and new releases for policy to decide ahead
@@ -213,6 +232,7 @@ func Default() Config {
 			Enabled: true, Source: SourceRegistries,
 			PollEvery: config.Duration(time.Hour), Window: config.Duration(30 * 24 * time.Hour),
 		},
+		DTrack: DTrack{PullEvery: config.Duration(time.Hour), UploadDelay: config.Duration(time.Minute)},
 	}
 }
 
@@ -265,6 +285,7 @@ func (c Config) Validate() error {
 	errs = append(errs, c.Vuln.validate()...)
 	errs = append(errs, c.Webhooks.validate()...)
 	errs = append(errs, c.Upstream.validate()...)
+	errs = append(errs, c.DTrack.validate(c.Vuln.Enabled)...)
 	if n := len(c.Auth.AdminToken.Reveal()); n < minTokenLen {
 		bad("auth.admin_token must be at least %d characters (it has %d)", minTokenLen, n)
 	}
@@ -319,6 +340,32 @@ func (e WebhookEndpoint) validate(at string) []error {
 		if !eventPattern.MatchString(ev) {
 			errs = append(errs, fmt.Errorf("%s.events: %q is not an event type, a prefix such as finding.*, or *", at, ev))
 		}
+	}
+	return errs
+}
+
+func (d DTrack) validate(vuln bool) []error {
+	if !d.Enabled() {
+		if !d.APIKey.Empty() {
+			return []error{errors.New("dtrack.api_key is set without dtrack.url")}
+		}
+		return nil
+	}
+	var errs []error
+	if p, err := url.Parse(d.URL.Reveal()); err != nil || (p.Scheme != "https" && p.Scheme != "http") || p.Host == "" {
+		errs = append(errs, errors.New("dtrack.url is not an http or https URL")) // Not shown: it may hold credentials.
+	}
+	if d.APIKey.Empty() {
+		errs = append(errs, errors.New("dtrack.api_key is required with dtrack.url"))
+	}
+	if !vuln {
+		errs = append(errs, errors.New("dtrack needs vuln.enabled: its findings are vulnerability findings"))
+	}
+	if p := time.Duration(d.PullEvery); p < 10*time.Second || p > 7*24*time.Hour {
+		errs = append(errs, fmt.Errorf("dtrack.pull_every %s is out of range (10s to 7d)", p))
+	}
+	if u := time.Duration(d.UploadDelay); u < 0 || u > time.Hour {
+		errs = append(errs, fmt.Errorf("dtrack.upload_delay %s is out of range (0 to 1h)", u))
 	}
 	return errs
 }
