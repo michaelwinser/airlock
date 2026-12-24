@@ -3,6 +3,9 @@ package snapsync_test
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -10,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -17,7 +21,9 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/michaelwinser/airlock/internal/edge/snapsync"
+	"github.com/michaelwinser/airlock/internal/shared/affected"
 	"github.com/michaelwinser/airlock/internal/shared/clock/clocktest"
+	"github.com/michaelwinser/airlock/internal/shared/rules"
 	"github.com/michaelwinser/airlock/internal/shared/secret"
 	"github.com/michaelwinser/airlock/internal/shared/snapshot"
 )
@@ -176,4 +182,103 @@ func polls(t *testing.T, reg *prometheus.Registry, result string) float64 {
 	}
 	t.Fatalf("no polls{result=%q}", result)
 	return 0
+}
+
+// v2 serves a v2 snapshot naming an advisory index, and the index, which
+// it can be told to corrupt.
+type v2 struct {
+	mu       sync.Mutex
+	envelope []byte
+	index    []byte
+	corrupt  bool
+	queries  []string
+	parts    int
+}
+
+func (s *v2) set(t *testing.T, rev int64, idx snapshot.AdvisoryIndex) {
+	t.Helper()
+	body, err := json.Marshal(idx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(body)
+	env, err := snapshot.Sign(snapshot.Snapshot{
+		Schema: snapshot.SchemaV2, Revision: rev, IssuedAt: t0,
+		Identity: snapshot.Identity{Mode: snapshot.ModeAsserted},
+		Policy: &snapshot.Policy{FailMode: "closed", Rules: []rules.Rule{
+			{ID: "p/mal", When: `advisories.exists(a, a.id.startsWith("MAL-"))`, Effect: rules.EffectDeny, Mode: rules.ModeEnforce, Stages: []string{rules.StageAdmission}},
+		}},
+		Decisions:  &snapshot.Decisions{},
+		Advisories: &snapshot.PartRef{Digest: hex.EncodeToString(sum[:]), Size: int64(len(body))},
+	}, key(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.envelope, s.index = env, body
+}
+
+func (s *v2) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if strings.HasPrefix(r.URL.Path, "/v1/dataplane/snapshot/parts/") {
+		s.parts++
+		body := s.index
+		if s.corrupt {
+			body = append([]byte(nil), body...)
+			body[0] = ' '
+		}
+		_, _ = w.Write(body)
+		return
+	}
+	s.queries = append(s.queries, r.URL.RawQuery)
+	_, _ = w.Write(s.envelope)
+}
+
+func TestSyncerV2(t *testing.T) {
+	t.Parallel()
+	srv := &v2{}
+	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
+	path := filepath.Join(t.TempDir(), "snapshot.json")
+	s := newSyncer(t, ts.URL, path, prometheus.NewRegistry())
+	var changes int
+	s.OnChange(func(snapsync.State) { changes++ })
+
+	idx := snapshot.AdvisoryIndex{Schema: snapshot.AdvisorySchema, Packages: map[string][]snapshot.IndexedAdvisory{
+		"pkg:npm/evil": {{ID: "MAL-1", Severity: "critical", Package: affected.Package{Versions: []string{"1.0.0"}}}},
+	}}
+	srv.set(t, 1, idx)
+	srv.corrupt = true
+	if err := s.Poll(t.Context()); err == nil {
+		t.Fatal("an index that does not match its digest was accepted")
+	}
+	st, ok := s.State()
+	if !ok || st.Snapshot.Revision != 1 || st.Index != nil || len(st.Rules) != 1 {
+		t.Fatalf("after a bad index: %+v", st)
+	}
+	srv.corrupt = false
+	if err := s.Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	st, _ = s.State()
+	if st.Index == nil || len(st.Index.Advisories("pkg:npm/evil", "1.0.0")) != 1 {
+		t.Fatalf("index not adopted: %+v", st.Index)
+	}
+	if srv.queries[0] != "schema=airlock.snapshot%2Fv2" {
+		t.Errorf("asked with %q", srv.queries[0])
+	}
+	// Unchanged: the index is not fetched again.
+	if err := s.Poll(t.Context()); err != nil || srv.parts != 2 {
+		t.Errorf("third poll: %v, %d part fetches", err, srv.parts)
+	}
+	if changes != 2 {
+		t.Errorf("%d changes, want 2 (snapshot, then its index)", changes)
+	}
+	// A restart with the control plane down has both.
+	again := newSyncer(t, ts.URL, path, prometheus.NewRegistry())
+	if st, ok := again.State(); !ok || st.Index == nil || len(st.Rules) != 1 {
+		t.Errorf("restart: %+v", st)
+	}
 }
