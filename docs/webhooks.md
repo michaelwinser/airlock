@@ -32,6 +32,7 @@ happened:
                  "severity": "high", "aliases": ["CVE-2020-14040"], "modified_at": "…", "published_at": "…"},
     "purl": "pkg:golang/golang.org/x/text",
     "version": "v0.0.0-20170915032832-14c0d48ead0c",
+    "summary": "Infinite loop when decoding some inputs in golang.org/x/text",
     "also_known_as": ["CVE-2020-14040", "GHSA-5rcv-m4m3-hfh7"],
     "fixed_in": "v0.3.3",
     "state": "open",

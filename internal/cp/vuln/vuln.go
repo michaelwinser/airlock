@@ -210,6 +210,9 @@ type Report struct {
 	Reason     string    // why it was resolved
 	Advisory   AdvisorySummary
 	FixedIn    string // the lowest version that fixes it, if the advisory says
+	// Summary says what the vulnerability is: Advisory's own summary or,
+	// if it has none, another member's (Merge), else Advisory.Summary.
+	Summary string
 	// AlsoKnownAs are the other IDs of the vulnerability: the other
 	// advisories reporting it for this version, and every alias (Merge).
 	AlsoKnownAs []string

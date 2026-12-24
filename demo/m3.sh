@@ -166,7 +166,8 @@ if [[ "$DEMO_UPSTREAM" == public ]]; then
   check "advisory affected CVE-2021-25900 lists $PROJECT" grep -q "^$PROJECT " <<<"$(ctl advisory affected CVE-2021-25900)"
   rows=$(ctl vulns --project "$PROJECT" -o csv | grep -c "CVE-2021-25900" || true)
   check "vulns --project lists CVE-2021-25900 once (got $rows)" test "$rows" = 1
-  untitled=$(ctl vulns --project "$PROJECT" -o json | grep -o '"summary":""' | wc -l | tr -d ' ')
+  out=$(ctl vulns --project "$PROJECT" -o json)
+  untitled=$({ grep -o '"summary":""' <<<"$out" || true; } | wc -l | tr -d ' ')
   check "every finding has a summary: one from its description where the advisory has none (blank: $untitled)" test "$untitled" = 0
 fi
 

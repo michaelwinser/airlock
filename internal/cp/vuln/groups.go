@@ -57,7 +57,8 @@ func Group(members []Member) map[string]string {
 // version. The primary advisory, whose summary and severity the report
 // shows, is the best of the open members (all members, if none is open):
 // the most severe, then one with a summary, then one with a CVSS score,
-// then the lowest ID. AlsoKnownAs lists every other ID the members name.
+// then the lowest ID. Summary is its own summary or, if it has none,
+// another member's. AlsoKnownAs lists every other ID the members name.
 // The group is open if any member is; resolved, it was withdrawn only if
 // every member was.
 func Merge(groupID string, members []Report) Report {
@@ -70,6 +71,15 @@ func Merge(groupID string, members []Report) Report {
 	})
 	r := ms[0]
 	r.ID = groupID
+	r.Summary = r.Advisory.Summary
+	if r.Advisory.Untitled || r.Summary == "" {
+		for _, m := range ms {
+			if !m.Advisory.Untitled && m.Advisory.Summary != "" {
+				r.Summary = m.Advisory.Summary
+				break
+			}
+		}
+	}
 	ids := map[string]bool{}
 	withdrawn := true
 	for _, m := range ms {

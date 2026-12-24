@@ -108,6 +108,17 @@ func TestMerge(t *testing.T) {
 		t.Errorf("all withdrawn: reason %q", got.Reason)
 	}
 
+	// The summary of the vulnerability: another member's own, where the
+	// advisory shown has only one made from its details.
+	pysec := lower
+	pysec.Advisory.ID, pysec.Advisory.Severity, pysec.Advisory.Summary, pysec.Advisory.Untitled = "PYSEC-1", vuln.SeverityCritical, "X is a library.", true
+	if got := vuln.Merge("g1", []vuln.Report{pysec, lower}); got.Advisory.ID != "PYSEC-1" || got.Summary != "Buffer overflow in SmallVec::insert_many" {
+		t.Errorf("untitled: Merge shows %s, summary %q", got.Advisory.ID, got.Summary)
+	}
+	if got := vuln.Merge("g1", []vuln.Report{pysec}); got.Summary != "X is a library." {
+		t.Errorf("untitled alone: summary %q", got.Summary)
+	}
+
 	// One member: as it was, with its aliases.
 	if got := vuln.Merge("f1", []vuln.Report{rustsec}); got.Advisory.ID != "RUSTSEC-2021-0003" || !slices.Equal(got.AlsoKnownAs, []string{"CVE-2021-25900", "GHSA-43w2-9j62-hq99"}) {
 		t.Errorf("single: Merge = %+v", got)

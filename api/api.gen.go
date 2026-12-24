@@ -379,7 +379,10 @@ type Finding struct {
 	// ResolvedReason Why it was resolved; not_affected means the advisory no longer names the version.
 	ResolvedReason *FindingResolvedReason `json:"resolved_reason,omitempty"`
 	State          FindingState           `json:"state"`
-	Version        string                 `json:"version"`
+
+	// Summary What the vulnerability is: advisory's own summary or, where it has none, that of another advisory of the same vulnerability; failing both, advisory.summary (made from its details).
+	Summary string `json:"summary"`
+	Version string `json:"version"`
 }
 
 // FindingResolvedReason Why it was resolved; not_affected means the advisory no longer names the version.
