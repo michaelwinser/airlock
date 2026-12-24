@@ -89,6 +89,10 @@ func Run(ctx context.Context, opts Options) error {
 	if syncer != nil { // Not a typed nil in the interface.
 		projects = syncer
 	}
+	enf, err := maybeEnforce(cfg, syncer, opts, reg)
+	if err != nil {
+		return err
+	}
 	gw, err := gateway.New(gateway.Options{
 		Engine: engineURL, Transport: transport, AllowAnonymous: cfg.Identity.AllowAnonymous, Projects: projects,
 		HelpURL: cfg.HelpURL, Classifiers: builtin.Registry(), Requests: sinks, Log: opts.Log,
@@ -110,19 +114,35 @@ func Run(ctx context.Context, opts Options) error {
 		_ = public.Close() // Already failing; the listen error is the one to report.
 		return err
 	}
+	servers := []*http.Server{
+		newServer(recoverer(opts.Log, gw), opts.Log, true),
+		newServer(adminMux(reg, engineURL, transport), opts.Log, false),
+	}
+	listeners := []net.Listener{public, admin}
+	if enf != nil {
+		l, err := listen(ctx, cfg.Admission.Listen, edgeconfig.TLS{Disabled: true})
+		if err != nil {
+			closeAll(listeners)
+			return err
+		}
+		servers = append(servers, newServer(recoverer(opts.Log, enf.admission), opts.Log, false))
+		listeners = append(listeners, l)
+		defer enf.start(ctx)()
+	}
 	if opts.Ready != nil {
 		opts.Ready(public.Addr(), admin.Addr())
 	}
 	opts.Log.InfoContext(ctx, "edge serving", "listen", public.Addr().String(), "admin_listen", admin.Addr().String(),
 		"engine", engineURL.Redacted(), "tls", !cfg.TLS.Disabled)
 
-	servers := []*http.Server{
-		newServer(recoverer(opts.Log, gw), opts.Log, true),
-		newServer(adminMux(reg, engineURL, transport), opts.Log, false),
-	}
-	listeners := []net.Listener{public, admin}
 	defer startShipping(ctx, ship)()
 	defer startSyncing(ctx, syncer)()
+	return serve(ctx, servers, listeners)
+}
+
+// serve runs each server on its listener until ctx is done, then shuts
+// them all down.
+func serve(ctx context.Context, servers []*http.Server, listeners []net.Listener) error {
 	g, gctx := errgroup.WithContext(ctx)
 	for i, srv := range servers {
 		g.Go(func() error {

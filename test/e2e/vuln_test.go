@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -18,7 +19,14 @@ import (
 // stamps it modified now.
 func publishAdvisory(t *testing.T, record string) {
 	t.Helper()
-	out, stderr, err := docker(t, time.Minute, compose("exec", "-T", "fixtureregistry", "wget", "-q", "-O", "-",
+	publishAdvisoryCtx(t.Context(), t, record)
+}
+
+// publishAdvisoryCtx is publishAdvisory with a context of its own, for
+// cleanups, which run after the test's context is canceled.
+func publishAdvisoryCtx(ctx context.Context, t *testing.T, record string) {
+	t.Helper()
+	out, stderr, err := dockerCtx(ctx, time.Minute, compose("exec", "-T", "fixtureregistry", "wget", "-q", "-O", "-",
 		"--header", "Content-Type: application/json", "--post-data", record, "http://127.0.0.1:8081/osv/-/advisories")...)
 	if err != nil {
 		t.Fatalf("publish advisory: %v: %s %s", err, out, stderr)

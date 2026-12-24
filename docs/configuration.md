@@ -28,6 +28,14 @@ Durations take Go syntax (`90s`, `2m`, `1h30m`) or whole days (`7d`).
 | `control_plane.snapshot_public_key_file` | none (required with `control_plane.url`) | The control plane's snapshot signing public key (PEM), the public half of its `snapshot.signing_key_file`. Snapshots it does not verify are refused. |
 | `snapshot.path` | `/var/lib/airlock/snapshot.json` | Where the edge keeps the last good snapshot, so it starts deciding with the control plane down. Its directory must be writable. If the control plane's database is ever replaced, revisions restart and the edge refuses them as older: delete this file and restart the edge. |
 | `snapshot.interval` | `10s` | Time between snapshot polls (1s to 5m). Setting changes reach the edge within about this long. |
+| `snapshot.stale_after` | `60s` | How long after the control plane last answered a poll the policy's fail mode applies to versions not yet cached (DESIGN §7.4): `closed` refuses them, `open` admits them with a warning. At least `snapshot.interval`. |
+| `engine.config_path` | `/run/engine/engine.yaml` | The file the engine starts with (its `-config`). The edge renders it from policy and applies it with `proxy reload` (ADR-0015). Its directory is shared with the engine, private to their account (uid 1000), and also holds the control socket and `airlock-secrets.json`, the secrets the edge shares with the engine. Required with `control_plane.url`. |
+| `engine.control_socket` | `/run/engine/control.sock` | The engine's `--control-socket`. |
+| `engine.cli` | `/usr/local/bin/proxy` | The engine's CLI, shipped unmodified in the edge image, run for `config test`, `reload` and `status`. |
+| `engine.base_config` | none | The operator's engine configuration file (storage, upstreams, credentials), which the rendered file starts from. It may not set `denylist`, `cooldown` or `scanning`, which the edge renders. Empty: the engine's environment (`PROXY_*`) configures the rest, as in the dev stack. |
+| `admission.listen` | `127.0.0.1:9091` | Address of the admission listener, which the engine calls on every cache miss (its scanner contract). Only the engine should reach it; requests carry a bearer token from `airlock-secrets.json`. |
+| `admission.url` | `http://127.0.0.1:9091/_airlock/admission` | How the engine reaches it, registered as the engine's scanner. The engine reads it only at start: after changing it, run `airlock-edge render-engine-config` and restart the engine. |
+| `admission.timeout` | `30s` | How long the engine waits for a verdict (1s to 5m); a timeout refuses. |
 | `spool.dir` | `/var/lib/airlock/spool` | Durable outbox for events the control plane has not accepted yet. Keep it on a persistent volume. |
 | `spool.max_bytes` | `1073741824` (1 GiB) | Spool size limit (at least 1 MiB). When full, new events are dropped and counted in `airlock_edge_events_total{result="dropped"}`; package requests are never held up. |
 | `identity.allow_anonymous` | `false` | Admit requests that name no project, recorded as anonymous. A rollout switch only; it is logged at `WARN` on startup. Requests with an invalid identity are refused regardless. |
@@ -37,6 +45,22 @@ Durations take Go syntax (`90s`, `2m`, `1h30m`) or whole days (`7d`).
 The engine's `base_url` must be the edge's public URL, so that the download
 links it writes into metadata send clients back through the edge
 (docs/engine.md).
+
+**The engine's file.** With a control plane, the edge owns the engine's
+`denylist`, `cooldown` and `scanning` (ADR-0015). Run
+`airlock-edge render-engine-config -config <file>` before the engine
+starts (an init container, or compose's `engine-config` service): it
+writes `engine.config_path` from the kept snapshot, or with nothing denied
+if there is none, and exits. Start the engine with
+`serve -config <engine.config_path> --control-socket <engine.control_socket>`.
+From then on the edge renders the file from each new snapshot, has the
+engine check it (`proxy config test`), writes it, reloads the engine and
+compares the engine's denylist entry count. A file the engine refuses is
+kept beside the live one as `engine.yaml.rejected`, the previous file is
+put back, and `airlock_edge_engine_config_ok` drops to 0. A denied version
+whose package URL the engine would refuse is left out of the denylist and
+logged, since one bad entry would stop every later change; admission still
+refuses it on a cache miss.
 
 ### Request log record
 
@@ -66,6 +90,13 @@ On `admin_listen`, labels from closed sets only (ARCH-OBS-2):
 - `airlock_edge_snapshot_polls_total{result}`: `updated`, `unchanged`, `stale` or `invalid` (refused), `error`
 - `airlock_edge_snapshot_revision`: the snapshot in use (0 for none)
 - `airlock_edge_snapshot_contact_age_seconds`: since the control plane last answered a poll (-1 for never). Alert when it grows: the edge is deciding from an old snapshot.
+- `airlock_edge_snapshot_schema`: 2, or 1 when the control plane is older than M4 and sends no policy (0 for none)
+- `airlock_edge_policy_rules`: rules in the policy the edge enforces (0 when none is in force)
+- `airlock_edge_advisory_index_fetches_total{result}`: `updated`, `invalid` (refused: not the digest the snapshot names), `error`
+- `airlock_edge_engine_config_applies_total{result}`: `applied`, `unchanged`, `refused` (by the engine), `error` (engine unreachable)
+- `airlock_edge_engine_config_ok`: 1 when the engine runs the file rendered from the current snapshot. Alert when 0.
+- `airlock_edge_engine_denylist_entries`: as the engine reported after the last reload
+- `airlock_edge_admissions_total{result, why}`: verdicts on cache misses; `why` is `no_policy`, `decision`, `rule`, `stale` (refused: control plane unreachable, fail closed), `stale_open`, `allowed` or `invalid`
 - the Go runtime and process collectors.
 
 ## airlock-cp

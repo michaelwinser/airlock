@@ -1,0 +1,13 @@
+The airlock-edge image includes the git-pkgs proxy's command-line program,
+/usr/local/bin/proxy, copied unmodified from the pinned engine image
+(third_party/engine/VERSION). airlock-edge runs it only as a separate
+program, to check and reload the engine's configuration (ADR-0015).
+
+  Program:  git-pkgs proxy, https://github.com/git-pkgs/proxy
+  Version:  the ENGINE_VERSION in third_party/engine/VERSION
+  Source:   https://github.com/git-pkgs/proxy/tree/<ENGINE_VERSION>
+  Licence:  GNU General Public License, version 3 (LICENSE beside this file,
+            installed at /usr/share/licenses/git-pkgs-proxy/LICENSE)
+
+Airlock's own code is MIT-licensed and does not include or link the
+proxy's code.

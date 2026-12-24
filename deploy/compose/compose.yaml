@@ -62,11 +62,37 @@ services:
     ports:
       - "127.0.0.1:${AIRLOCK_CP_PORT:-8444}:8444"
 
+  # Writes the file the engine starts with, from the edge's kept snapshot
+  # (ADR-0015); the edge renders and reloads it from then on. The engine
+  # reads scanning (the edge's admission) only at start.
+  engine-config:
+    build: &edge-build
+      context: ../..
+      dockerfile: deploy/docker/airlock-edge.Dockerfile
+      args:
+        ENGINE_IMAGE: ${ENGINE_IMAGE:?run via make, which reads third_party/engine/VERSION}
+    command: ["render-engine-config", "-config", "/etc/airlock/edge.yaml"]
+    volumes: &edge-volumes
+      - ./edge.yaml:/etc/airlock/edge.yaml:ro
+      - ./.certs:/etc/airlock/tls:ro
+      - edgelog:/var/log/airlock
+      - edgespool:/var/lib/airlock
+      - edgesecrets:/run/airlock:ro
+      - enginedata:/var/lib/engine:ro
+      - engineconf:/run/engine
+    healthcheck:
+      disable: true
+    restart: "no"
+
   engine:
     image: ${ENGINE_IMAGE:?run via make, which reads third_party/engine/VERSION}
     depends_on:
       postgres:
         condition: service_healthy
+      engine-config:
+        condition: service_completed_successfully
+    # The edge's rendered file, and the control socket it reloads it with.
+    command: ["serve", "-config", "/run/engine/engine.yaml", "--control-socket", "/run/engine/control.sock"]
     environment:
       PROXY_BASE_URL: https://localhost:${AIRLOCK_PORT:-8443}
       PROXY_DATABASE_DRIVER: postgres
@@ -77,6 +103,7 @@ services:
       PROXY_ACCESS_LOG_PATH: /data/access.jsonl
     volumes:
       - enginedata:/data
+      - engineconf:/run/engine
     # Published on loopback so the e2e suite and demos can read the engine's
     # cache counters. Development only: this port bypasses the edge.
     ports:
@@ -115,9 +142,7 @@ services:
     restart: "no"
 
   edge:
-    build:
-      context: ../..
-      dockerfile: deploy/docker/airlock-edge.Dockerfile
+    build: *edge-build
     depends_on:
       engine:
         condition: service_healthy
@@ -127,13 +152,7 @@ services:
     environment:
       AIRLOCK_LISTEN: ":${AIRLOCK_PORT:-8443}"
       AIRLOCK_IDENTITY_ALLOW_ANONYMOUS: ${AIRLOCK_ALLOW_ANONYMOUS:-false}
-    volumes:
-      - ./edge.yaml:/etc/airlock/edge.yaml:ro
-      - ./.certs:/etc/airlock/tls:ro
-      - edgelog:/var/log/airlock
-      - edgespool:/var/lib/airlock
-      - edgesecrets:/run/airlock:ro
-      - enginedata:/var/lib/engine:ro
+    volumes: *edge-volumes
     ports:
       - "127.0.0.1:${AIRLOCK_PORT:-8443}:${AIRLOCK_PORT:-8443}"
       - "127.0.0.1:${AIRLOCK_ADMIN_PORT:-9090}:9090"
@@ -195,3 +214,4 @@ volumes:
   edgelog:
   edgespool:
   edgesecrets:
+  engineconf: # The engine's file, control socket and the secrets the edge shares with it.

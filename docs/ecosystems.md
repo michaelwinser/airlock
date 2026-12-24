@@ -8,7 +8,7 @@ ecosystem's behaviour turns out to differ from what is written here.
 Observed 2026-12-23 with node 22 / npm 10, pip 25 (Python 3.13), Go 1.27,
 Cargo 1.100 and Bundler 2.6 (Ruby 3.4), over HTTPS with a private CA.
 
-## Capabilities (v1, M2)
+## Capabilities (v1, M4)
 
 What Airlock does for each day-one ecosystem today. "Yes" means an e2e
 scenario checks it with the real client (`test/e2e`, named below the
@@ -22,9 +22,13 @@ table); "Planned" names the milestone.
 | In the usage ledger within 30 s (`airlockctl package users`) | Yes | Yes | Yes | Yes | Yes |
 | Cache hit or miss recorded per download | Yes | Yes | Yes | Yes | Yes |
 | Unregistered project refused (`require-registered-project`) | Yes | Yes, but see "Shows the reason" | Yes | Yes | Yes, but see "Shows the reason" |
-| Denied versions hidden in metadata | Planned (M4) | Planned (M4) | Planned (M4): refused at download with a 403 instead (U6) | Planned (M4) | Planned (M4): refused at download with a 403 instead (U6) |
+| Denied version refused with its reason (403) | Yes | Yes | Yes | Yes | Yes |
+| Denied versions hidden in metadata, so the resolver picks the previous one | Yes | Yes | **No**: listed, and the download refused with 403 (U6) | Yes | **No**: listed, and the download refused with 403 (U6) |
+| Versions in cooldown hidden (enforce `require: {age}`) | Yes (tarball 404 "version not found") | Engine-supported, not yet e2e-checked | Engine-supported, not yet e2e-checked | Engine-supported, not yet e2e-checked | Engine-supported, not yet e2e-checked |
 
-Checked by `TestInstallWithIdentity` (identity, classification, the
+Checked by `TestMalwareIsRefused` (the two denied-version rows: npm,
+pip and cargo, asked for any 1.x while 1.1.0 is denied, install 1.0.0),
+`TestCooldown`, `TestInstallWithIdentity` (identity, classification, the
 ledger, cache hits), `TestInstallWithoutIdentityIsRefused` (refusals) and
 `TestTypoIsRefusedWhenRegistrationIsRequired` with the 2026-12-23 run of
 each client against an unregistered project (the refusal row). Where a

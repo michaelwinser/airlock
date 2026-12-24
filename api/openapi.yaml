@@ -660,7 +660,7 @@ components:
         effect: { type: string, enum: [deny, require] }
         evidence:
           type: array
-          description: The IDs of the version's advisories when the rule matched.
+          description: "The advisories that made the rule match (those that match it on their own, or all the version's advisories if none does alone)."
           items: { type: string }
         error: { type: string, description: "Set if the rule could not be evaluated; it then counts as matched." }
     ProjectCreate:

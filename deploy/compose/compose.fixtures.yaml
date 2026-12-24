@@ -26,6 +26,11 @@ services:
       PROXY_UPSTREAM_CARGO_DOWNLOAD: http://fixtureregistry:8081/cargo/dl
       PROXY_UPSTREAM_GEM: http://fixtureregistry:8081/gem
 
+  # Shorter than the default 60 s, so the outage scenario is quick.
+  edge:
+    environment:
+      AIRLOCK_SNAPSHOT_STALE_AFTER: 20s
+
   cp:
     depends_on:
       fixtureregistry:

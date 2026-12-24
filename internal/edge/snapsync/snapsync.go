@@ -321,6 +321,13 @@ func etag(snap snapshot.Snapshot) string {
 func (s *Syncer) set(st State) {
 	s.cur.Store(&st)
 	s.metrics.revision.Set(float64(st.Snapshot.Revision))
+	s.metrics.rules.Set(float64(len(st.Rules)))
+	switch st.Snapshot.Schema {
+	case snapshot.SchemaV1:
+		s.metrics.schema.Set(1)
+	case snapshot.SchemaV2:
+		s.metrics.schema.Set(2)
+	}
 	for _, f := range s.listeners {
 		f(st)
 	}

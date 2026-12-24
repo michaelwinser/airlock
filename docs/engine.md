@@ -24,8 +24,9 @@ The pin lives in [`third_party/engine/VERSION`](../third_party/engine/VERSION). 
 | `/stats` | README "Stats Response" | e2e checks that a second install is served from cache | M0 |
 | `base_url` rewriting of artifact URLs | architecture.md "Request Flow" | Clients keep sending credentials to the same host (ADR-0011). `base_url` is set to the **edge's** public URL, so every download link leads back through the edge; verified for all five day-one clients (docs/ecosystems.md) | M1 |
 | JSONL access log | configuration.md "Access Log" | Cache hit or miss per usage event: a request whose `request_id` has `event: "upstream"` records before its `event: "request"` record was a miss (`internal/edge/shipper`) | M2 |
-| Denylist, cooldown, `proxy reload` | configuration.md "Version denylist", "Cooldown" | Enforcing decisions (M4) | M4 |
-| Scanner HTTP contract | configuration.md "Artifact Scanning" | Admission on first fetch (M4) | M4 |
+| Denylist entries with a `reason`, cooldown `ecosystems` | configuration.md "Version denylist", "Cooldown" | Enforcing decisions and age rules: the edge renders them from the snapshot (`internal/edge/engineconf`). The reason (rule, advisory, decision ID, `airlockctl why`) is in the engine's 403: "package version blocked by denylist: <purl> (reason: …)". npm, PyPI and Cargo metadata leave denied versions out; Go and RubyGems list them and refuse the download (U6). An npm tarball in cooldown answers 404 "version not found" | M4 |
+| `-config`, `--control-socket`, `proxy config test`, `proxy reload`, `proxy status` | configuration.md "Configuration" (control socket) | Applying the rendered file without a restart and knowing whether it was accepted (ADR-0015). `reload` exits non-zero, printing "configuration rejected, current settings unchanged: …", if the server refuses the file; `status` prints "Denylist entries: N", which the edge compares | M4 |
+| Scanner HTTP contract, `scanning.*` | configuration.md "Artifact Scanning" | Admission on every cache miss (`internal/edge/admission`): block mode, `fail_open: false`, the edge's bearer token in `headers`. A refusal reaches the client as 403 "artifact blocked by security scan: <reason>", and nothing is cached, so the next request is decided again. `scanning.*` is read only at start | M4 |
 | Private routes, named repositories | configuration.md "Private package routes", "Named repositories" | First-party packages (M8) | M8 |
 
 ## Upstream contributions and workarounds
@@ -36,10 +37,10 @@ Each gap is tracked as an upstream contribution (DESIGN §11). While a gap is op
 |---|---|---|---|
 | U1 | Trusted principal header, package URL, hit/miss and hash in access-log records | Not yet opened upstream; drafted and tracked in #25 (to discuss with the maintainer first) | `internal/edge/classify`: per-ecosystem classifiers derive the package URL, version and file name from the request path |
 | U2 | Accept inbound request ID from a trusted hop | Not yet opened upstream; drafted and tracked in #24. v0.13.0 already logs an inbound `X-Request-Id` as its `request_id`, undocumented; the upstream change would make that a contract | `internal/edge/gateway` sends its request ID as `X-Request-Id` (replacing any client value); `internal/edge/shipper` joins the access log on it. `test/e2e` `TestUsageIsShipped` and the cache states in the ledger depend on it |
-| U3 | Dynamic denylist source; optional allowlist mode | Not yet opened (planned M4) | — |
+| U3 | Dynamic denylist source; optional allowlist mode | Not yet opened | `internal/edge/engineconf` renders the whole denylist into the engine's file and reloads it over the control socket on every snapshot that changes it (ADR-0015). The edge image carries the engine's unmodified `proxy` CLI for this (third_party/engine/NOTICE) |
 | U4 | Structured event output | Not yet opened (planned M4) | — |
 | U5 | More private-route ecosystems; Cargo `auth-required` option | Not yet opened | — |
-| U6 | Denylist metadata filtering for Go and RubyGems | Not yet opened (planned M4) | — |
+| U6 | Denylist metadata filtering for Go and RubyGems | Not yet opened | None needed for safety: the download is refused with 403 and the reason. Go and RubyGems clients still see the version listed, so they pick it and fail rather than resolving to the previous one (docs/ecosystems.md) |
 | — | Per-client path prefix (`X-Forwarded-Prefix`), git-pkgs/proxy#1027 | Filed 2026-12-22. The maintainer recommends a static absolute `base_url` with credentials as Basic auth, which is Airlock's design; reply and close, tracked in #26 | Not needed: identity travels in credentials, never in the URL |
 
 ## Patches
