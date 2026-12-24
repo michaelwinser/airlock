@@ -214,6 +214,13 @@ type IngestResult struct {
 	Rejected   []Rejection `json:"rejected"`
 }
 
+// JobStatus defines model for JobStatus.
+type JobStatus struct {
+	Dead   int64  `json:"dead"`
+	Kind   string `json:"kind"`
+	Queued int64  `json:"queued"`
+}
+
 // LedgerStatus defines model for LedgerStatus.
 type LedgerStatus struct {
 	// Retention How long each tier keeps data, in days; 0 means forever. Nothing is pruned before the archive ships (M9).
@@ -314,7 +321,10 @@ type Status struct {
 	Database DatabaseStatus `json:"database"`
 
 	// Edges The edges (at most 50), with when each last delivered events.
-	Edges  *[]EdgeStatus `json:"edges,omitempty"`
+	Edges *[]EdgeStatus `json:"edges,omitempty"`
+
+	// Jobs Background jobs by kind (DESIGN §4.3): how many are queued or running, and how many failed for the last time (dead) and will not run again. Kinds with no jobs are not listed.
+	Jobs   *[]JobStatus  `json:"jobs,omitempty"`
 	Ledger *LedgerStatus `json:"ledger,omitempty"`
 
 	// Version airlock-cp build version.

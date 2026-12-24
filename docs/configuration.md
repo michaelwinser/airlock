@@ -84,6 +84,8 @@ On `admin_listen`, labels from closed sets only (ARCH-OBS-2):
 | `ledger.daily` | `0` (forever) | How long daily rollups are kept. |
 | `ledger.builds` | `0` (forever) | How long build manifests are kept. |
 | `ledger.summary` | `0` (forever) | How long the usage summary ("who used X") is kept. |
+| `jobs.workers` | `2` | Background jobs (DESIGN §4.3) this replica runs at once, 1 to 64. Every replica runs jobs; one at a time runs the schedules. |
+| `jobs.poll_interval` | `1s` | How often idle workers and the scheduler look for work, 100ms to 1m. |
 | `auth.admin_token` | none (required) | Bearer token with every permission, at least 32 characters. Until roles and per-user tokens arrive it is the only API credential. Set it with `AIRLOCK_AUTH_ADMIN_TOKEN`. Never logged. |
 
 The `ledger.*` settings are recorded and shown by `airlockctl status`, but

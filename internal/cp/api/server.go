@@ -9,6 +9,7 @@ import (
 
 	gen "github.com/michaelwinser/airlock/api"
 	"github.com/michaelwinser/airlock/internal/cp/identity"
+	"github.com/michaelwinser/airlock/internal/cp/jobs"
 	"github.com/michaelwinser/airlock/internal/cp/ledger"
 	"github.com/michaelwinser/airlock/internal/cp/policy"
 	"github.com/michaelwinser/airlock/internal/shared/obs"
@@ -36,6 +37,13 @@ type Options struct {
 	Metrics prometheus.Registerer
 	// Retention is reported by the status endpoint.
 	Retention gen.Retention
+	// Jobs counts background jobs for the status endpoint; nil omits them.
+	Jobs JobCounter
+}
+
+// JobCounter is what the status endpoint asks of the jobs queue.
+type JobCounter interface {
+	Counts(ctx context.Context) ([]jobs.Count, error)
 }
 
 // server implements gen.StrictServerInterface.
@@ -49,6 +57,7 @@ type server struct {
 	events    *prometheus.CounterVec
 	anomalies *prometheus.CounterVec
 	retention gen.Retention
+	jobs      JobCounter
 }
 
 var _ gen.StrictServerInterface = (*server)(nil)
@@ -56,7 +65,7 @@ var _ gen.StrictServerInterface = (*server)(nil)
 // Handler returns the /v1 API, authenticated.
 func Handler(opts Options) http.Handler {
 	p := problems{log: opts.Log}
-	s := &server{version: opts.Version, db: opts.Database, identity: opts.Identity, ledger: opts.Ledger, policy: opts.Policy, log: opts.Log, retention: opts.Retention}
+	s := &server{version: opts.Version, db: opts.Database, identity: opts.Identity, ledger: opts.Ledger, policy: opts.Policy, log: opts.Log, retention: opts.Retention, jobs: opts.Jobs}
 	s.events = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "airlock_cp_events_total",
 		Help: "Usage events received from edges, by what became of them: accepted, duplicate or rejected.",
@@ -113,6 +122,7 @@ func (s *server) GetStatus(ctx context.Context, _ gen.GetStatusRequestObject) (g
 	if !out.Database.Ok {
 		return out, nil
 	}
+	out.Jobs = s.statusJobs(ctx)
 	edges, err := s.identity.Edges(ctx, "", statusEdges)
 	if err != nil {
 		s.log.WarnContext(ctx, "status: edges unavailable", obs.KeyErr, err)
@@ -124,6 +134,22 @@ func (s *server) GetStatus(ctx context.Context, _ gen.GetStatusRequestObject) (g
 	}
 	out.Edges = &list
 	return out, nil
+}
+
+func (s *server) statusJobs(ctx context.Context) *[]gen.JobStatus {
+	if s.jobs == nil {
+		return nil
+	}
+	counts, err := s.jobs.Counts(ctx)
+	if err != nil {
+		s.log.WarnContext(ctx, "status: jobs unavailable", obs.KeyErr, err)
+		return nil
+	}
+	list := make([]gen.JobStatus, 0, len(counts))
+	for _, c := range counts {
+		list = append(list, gen.JobStatus{Kind: c.Kind, Queued: c.Queued, Dead: c.Dead})
+	}
+	return &list
 }
 
 // statusEdges caps the edges the status endpoint lists.

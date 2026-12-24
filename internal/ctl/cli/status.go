@@ -63,6 +63,7 @@ func statusDetail(st *gen.Status) string {
 		fmt.Fprintf(&b, "Retention      hot %s, archive %s, daily %s, builds %s, summary %s (nothing is pruned before the archive, M9)\n",
 			days(r.HotDays), days(r.ArchiveDays), days(r.DailyDays), days(r.BuildsDays), days(r.SummaryDays))
 	}
+	b.WriteString(jobsLine(st.Jobs))
 	if st.Edges == nil {
 		return b.String()
 	}
@@ -82,6 +83,28 @@ func statusDetail(st *gen.Status) string {
 		fmt.Fprintf(&b, "%-15s%s, %s\n", label, e.Name, seen)
 	}
 	return b.String()
+}
+
+// jobsLine summarizes the background jobs, naming the kinds with dead
+// jobs: those failed for the last time and need an operator.
+func jobsLine(jobs *[]gen.JobStatus) string {
+	if jobs == nil {
+		return ""
+	}
+	var queued, dead int64
+	var failed []string
+	for _, j := range *jobs {
+		queued += j.Queued
+		dead += j.Dead
+		if j.Dead > 0 {
+			failed = append(failed, fmt.Sprintf("%s %d", j.Kind, j.Dead))
+		}
+	}
+	line := fmt.Sprintf("Jobs           %d queued, %d failed", queued, dead)
+	if len(failed) > 0 {
+		line += " (" + strings.Join(failed, ", ") + "; see the control plane's log)"
+	}
+	return line + "\n"
 }
 
 func days(n int64) string {

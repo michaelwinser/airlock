@@ -15,6 +15,7 @@ import (
 	gen "github.com/michaelwinser/airlock/api"
 	"github.com/michaelwinser/airlock/internal/cp/api"
 	"github.com/michaelwinser/airlock/internal/cp/identity/identitytest"
+	"github.com/michaelwinser/airlock/internal/cp/jobs"
 	"github.com/michaelwinser/airlock/internal/shared/secret"
 )
 
@@ -32,6 +33,26 @@ func handler(db api.Database) http.Handler {
 		Version: "v-test", AdminToken: secret.New(token), Database: db, Identity: &identitytest.Fake{},
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
+}
+
+type fakeJobs []jobs.Count
+
+func (f fakeJobs) Counts(context.Context) ([]jobs.Count, error) { return f, nil }
+
+func TestStatusJobs(t *testing.T) {
+	t.Parallel()
+	h := api.Handler(api.Options{
+		Version: "v-test", AdminToken: secret.New(token), Database: fakeDB{version: 9}, Identity: &identitytest.Fake{},
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Jobs: fakeJobs{{Kind: "vuln.sync", Queued: 1, Dead: 2}},
+	})
+	w := do(t, h, http.MethodGet, "/v1/status", "Bearer "+token)
+	var got gen.Status
+	if err := json.NewDecoder(w.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff(&[]gen.JobStatus{{Kind: "vuln.sync", Queued: 1, Dead: 2}}, got.Jobs); diff != "" {
+		t.Errorf("jobs (-want +got):\n%s", diff)
+	}
 }
 
 func handlerWith(ids *identitytest.Fake) http.Handler {

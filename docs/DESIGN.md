@@ -173,6 +173,8 @@ A modular monolith: one binary, internal packages per domain, one Postgres datab
 | `jobs` | Durable Postgres-backed queue (`SELECT … FOR UPDATE SKIP LOCKED`) with retries, scheduling and idempotency keys. No extra infrastructure in v1. |
 | `reports` | Read models for dashboards. Export jobs (CSV/JSONL, later Parquet). |
 
+*As built in M3 (jobs):* `internal/cp/jobs` (migration 0009). A job kind declares its timeout, attempts and backoff (doubling, capped at an hour). A claim is a lease of the longest timeout plus a minute; `attempts` fences it, so a worker whose lease expired cannot complete a job another has claimed again. A keyed job is queued at most once: enqueueing it again refreshes its payload, and if it is running, it runs once more afterwards, so a change mid-run is not missed. Succeeded jobs are deleted (queue rows are work in progress, not facts). A job out of attempts stays as `dead` and is counted in `airlockctl status`; retrying dead jobs is not built yet. Periodic kinds are enqueued by whichever replica wins a transaction-scoped advisory lock on each poll, from `jobs.schedules`. Modules enqueue in their own transaction (`jobs.Queue.Enqueue`).
+
 ### 4.4 airlockctl
 
 A Cobra CLI. Every command is a thin call to the API, rendering with `--output=table|json|csv`. The text dashboards (`airlockctl status`, `top`, `pending`, `project show`, `build show`, `package show`, `vulns`) are the first control-plane UI (FR-9.1). The web UI (FR-9.4) reuses the same API read models.
