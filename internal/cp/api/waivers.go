@@ -111,7 +111,7 @@ func DecisionWebhookEvent(id string, c policy.DecisionChange) ([]byte, error) {
 		from := gen.DecisionChangePreviousState(c.From)
 		d.PreviousState = &from
 	}
-	b, err := json.Marshal(gen.WebhookEvent{Id: id, Type: gen.DecisionChanged, OccurredAt: c.At.UTC(), Decision: &d})
+	b, err := json.Marshal(gen.WebhookEvent{Id: id, Type: gen.WebhookEventTypeDecisionChanged, OccurredAt: c.At.UTC(), Decision: &d})
 	if err != nil {
 		return nil, fmt.Errorf("encode webhook event: %w", err)
 	}

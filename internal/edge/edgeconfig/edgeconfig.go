@@ -8,9 +8,13 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"regexp"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/michaelwinser/airlock/internal/shared/config"
+	"github.com/michaelwinser/airlock/internal/shared/secret"
 )
 
 // Config is airlock-edge's configuration.
@@ -83,6 +87,43 @@ type Admission struct {
 	URL string `yaml:"url"`
 	// Timeout is how long the engine waits for a verdict.
 	Timeout config.Duration `yaml:"timeout"`
+	// Scanners are artifact scanners admission calls, once its own
+	// decision admits a version, with the engine's request (DESIGN §7.6).
+	// Any refusing, failing or timing out refuses the artifact. YAML only.
+	Scanners []Scanner `yaml:"scanners"`
+	// FetchBaseURL is how scanners reach the engine to fetch the artifact
+	// (the engine's scanning.fetch_base_url); empty means engine.url. The
+	// edge never serves the engine's /_internal routes.
+	FetchBaseURL string `yaml:"fetch_base_url"`
+}
+
+// Scanner is a service that speaks the engine's scanner contract.
+type Scanner struct {
+	Name string `yaml:"name"`
+	URL  string `yaml:"url"`
+	// Token, if set, is sent as a bearer token.
+	Token secret.String `yaml:"token"`
+	// Timeout bounds one scan; empty means admission.timeout less 5s. It
+	// must leave admission a second to answer.
+	Timeout config.Duration `yaml:"timeout"`
+	// Ecosystems it scans (cargo, gem, golang, npm, pypi); empty for all.
+	Ecosystems []string `yaml:"ecosystems"`
+}
+
+// ScanTimeout is how long one scan by s may take.
+func (a Admission) ScanTimeout(s Scanner) time.Duration {
+	if s.Timeout > 0 {
+		return s.Timeout.D()
+	}
+	return max(a.Timeout.D()-5*time.Second, a.Timeout.D()/2)
+}
+
+// FetchBase is the scanners' way to the engine.
+func (c Config) FetchBase() string {
+	if c.Admission.FetchBaseURL != "" {
+		return c.Admission.FetchBaseURL
+	}
+	return c.Engine.URL
 }
 
 // ControlPlane is how the edge reaches airlock-cp.
@@ -277,7 +318,41 @@ func (c Config) validatePolicy(bad reporter) {
 	if t := time.Duration(a.Timeout); t < time.Second || t > 5*time.Minute {
 		bad("admission.timeout %s is out of range (1s to 5m)", t)
 	}
+	if a.FetchBaseURL != "" {
+		if u, err := url.Parse(a.FetchBaseURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			bad("admission.fetch_base_url %q must be an http(s) URL", a.FetchBaseURL)
+		}
+	}
+	a.validateScanners(bad)
 }
+
+func (a Admission) validateScanners(bad reporter) {
+	seen := map[string]bool{}
+	for i, sc := range a.Scanners {
+		at := fmt.Sprintf("admission.scanners[%d]", i)
+		if !scannerName.MatchString(sc.Name) || sc.Name == "airlock" {
+			bad("%s.name %q is not lower-case letters, digits and hyphens (and not airlock)", at, sc.Name)
+		}
+		if seen[sc.Name] {
+			bad("%s.name %q is used twice", at, sc.Name)
+		}
+		seen[sc.Name] = true
+		if u, err := url.Parse(sc.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+			bad("%s.url must be an http(s) URL without credentials (use token)", at)
+		}
+		if t := a.ScanTimeout(sc); t <= 0 || t > a.Timeout.D()-time.Second {
+			bad("%s.timeout %s must be positive and at least 1s under admission.timeout (%s)", at, t, a.Timeout.D())
+		}
+		if i := slices.IndexFunc(sc.Ecosystems, func(e string) bool { return !slices.Contains(scanEcosystems, e) }); i >= 0 {
+			bad("%s.ecosystems: %q is not one of %s", at, sc.Ecosystems[i], strings.Join(scanEcosystems, ", "))
+		}
+	}
+}
+
+var (
+	scannerName    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
+	scanEcosystems = []string{"cargo", "gem", "golang", "npm", "pypi"}
+)
 
 func isLoopback(host string) bool {
 	if host == "localhost" {

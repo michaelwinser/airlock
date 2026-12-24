@@ -1,0 +1,33 @@
+# airlock-edge configuration for the fixtures stack (compose.fixtures.yaml):
+# edge.yaml, kept in step with it, plus the fixture scanner. Keys are
+# documented in docs/configuration.md.
+listen: ":8443"
+admin_listen: ":9090" # Inside the container; compose publishes it on host loopback only.
+tls:
+  cert_file: /etc/airlock/tls/tls.crt
+  key_file: /etc/airlock/tls/tls.key
+engine:
+  url: http://engine:8080
+  access_log: /var/lib/engine/access.jsonl # The engine's data volume, mounted read-only.
+  config_path: /run/engine/engine.yaml     # Shared with the engine (the engineconf volume).
+  control_socket: /run/engine/control.sock
+admission:
+  listen: ":9091"                          # The engine calls it across the compose network.
+  url: http://edge:9091/_airlock/admission
+  # The fixture scanner (test/fixtureregistry/scanner.go) refuses packages
+  # named *-mal-* and the EICAR test signature; it fetches each artifact
+  # from the engine (fetch_base_url defaults to engine.url).
+  scanners:
+    - name: fixture-scanner
+      url: http://fixtureregistry:8081/scan
+control_plane:
+  url: https://cp:8444
+  token_file: /run/airlock/edge-token # Written by the edge-enroll service.
+  ca_file: /etc/airlock/tls/ca.crt
+  snapshot_public_key_file: /etc/airlock/tls/snapshot-signing.pub # Made by make certs, beside the control plane's private key.
+spool:
+  dir: /var/lib/airlock/spool
+identity:
+  allow_anonymous: false
+request_log:
+  path: /var/log/airlock/requests.jsonl

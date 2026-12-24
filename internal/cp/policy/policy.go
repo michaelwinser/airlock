@@ -280,6 +280,8 @@ type Why struct {
 	// Exempt is what approvers and waivers in force say about the version:
 	// an approval, or a waiver of an age rule, lifts its cooldown.
 	Exempt rules.Exemption
+	// Scans are scanners' verdicts on its artifact, newest first (M7).
+	Scans []ScanVerdict
 }
 
 // DryRun is what applying a candidate policy would change: every catalog

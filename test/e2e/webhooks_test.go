@@ -48,7 +48,7 @@ func TestDecisionChangedSigned(t *testing.T) {
 	waitFor(t, "the decision.changed webhook", func() bool {
 		for _, r := range webhooks(t) {
 			var e gen.WebhookEvent
-			if json.Unmarshal(r.Body, &e) == nil && e.Type == gen.DecisionChanged && e.Decision != nil && e.Decision.Purl == purl {
+			if json.Unmarshal(r.Body, &e) == nil && e.Type == gen.WebhookEventTypeDecisionChanged && e.Decision != nil && e.Decision.Purl == purl {
 				got = e.Decision
 				return true
 			}

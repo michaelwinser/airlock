@@ -47,6 +47,9 @@ func (s *Store) Why(ctx context.Context, purl string) (policy.Why, error) {
 		return policy.Why{}, err
 	}
 	w.Exempt = ex[id]
+	if w.Scans, err = s.ScanVerdicts(ctx, purl); err != nil {
+		return policy.Why{}, err
+	}
 	return w, nil
 }
 

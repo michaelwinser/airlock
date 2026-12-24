@@ -41,6 +41,7 @@ wants it, as a delivery of its own with its own retries.
 | `waiver.expiring` | It expires within 7 days. Once per waiver. |
 | `waiver.expired` | It expired: the versions it covered are decided again, as the policy says. |
 | `decision.changed` | A version's effective state changed (`allowed`, `pending`, `denied`): a policy was applied or deleted, an advisory changed, an approval or waiver took effect or ended. Also sent for a first decision that is not `allowed`. Not sent for a first `allowed` decision, or when only the monitor-mode (shadow) state changed. Applying a policy can send one per version it changes. |
+| `scan.verdict` | An artifact scanner gave a verdict on an artifact admission had it scan (DESIGN §7.6): `pass`, `fail` (it refused the artifact) or `error` (no usable answer; the artifact was refused, failing closed). One per scanner per scan; a refused artifact is not cached, so each fetch of it is scanned, and sends one, again. |
 
 A finding is one vulnerability, however many advisories report it (docs/api.md,
 "Vulnerabilities"): a second advisory with the same CVE adds to the finding's
@@ -113,6 +114,27 @@ Approve or deny it with `airlockctl approve|deny <purl> --as <name>`, or
 ```
 
 `airlockctl why <purl>` says the rest: the evidence, and the history.
+
+A scan event carries `scan`, the API's `ScanVerdict`:
+
+```json
+{
+  "id": "evt_01KD…",
+  "type": "scan.verdict",
+  "occurred_at": "2026-12-24T12:00:11Z",
+  "scan": {
+    "id": "01KD…",
+    "purl": "pkg:npm/left-pad@1.3.1",
+    "scanner": "clamav",
+    "outcome": "fail",
+    "reason": "Eicar-Test-Signature FOUND",
+    "findings": [{"severity": "critical", "title": "Eicar-Test-Signature"}],
+    "filename": "left-pad-1.3.1.tgz",
+    "edge_id": "01KC…",
+    "at": "2026-12-24T12:00:11Z"
+  }
+}
+```
 
 ## Delivery
 

@@ -19,6 +19,7 @@ import (
 	"github.com/michaelwinser/airlock/internal/cp/catalog"
 	"github.com/michaelwinser/airlock/internal/cp/identity/identitytest"
 	"github.com/michaelwinser/airlock/internal/cp/ledger"
+	"github.com/michaelwinser/airlock/internal/cp/policy"
 	shared "github.com/michaelwinser/airlock/internal/shared/identity"
 	"github.com/michaelwinser/airlock/internal/shared/secret"
 )
@@ -298,5 +299,70 @@ func TestBuildEvents(t *testing.T) {
 	if len(led.declared) != 1 || len(led.declared[0].Components) != 1 || led.declared[0].Components[0].Scope != "runtime" ||
 		led.declared[0].Parts != 1 || len(led.events) != 0 {
 		t.Errorf("ledger got declared %+v, events %+v", led.declared, led.events)
+	}
+}
+
+type fakeScans struct {
+	mu   sync.Mutex
+	got  []policy.ScanVerdict
+	seen map[string]bool
+}
+
+func (f *fakeScans) RecordScanVerdicts(_ context.Context, vs []policy.ScanVerdict) (int, int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, v := range vs {
+		if f.seen[v.ID] {
+			continue
+		}
+		if f.seen == nil {
+			f.seen = map[string]bool{}
+		}
+		f.seen[v.ID] = true
+		f.got = append(f.got, v)
+		n++
+	}
+	return n, len(vs) - n, nil
+}
+
+func (f *fakeScans) ScanVerdicts(context.Context, string) ([]policy.ScanVerdict, error) {
+	return nil, nil
+}
+
+// TestScanVerdictEvents: scan.verdict events are recorded as the sending
+// edge's evidence; malformed ones are rejected per event.
+func TestScanVerdictEvents(t *testing.T) {
+	t.Parallel()
+	ids := &identitytest.Fake{Now: t0}
+	edge, _ := ids.CreateEdge(t.Context(), "admin", "edge-us-1")
+	tok, _ := ids.IssueEdgeToken(t.Context(), "admin", "edge-us-1")
+	scans := &fakeScans{}
+	h := api.Handler(api.Options{
+		Version: "v-test", AdminToken: secret.New(token), Database: fakeDB{version: 5}, Identity: ids, Ledger: &fakeLedger{}, Scans: scans,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	const common = `"type":"scan.verdict","at":"2026-12-23T12:00:00Z","ecosystem":"npm","kind":"artifact","purl":"pkg:npm/mal","version":"1.0.0",` +
+		`"filename":"mal-1.0.0.tgz","status":403,"cache":"miss","bytes":10,"duration_ms":40,"scanner":"clamav"`
+	fail := `{"id":"01JFAKE0000000000000000031",` + common + `,"outcome":"fail","reason":"Eicar FOUND","findings":[{"severity":"critical","title":"Eicar"}]}`
+	badOutcome := `{"id":"01JFAKE0000000000000000032",` + common + `,"outcome":"maybe"}`
+	noScanner := `{"id":"01JFAKE0000000000000000033",` + strings.Replace(common, `,"scanner":"clamav"`, "", 1) + `,"outcome":"pass"}`
+	body := `{"schema":"airlock.events/v1","batch_id":"b","events":[` + fail + "," + badOutcome + "," + noScanner + "," + fail + `]}`
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/dataplane/events", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+tok.Secret.Reveal())
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	got := decode[gen.IngestResult](t, w, 200)
+	if got.Accepted != 1 || got.Duplicates != 1 || len(got.Rejected) != 2 {
+		t.Errorf("result %+v", got)
+	}
+	if len(scans.got) != 1 {
+		t.Fatalf("recorded %+v", scans.got)
+	}
+	v := scans.got[0]
+	if v.PURL != "pkg:npm/mal@1.0.0" || v.Scanner != "clamav" || v.Outcome != policy.ScanFail || v.Reason != "Eicar FOUND" ||
+		v.EdgeID != edge.ID || len(v.Findings) != 1 || v.Findings[0].Title != "Eicar" || v.Filename != "mal-1.0.0.tgz" {
+		t.Errorf("verdict %+v (edge %s)", v, edge.ID)
 	}
 }
