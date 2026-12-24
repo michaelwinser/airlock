@@ -87,13 +87,13 @@ func newSBOMBuild(env Env) *cobra.Command {
 
 func newSBOMProject(env Env) *cobra.Command {
 	var (
-		f            sbomFlags
-		since, until string
+		f                    sbomFlags
+		since, until, branch string
 	)
 	cmd := &cobra.Command{
 		Use:     "project <project>",
-		Short:   "Export the SBOM of a project: every version it fetched on some days (default the last 30)",
-		Example: "  airlockctl sbom project team-a/payments-api --since 2026-12-01",
+		Short:   "Export the SBOM of a project: every version it fetched on some days (default the last 30), or its newest build on a branch",
+		Example: "  airlockctl sbom project team-a/payments-api --since 2026-12-01\n  airlockctl sbom project team-a/payments-api --branch main",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := f.check(); err != nil {
@@ -101,6 +101,9 @@ func newSBOMProject(env Env) *cobra.Command {
 			}
 			format := gen.GetProjectSbomParamsFormat(f.format)
 			params := gen.GetProjectSbomParams{Format: &format}
+			if branch != "" {
+				params.Branch = &branch
+			}
 			for _, d := range []struct {
 				flag, v string
 				to      **openapi_types.Date
@@ -128,5 +131,8 @@ func newSBOMProject(env Env) *cobra.Command {
 	f.register(cmd)
 	cmd.Flags().StringVar(&since, "since", "", "the first day, YYYY-MM-DD (default 30 days before --until)")
 	cmd.Flags().StringVar(&until, "until", "", "the last day, YYYY-MM-DD (default today)")
+	cmd.Flags().StringVar(&branch, "branch", "", "instead of days, the newest build on this branch (as airlockctl ci begin reported it)")
+	cmd.MarkFlagsMutuallyExclusive("branch", "since")
+	cmd.MarkFlagsMutuallyExclusive("branch", "until")
 	return cmd
 }

@@ -136,7 +136,9 @@ an SBOM (DESIGN §6.7): `?format=cyclonedx`
 `?format=spdx` (SPDX 2.3 JSON, `application/spdx+json`). A build's lists
 every version the build fetched or declared (docs/ci.md); a project's, every version it fetched on
 the days (UTC) from `since` to `until` (`YYYY-MM-DD`; default the 30 days
-up to today). The document's component is the project (and the build's
+up to today). `?branch=main` instead gives the SBOM of the project's newest
+build on that branch, as `airlockctl ci begin` reported it (`airlockctl sbom
+project --branch`). The document's component is the project (and the build's
 name as its version). Each component has a package URL and these
 annotations, CycloneDX properties or SPDX package annotations
 (`name=value`, type `OTHER`):
