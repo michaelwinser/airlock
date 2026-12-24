@@ -3,8 +3,9 @@ package vuln
 import (
 	"strings"
 
-	"github.com/git-pkgs/vers"
 	"github.com/git-pkgs/vulns"
+
+	"github.com/michaelwinser/airlock/internal/shared/affected"
 )
 
 // Affects reports whether the advisory affects one version of a package,
@@ -27,81 +28,30 @@ func (a Advisory) Affects(pkg, version string) bool {
 			continue
 		}
 		scheme, _ := EcosystemByOSV(af.Package.Ecosystem)
-		if affectedVersion(af, scheme.PURLType, version) {
+		if Package(af).Affects(scheme.PURLType, version) {
 			return true
 		}
 	}
 	return false
 }
 
-func affectedVersion(af vulns.Affected, scheme, version string) bool {
-	v := comparable(scheme, version)
-	for _, listed := range af.Versions {
-		if compare(scheme, v, comparable(scheme, listed)) == 0 {
-			return true
-		}
-	}
+// Package is what the advisory says of one package in its OSV record, in
+// the form internal/shared/affected evaluates: listed versions and the
+// SEMVER and ECOSYSTEM ranges. GIT ranges, which name commits, are left
+// out: the catalog holds released versions.
+func Package(af vulns.Affected) affected.Package {
+	p := affected.Package{Versions: af.Versions}
 	for _, r := range af.Ranges {
-		if (r.Type == "SEMVER" || r.Type == "ECOSYSTEM") && inRange(r.Events, scheme, v) {
-			return true
-		}
-	}
-	return false
-}
-
-// inRange reports whether some introduced event at or before v opens an
-// interval that no fixed event at or before v, and no last_affected event
-// before v, closes again. The events need not be sorted.
-func inRange(events []vulns.Event, scheme, v string) bool {
-	for _, start := range events {
-		if start.Introduced == "" {
+		if r.Type != "SEMVER" && r.Type != "ECOSYSTEM" {
 			continue
 		}
-		intro := comparable(scheme, start.Introduced)
-		if start.Introduced != "0" && compare(scheme, intro, v) > 0 {
-			continue
+		events := make([]affected.Event, 0, len(r.Events))
+		for _, e := range r.Events {
+			events = append(events, affected.Event{Introduced: e.Introduced, Fixed: e.Fixed, LastAffected: e.LastAffected})
 		}
-		if !closed(events, scheme, start.Introduced, intro, v) {
-			return true
-		}
+		p.Ranges = append(p.Ranges, events)
 	}
-	return false
-}
-
-func closed(events []vulns.Event, scheme, rawIntro, intro, v string) bool {
-	after := func(x string) bool { return rawIntro == "0" || compare(scheme, x, intro) >= 0 }
-	for _, e := range events {
-		if e.Fixed != "" {
-			f := comparable(scheme, e.Fixed)
-			if after(f) && compare(scheme, f, v) <= 0 {
-				return true
-			}
-		}
-		if e.LastAffected != "" {
-			l := comparable(scheme, e.LastAffected)
-			if after(l) && compare(scheme, l, v) < 0 {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// comparable puts a version in the form vers compares for the scheme. Go
-// versions carry a "v" in the catalog and none in OSV; both are compared
-// without it, as semver.
-func comparable(scheme, version string) string {
-	if scheme == "golang" {
-		return strings.TrimPrefix(version, "v")
-	}
-	return version
-}
-
-func compare(scheme, a, b string) int {
-	if scheme == "golang" {
-		scheme = "semver"
-	}
-	return vers.CompareWithScheme(a, b, scheme)
+	return p
 }
 
 // FixedIn returns the lowest version that the advisory says fixes it for
@@ -114,7 +64,7 @@ func (a Advisory) FixedIn(pkg, version string) string {
 			continue
 		}
 		scheme, _ := EcosystemByOSV(af.Package.Ecosystem)
-		best = lowestFixAbove(af, scheme.PURLType, comparable(scheme.PURLType, version), best)
+		best = lowestFixAbove(af, scheme.PURLType, affected.Comparable(scheme.PURLType, version), best)
 	}
 	if best != "" && strings.HasPrefix(pkg, "pkg:golang/") && !strings.HasPrefix(best, "v") {
 		best = "v" + best // As Go writes it.
@@ -132,8 +82,8 @@ func lowestFixAbove(af vulns.Affected, scheme, v, best string) string {
 			if e.Fixed == "" {
 				continue
 			}
-			f := comparable(scheme, e.Fixed)
-			if compare(scheme, f, v) > 0 && (best == "" || compare(scheme, f, comparable(scheme, best)) < 0) {
+			f := affected.Comparable(scheme, e.Fixed)
+			if affected.Compare(scheme, f, v) > 0 && (best == "" || affected.Compare(scheme, f, affected.Comparable(scheme, best)) < 0) {
 				best = e.Fixed
 			}
 		}

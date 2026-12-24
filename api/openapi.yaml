@@ -377,11 +377,19 @@ paths:
       operationId: getSnapshot
       summary: The signed snapshot (edges only)
       description: >-
-        The current snapshot in its signed envelope (DESIGN §8.2). Edges poll
-        it with If-None-Match set to the ETag they hold, and verify the
-        signature with the control plane's public key.
+        The current snapshot in its signed envelope (DESIGN §8.2, §7.4). Edges
+        poll it with If-None-Match set to the ETag they hold, and verify the
+        signature with the control plane's public key. An edge that reads
+        airlock.snapshot/v2 asks for it with schema; without it, the
+        snapshot is v1 (identity only), as edges from before M4 expect. Both
+        forms of a revision have the same revision number and different
+        ETags.
       tags: [dataplane]
       parameters:
+        - name: schema
+          in: query
+          description: The snapshot schema the edge reads, airlock.snapshot/v2. Anything else is served v1.
+          schema: { type: string }
         - name: If-None-Match
           in: header
           description: The ETag of the snapshot the edge holds.
@@ -391,7 +399,7 @@ paths:
           description: The snapshot.
           headers:
             ETag:
-              description: The revision, quoted.
+              description: The revision, quoted, with "-v1" for the v1 form.
               schema: { type: string }
           content:
             application/json:
@@ -401,6 +409,30 @@ paths:
           headers:
             ETag:
               schema: { type: string }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/dataplane/snapshot/parts/{digest}:
+    get:
+      operationId: getSnapshotPart
+      summary: A part of the snapshot (edges only)
+      description: >-
+        A piece of the snapshot served on its own, named by the SHA-256 the
+        signed snapshot gives for it, such as the advisory index
+        (airlock.advisories/v1). The body is JSON, gzip-compressed
+        (Content-Encoding gzip); the edge checks its digest. Only the newest
+        few parts are kept.
+      tags: [dataplane]
+      parameters:
+        - name: digest
+          in: path
+          required: true
+          description: The hex SHA-256 of the part's JSON.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The part.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
         default: { $ref: "#/components/responses/Problem" }
   /v1/dataplane/events:
     post:

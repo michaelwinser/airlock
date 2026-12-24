@@ -22,23 +22,115 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"time"
+
+	"github.com/michaelwinser/airlock/internal/shared/affected"
+	"github.com/michaelwinser/airlock/internal/shared/rules"
 )
 
-// Schema names this version of the snapshot.
-const Schema = "airlock.snapshot/v1"
+// Schemas: the snapshot's versions. The control plane serves v2 to edges
+// that ask for it and v1 to the rest; edges read both (N-1 skew,
+// ARCH-API-4, DESIGN §7.4).
+const (
+	SchemaV1 = "airlock.snapshot/v1"
+	SchemaV2 = "airlock.snapshot/v2"
+	Schema   = SchemaV2 // the current version
+)
 
 // ModeAsserted is the identity mode of stage 1: clients name their
 // project, unverified (DESIGN §5).
 const ModeAsserted = "asserted"
 
-// Snapshot is what an edge decides by. Fields are only ever added
-// (ARCH-API-4): edges ignore fields they do not know.
+// Snapshot is what an edge decides by. Within a schema version, fields
+// are only ever added (ARCH-API-4): edges ignore fields they do not know.
+// A v1 snapshot has only the identity part.
 type Snapshot struct {
 	Schema   string    `json:"schema"`
 	Revision int64     `json:"revision"`
 	IssuedAt time.Time `json:"issued_at"`
 	Identity Identity  `json:"identity"`
+
+	// From v2. Policy is nil when no policy is in force: then nothing is
+	// refused by policy.
+	Policy     *Policy    `json:"policy,omitempty"`
+	Decisions  *Decisions `json:"decisions,omitempty"`
+	Cooldown   *Cooldown  `json:"cooldown,omitempty"`
+	Advisories *PartRef   `json:"advisories,omitempty"` // the advisory index (AdvisoryIndex), fetched separately
+}
+
+// Policy is the compiled policy in force: every policy document's rules,
+// and the fail mode (closed if any document says so).
+type Policy struct {
+	FailMode string       `json:"fail_mode"` // closed or open
+	Rules    []rules.Rule `json:"rules"`
+}
+
+// Decisions are the decisions edges enforce.
+type Decisions struct {
+	Denied []Denied `json:"denied"` // sorted by PURL
+}
+
+// Denied is a version the policy module denied.
+type Denied struct {
+	PURL   string `json:"purl"` // versioned package URL
+	ID     string `json:"id"`   // decision ID
+	Reason string `json:"reason"`
+}
+
+// Cooldown is the minimum age of new versions, per ecosystem (package URL
+// type), from the enforce age rules in force.
+type Cooldown struct {
+	Ecosystems map[string]rules.Duration `json:"ecosystems"`
+}
+
+// PartRef names a part of the snapshot served on its own, by the SHA-256
+// of its JSON, so an edge fetches it only when it changes, and verifies
+// it against this signed digest.
+type PartRef struct {
+	Digest string `json:"digest"` // hex SHA-256 of the part's JSON
+	Size   int64  `json:"size"`   // bytes of JSON
+}
+
+// AdvisorySchema names the advisory index's version.
+const AdvisorySchema = "airlock.advisories/v1"
+
+// AdvisoryIndex is every advisory that is not withdrawn for the
+// ecosystems policy covers, by versionless package URL, with what each
+// says of that package: admission matches it against versions the control
+// plane has not seen.
+type AdvisoryIndex struct {
+	Schema   string                       `json:"schema"`
+	Packages map[string][]IndexedAdvisory `json:"packages"`
+}
+
+// IndexedAdvisory is one advisory of one package.
+type IndexedAdvisory struct {
+	ID       string   `json:"id"`
+	Aliases  []string `json:"aliases,omitempty"`
+	Severity string   `json:"severity"`
+	CVSS     float64  `json:"cvss,omitempty"`
+	affected.Package
+}
+
+// Advisories returns the advisories in the index that affect a version,
+// as rules see them.
+func (x *AdvisoryIndex) Advisories(pkg, version string) []rules.Advisory {
+	if x == nil {
+		return nil
+	}
+	scheme, _, _ := strings.Cut(strings.TrimPrefix(pkg, "pkg:"), "/")
+	var out []rules.Advisory
+	for _, a := range x.Packages[pkg] {
+		if a.Affects(scheme, version) {
+			aliases := a.Aliases
+			if aliases == nil {
+				aliases = []string{}
+			}
+			out = append(out, rules.Advisory{ID: a.ID, Aliases: aliases, Severity: a.Severity, CVSS: a.CVSS})
+		}
+	}
+	return out
 }
 
 // Identity is the identity part of a snapshot (DESIGN §5).
@@ -116,8 +208,14 @@ func Open(envelope []byte, pub ed25519.PublicKey) (Snapshot, error) {
 	if err := json.Unmarshal(env.Snapshot, &s); err != nil {
 		return Snapshot{}, fmt.Errorf("%w: %w", ErrMalformed, err)
 	}
-	if s.Schema != Schema {
-		return Snapshot{}, fmt.Errorf("%w: %q (this edge reads %s)", ErrSchema, s.Schema, Schema)
+	if s.Schema != SchemaV1 && s.Schema != SchemaV2 {
+		return Snapshot{}, fmt.Errorf("%w: %q (this edge reads %s and %s)", ErrSchema, s.Schema, SchemaV1, SchemaV2)
+	}
+	if s.Schema == SchemaV1 { // Whatever else it carries, v1 has no policy.
+		s.Policy, s.Decisions, s.Cooldown, s.Advisories = nil, nil, nil, nil
+	}
+	if s.Decisions != nil && !slices.IsSortedFunc(s.Decisions.Denied, func(a, b Denied) int { return strings.Compare(a.PURL, b.PURL) }) {
+		return Snapshot{}, fmt.Errorf("%w: denied decisions are not sorted", ErrMalformed)
 	}
 	if !slices.IsSorted(s.Identity.RegisteredProjects) {
 		return Snapshot{}, fmt.Errorf("%w: registered projects are not sorted", ErrMalformed)
@@ -191,4 +289,22 @@ func readPEM(path, typ string) ([]byte, error) {
 		return nil, fmt.Errorf("read %s: no PEM %q block", path, typ)
 	}
 	return block.Bytes, nil
+}
+
+// Denial returns the denied decision on a versioned package URL, if any.
+func (d *Decisions) Denial(purl string) (Denied, bool) {
+	if d == nil {
+		return Denied{}, false
+	}
+	i, ok := slices.BinarySearchFunc(d.Denied, purl, func(e Denied, p string) int { return strings.Compare(e.PURL, p) })
+	if !ok {
+		return Denied{}, false
+	}
+	return d.Denied[i], true
+}
+
+// V1 returns the snapshot as a v1 snapshot: its identity part, for edges
+// from before M4.
+func (s Snapshot) V1() Snapshot {
+	return Snapshot{Schema: SchemaV1, Revision: s.Revision, IssuedAt: s.IssuedAt, Identity: s.Identity}
 }

@@ -117,8 +117,19 @@ revision is issued only when the content changes: a project registered, a
 setting changed, or the signing key replaced. The body is
 `{"snapshot": {…}, "key_id": "…", "signature": "ed25519:…"}`, where the
 signature covers the exact bytes of `snapshot`; verify before parsing
-(`internal/shared/snapshot`). In M2 the snapshot carries the identity mode,
+(`internal/shared/snapshot`). The snapshot carries the identity mode,
 `require_registered_project` and the sorted registered project paths.
+
+From M4 an edge asks for `?schema=airlock.snapshot/v2`, which adds the
+policy in force (its rules and fail mode), the denied decisions with the
+reason a client is shown, the cooldown per ecosystem, and the digest of the
+advisory index (DESIGN §7.4). Without the parameter the snapshot is v1,
+identity only, for edges from before M4. Both forms of a revision share its
+number; the v1 ETag ends in `-v1`. A new revision is also issued when a
+policy, a denied decision or the advisory index changes.
+`GET /v1/dataplane/snapshot/parts/{digest}` (edge tokens only) returns a
+part by the SHA-256 the snapshot names: gzip-compressed JSON, immutable,
+which the edge checks against the digest. Only the newest few are kept.
 
 Edges call `POST /v1/dataplane/events` with their edge token
 (`airlockctl edge token`). The body's `schema` must be
@@ -138,7 +149,7 @@ page. `limit` is 1 to 500 (default 100). Cursors are opaque (ARCH-API-8).
 
 IDs are ULIDs with a type prefix (ARCH-DATA-6): `prj_` for projects,
 `bld_` for builds, `edg_` for edges, `tok_` for tokens, `anm_` for
-anomalies and `fnd_` for findings. Wherever an endpoint takes a
+anomalies, `d_` for decisions and `fnd_` for findings. Wherever an endpoint takes a
 project, it also takes the project's path, with `/` written as `%2F`; an
 edge is named by its name.
 

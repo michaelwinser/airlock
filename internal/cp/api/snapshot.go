@@ -7,15 +7,24 @@ import (
 	"strings"
 
 	gen "github.com/michaelwinser/airlock/api"
+	"github.com/michaelwinser/airlock/internal/shared/snapshot"
 )
 
 // GetSnapshot implements gen.StrictServerInterface.
 func (s *server) GetSnapshot(ctx context.Context, req gen.GetSnapshotRequestObject) (gen.GetSnapshotResponseObject, error) {
-	signed, err := s.policy.Snapshot(ctx)
+	schema := ""
+	if req.Params.Schema != nil {
+		schema = *req.Params.Schema
+	}
+	signed, err := s.policy.Snapshot(ctx, schema)
 	if err != nil {
 		return nil, err //nolint:wrapcheck // Mapped to a problem by classify.
 	}
-	etag := `"` + strconv.FormatInt(signed.Revision, 10) + `"`
+	tag := strconv.FormatInt(signed.Revision, 10)
+	if signed.Schema != snapshot.SchemaV2 {
+		tag += "-v1" // The forms of one revision differ, so their ETags must.
+	}
+	etag := `"` + tag + `"`
 	if req.Params.IfNoneMatch != nil && matches(*req.Params.IfNoneMatch, etag) {
 		return snapshotResponse{etag: etag}, nil
 	}
@@ -50,5 +59,27 @@ func (r snapshotResponse) VisitGetSnapshotResponse(w http.ResponseWriter) error 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_, err := w.Write(r.envelope)
+	return err //nolint:wrapcheck // The client went away; nothing to add.
+}
+
+// GetSnapshotPart implements gen.StrictServerInterface.
+func (s *server) GetSnapshotPart(ctx context.Context, req gen.GetSnapshotPartRequestObject) (gen.GetSnapshotPartResponseObject, error) {
+	gz, err := s.policy.Part(ctx, req.Digest)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Mapped to a problem by classify.
+	}
+	return partResponse(gz), nil
+}
+
+// partResponse sends a part as stored: gzip-compressed JSON. Parts are
+// addressed by digest, so they never change and may be cached.
+type partResponse []byte
+
+func (r partResponse) VisitGetSnapshotPartResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Encoding", "gzip")
+	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	w.WriteHeader(http.StatusOK)
+	_, err := w.Write(r)
 	return err //nolint:wrapcheck // The client went away; nothing to add.
 }

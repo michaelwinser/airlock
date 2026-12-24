@@ -12,14 +12,16 @@ import (
 )
 
 const insertSnapshot = `-- name: InsertSnapshot :exec
-INSERT INTO policy.snapshots (revision, issued_at, digest, envelope) VALUES ($1, $2, $3, $4)
+INSERT INTO policy.snapshots (revision, issued_at, digest, envelope, envelope_v1, decision_seq) VALUES ($1, $2, $3, $4, $5, $6)
 `
 
 type InsertSnapshotParams struct {
-	Revision int64
-	IssuedAt pgtype.Timestamptz
-	Digest   []byte
-	Envelope []byte
+	Revision    int64
+	IssuedAt    pgtype.Timestamptz
+	Digest      []byte
+	Envelope    []byte
+	EnvelopeV1  []byte
+	DecisionSeq pgtype.Int8
 }
 
 func (q *Queries) InsertSnapshot(ctx context.Context, arg InsertSnapshotParams) error {
@@ -28,12 +30,14 @@ func (q *Queries) InsertSnapshot(ctx context.Context, arg InsertSnapshotParams) 
 		arg.IssuedAt,
 		arg.Digest,
 		arg.Envelope,
+		arg.EnvelopeV1,
+		arg.DecisionSeq,
 	)
 	return err
 }
 
 const latestSnapshot = `-- name: LatestSnapshot :one
-SELECT revision, issued_at, digest, envelope FROM policy.snapshots ORDER BY revision DESC LIMIT 1
+SELECT revision, issued_at, digest, envelope, envelope_v1, decision_seq FROM policy.snapshots ORDER BY revision DESC LIMIT 1
 `
 
 func (q *Queries) LatestSnapshot(ctx context.Context) (PolicySnapshot, error) {
@@ -44,6 +48,8 @@ func (q *Queries) LatestSnapshot(ctx context.Context) (PolicySnapshot, error) {
 		&i.IssuedAt,
 		&i.Digest,
 		&i.Envelope,
+		&i.EnvelopeV1,
+		&i.DecisionSeq,
 	)
 	return i, err
 }

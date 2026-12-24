@@ -46,3 +46,9 @@ ON CONFLICT (ecosystem) DO UPDATE SET attempted_at = EXCLUDED.attempted_at, last
 
 -- name: AdvisoryCount :one
 SELECT count(*)::bigint FROM vuln.advisories;
+
+-- name: LiveAdvisoriesAfter :many
+-- Advisories not withdrawn, a page at a time in ID order: the snapshot's
+-- advisory index.
+SELECT id, aliases, severity, cvss_score, doc FROM vuln.advisories
+WHERE withdrawn IS NULL AND id > @after::text ORDER BY id LIMIT @lim;

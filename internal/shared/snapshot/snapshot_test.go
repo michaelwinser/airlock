@@ -12,6 +12,8 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/michaelwinser/airlock/internal/shared/affected"
+	"github.com/michaelwinser/airlock/internal/shared/rules"
 	"github.com/michaelwinser/airlock/internal/shared/snapshot"
 )
 
@@ -74,7 +76,7 @@ func TestOpenRejects(t *testing.T) {
 	unsorted.Identity.RegisteredProjects = []string{"z", "a"}
 	unsortedEnv, _ := snapshot.Sign(unsorted, k)
 	future := sample()
-	future.Schema = "airlock.snapshot/v2"
+	future.Schema = "airlock.snapshot/v3"
 	futureEnv, _ := snapshot.Sign(future, k)
 
 	for name, tc := range map[string]struct {
@@ -147,8 +149,88 @@ func FuzzOpen(f *testing.F) {
 	f.Add([]byte(`{"snapshot":{},"key_id":"","signature":"ed25519:"}`))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		s, err := snapshot.Open(b, pub(k))
-		if err == nil && s.Schema != snapshot.Schema {
+		if err == nil && s.Schema != snapshot.SchemaV1 && s.Schema != snapshot.SchemaV2 {
 			t.Errorf("opened a snapshot of schema %q", s.Schema)
 		}
 	})
+}
+
+func v2sample() snapshot.Snapshot {
+	s := sample()
+	s.Policy = &snapshot.Policy{FailMode: "closed", Rules: []rules.Rule{{ID: "p/r", Effect: "deny", Mode: "enforce", Stages: []string{"admission"}}}}
+	s.Decisions = &snapshot.Decisions{Denied: []snapshot.Denied{
+		{PURL: "pkg:npm/a@1.0.0", ID: "d_1", Reason: "r1"}, {PURL: "pkg:npm/b@2.0.0", ID: "d_2", Reason: "r2"},
+	}}
+	s.Cooldown = &snapshot.Cooldown{Ecosystems: map[string]rules.Duration{"npm": rules.Duration(72 * time.Hour)}}
+	s.Advisories = &snapshot.PartRef{Digest: "ab", Size: 2}
+	return s
+}
+
+func TestV2(t *testing.T) {
+	t.Parallel()
+	k := key(t, 1)
+	env, err := snapshot.Sign(v2sample(), k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := snapshot.Open(env, pub(k))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := cmp.Diff(v2sample(), got); d != "" {
+		t.Errorf("v2 round trip (-want +got):\n%s", d)
+	}
+	if d, ok := got.Decisions.Denial("pkg:npm/b@2.0.0"); !ok || d.ID != "d_2" {
+		t.Errorf("Denial(b) = %+v, %v", d, ok)
+	}
+	if _, ok := got.Decisions.Denial("pkg:npm/c@1.0.0"); ok {
+		t.Error("Denial(c) found")
+	}
+	if _, ok := (*snapshot.Decisions)(nil).Denial("x"); ok {
+		t.Error("nil Decisions found a denial")
+	}
+
+	// A v1 snapshot is the identity part only, whatever it carries.
+	v1 := v2sample().V1()
+	if v1.Schema != snapshot.SchemaV1 || v1.Policy != nil || v1.Revision != 7 || len(v1.Identity.RegisteredProjects) != 2 {
+		t.Errorf("V1() = %+v", v1)
+	}
+	odd := v2sample()
+	odd.Schema = snapshot.SchemaV1
+	env, _ = snapshot.Sign(odd, k)
+	if got, err := snapshot.Open(env, pub(k)); err != nil || got.Policy != nil || got.Decisions != nil {
+		t.Errorf("v1 with policy fields: %+v, %v; want them dropped", got, err)
+	}
+
+	unsorted := v2sample()
+	unsorted.Decisions.Denied[0], unsorted.Decisions.Denied[1] = unsorted.Decisions.Denied[1], unsorted.Decisions.Denied[0]
+	env, _ = snapshot.Sign(unsorted, k)
+	if _, err := snapshot.Open(env, pub(k)); !errors.Is(err, snapshot.ErrMalformed) {
+		t.Errorf("unsorted denials: %v; want ErrMalformed", err)
+	}
+}
+
+func TestAdvisoryIndex(t *testing.T) {
+	t.Parallel()
+	x := &snapshot.AdvisoryIndex{Schema: snapshot.AdvisorySchema, Packages: map[string][]snapshot.IndexedAdvisory{
+		"pkg:npm/evil": {{ID: "MAL-1", Severity: "critical", Package: affected.Package{Ranges: [][]affected.Event{{{Introduced: "0"}}}}}},
+		"pkg:golang/example.com/m": {{
+			ID: "GO-1", Aliases: []string{"CVE-1"}, Severity: "high", CVSS: 7.5,
+			Package: affected.Package{Ranges: [][]affected.Event{{{Introduced: "1.2.0"}, {Fixed: "1.3.0"}}}},
+		}},
+	}}
+	if got := x.Advisories("pkg:npm/evil", "9.9.9"); len(got) != 1 || got[0].ID != "MAL-1" || got[0].Aliases == nil {
+		t.Errorf("evil: %+v", got)
+	}
+	for v, n := range map[string]int{"v1.1.9": 0, "v1.2.0": 1, "v1.2.9": 1, "v1.3.0": 0} {
+		if got := x.Advisories("pkg:golang/example.com/m", v); len(got) != n {
+			t.Errorf("go %s: %+v; want %d", v, got, n)
+		}
+	}
+	if got := x.Advisories("pkg:npm/fine", "1.0.0"); got != nil {
+		t.Errorf("fine: %+v", got)
+	}
+	if got := (*snapshot.AdvisoryIndex)(nil).Advisories("pkg:npm/evil", "1"); got != nil {
+		t.Errorf("nil index: %+v", got)
+	}
 }
