@@ -27,9 +27,17 @@ type fakeLedger struct {
 	edge   string
 	events []ledger.Event
 
-	uses  []ledger.Use
-	build ledger.BuildUsage
-	asked []string
+	uses      []ledger.Use
+	build     ledger.BuildUsage
+	anomalies []ledger.Anomaly
+	asked     []string
+}
+
+func (f *fakeLedger) Anomalies(_ context.Context, projectID string, p ledger.Page) ([]ledger.Anomaly, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked = append(f.asked, "anomalies "+projectID+" "+p.Cursor)
+	return f.anomalies, "", nil
 }
 
 func (f *fakeLedger) PackageUsers(_ context.Context, pkg, version string, p ledger.Page) ([]ledger.Use, string, error) {

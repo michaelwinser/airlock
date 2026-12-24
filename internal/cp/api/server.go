@@ -44,6 +44,7 @@ type server struct {
 	ledger    ledger.Service
 	log       *slog.Logger
 	events    *prometheus.CounterVec
+	anomalies *prometheus.CounterVec
 	retention gen.Retention
 }
 
@@ -57,8 +58,12 @@ func Handler(opts Options) http.Handler {
 		Name: "airlock_cp_events_total",
 		Help: "Usage events received from edges, by what became of them: accepted, duplicate or rejected.",
 	}, []string{"result"})
+	s.anomalies = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "airlock_cp_anomalies_total",
+		Help: "Anomalies flagged in usage, by kind (new_network).",
+	}, []string{"kind"})
 	if opts.Metrics != nil {
-		opts.Metrics.MustRegister(s.events)
+		opts.Metrics.MustRegister(s.events, s.anomalies)
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/", func(w http.ResponseWriter, r *http.Request) {

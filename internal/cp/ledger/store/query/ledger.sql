@@ -110,3 +110,42 @@ LIMIT sqlc.arg(max_rows);
 
 -- name: Manifest :one
 SELECT build_id, project_id, version_ids, first_at, last_at FROM ledger.build_manifests WHERE build_id = $1;
+
+-- name: LockProjects :exec
+-- Serializes network checks per project, so two batches cannot both take
+-- a project's first network as its baseline. Callers pass sorted IDs.
+SELECT pg_advisory_xact_lock(hashtextextended('ledger.networks:' || p::text, 0))
+FROM unnest(sqlc.arg(project_ids)::uuid[]) AS p;
+
+-- name: KnownProjects :many
+-- The projects among project_ids already seen from some network.
+SELECT DISTINCT project_id FROM ledger.project_networks
+WHERE project_id = ANY(sqlc.arg(project_ids)::uuid[]);
+
+-- name: UpsertNetworks :many
+-- Records each (project, network), returning the ones that are new.
+INSERT INTO ledger.project_networks AS n (project_id, network, first_seen, last_seen)
+SELECT v.p, v.n, v.f, v.l
+FROM (SELECT unnest(sqlc.arg(project_ids)::uuid[]) AS p, unnest(sqlc.arg(networks)::cidr[]) AS n,
+             unnest(sqlc.arg(firsts)::timestamptz[]) AS f, unnest(sqlc.arg(lasts)::timestamptz[]) AS l) AS v
+ON CONFLICT (project_id, network) DO UPDATE SET
+    first_seen = least(n.first_seen, excluded.first_seen),
+    last_seen = greatest(n.last_seen, excluded.last_seen)
+RETURNING project_id, network, (xmax = 0)::boolean AS inserted;
+
+-- name: InsertAnomalies :exec
+INSERT INTO ledger.anomalies (id, kind, project_id, network, identity, source_ip, at, detected_at)
+SELECT v.i, 'new_network', v.p, v.n, v.who, v.ip, v.a, sqlc.arg(detected_at)::timestamptz
+FROM (SELECT unnest(sqlc.arg(ids)::uuid[]) AS i, unnest(sqlc.arg(project_ids)::uuid[]) AS p,
+             unnest(sqlc.arg(networks)::cidr[]) AS n, unnest(sqlc.arg(identities)::text[]) AS who,
+             unnest(sqlc.arg(source_ips)::inet[]) AS ip, unnest(sqlc.arg(ats)::timestamptz[]) AS a) AS v
+ON CONFLICT DO NOTHING;
+
+-- name: Anomalies :many
+-- Newest first, keyset after (after_at, after_id) unless first_page;
+-- one project's when project_id is set.
+SELECT * FROM ledger.anomalies
+WHERE (NOT sqlc.arg(any_project)::boolean OR project_id = sqlc.arg(project_id)::uuid)
+  AND (sqlc.arg(first_page)::boolean OR (detected_at, id) < (sqlc.arg(after_at)::timestamptz, sqlc.arg(after_id)::uuid))
+ORDER BY detected_at DESC, id DESC
+LIMIT sqlc.arg(max_rows);

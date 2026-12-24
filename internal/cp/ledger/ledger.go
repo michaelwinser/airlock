@@ -54,6 +54,7 @@ type Result struct {
 	Accepted   int // new events, now recorded
 	Duplicates int // events recorded by an earlier delivery
 	Rejected   []Rejection
+	Anomalies  int // anomalies the new events raised
 }
 
 // MaxBatch caps the events in one Ingest call.
@@ -124,4 +125,38 @@ type Service interface {
 	Builds(ctx context.Context, projectID string, p Page) (builds []BuildUsage, next string, err error)
 	// Build returns what a build fetched, with its components.
 	Build(ctx context.Context, buildID string) (BuildUsage, error)
+	// Anomalies returns flagged anomalies, newest first: one project's
+	// when projectID is not empty, otherwise every project's.
+	Anomalies(ctx context.Context, projectID string, p Page) (anomalies []Anomaly, next string, err error)
+}
+
+// AnomalyNewNetwork is a project seen from a network it was not seen
+// from before. A project's first network is its baseline, not an
+// anomaly.
+const AnomalyNewNetwork = "new_network"
+
+// Anomaly is something unusual in the usage of a project. It is a flag
+// for people to look at; nothing is blocked.
+type Anomaly struct {
+	ID         string // the ID of the event that raised it
+	Kind       string // AnomalyNewNetwork
+	ProjectID  string
+	Project    string
+	Network    netip.Prefix // the source IP's /24 (IPv4) or /64 (IPv6)
+	SourceIP   netip.Addr
+	Identity   string // as asserted in the event
+	At         time.Time
+	DetectedAt time.Time
+}
+
+// Network is the network an address is counted in: its /24 for IPv4 (and
+// IPv4-mapped IPv6), its /64 for IPv6.
+func Network(a netip.Addr) netip.Prefix {
+	a = a.Unmap()
+	bits := 64
+	if a.Is4() {
+		bits = 24
+	}
+	p, _ := a.Prefix(bits) // Only fails for an invalid address, whose prefix is the zero value.
+	return p
 }

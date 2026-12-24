@@ -4,7 +4,7 @@ version: "2"
 sql:
   - engine: postgresql
     queries: [ledger.sql]
-    schema: [../../../../../migrations/0005_ledger.sql] # Only this module's migrations (ARCH-MOD-3).
+    schema: [../../../../../migrations/0005_ledger.sql, ../../../../../migrations/0006_ledger_networks.sql] # Only this module's migrations (ARCH-MOD-3).
     gen:
       go:
         package: query

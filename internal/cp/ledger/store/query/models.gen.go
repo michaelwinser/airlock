@@ -10,12 +10,30 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type LedgerAnomaly struct {
+	ID         pgtype.UUID
+	Kind       string
+	ProjectID  pgtype.UUID
+	Network    netip.Prefix
+	Identity   string
+	SourceIp   netip.Addr
+	At         pgtype.Timestamptz
+	DetectedAt pgtype.Timestamptz
+}
+
 type LedgerBuildManifest struct {
 	BuildID    pgtype.UUID
 	ProjectID  pgtype.UUID
 	VersionIds []int64
 	FirstAt    pgtype.Timestamptz
 	LastAt     pgtype.Timestamptz
+}
+
+type LedgerProjectNetwork struct {
+	ProjectID pgtype.UUID
+	Network   netip.Prefix
+	FirstSeen pgtype.Timestamptz
+	LastSeen  pgtype.Timestamptz
 }
 
 type LedgerUsageDaily struct {
