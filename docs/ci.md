@@ -96,6 +96,22 @@ reading the dotenv output as a runner reads `$GITHUB_ENV`.
 
 ## Build metadata and declared lockfiles (M5)
 
+```
+airlockctl ci begin                                  # after ci env: commit, branch, run URL, start
+airlockctl ci end package-lock.json go.sum           # after the build: declare lockfiles, record the end
+```
+
+Both take the same `--url`, `--project`, `--build` and `--ca-file` as
+`ci env`, with the same Actions defaults. `ci begin` sends the commit
+(`--commit`, default `$GITHUB_SHA`), branch (`--branch`, default
+`$GITHUB_REF_NAME`) and run URL (`--pipeline-url`, default the Actions
+run's page). `ci end` uploads each file named and records when the build
+finished; run it even when the build failed (`if: always()`). Either
+fails, with the edge's reason, if the edge refuses; the build's package
+fetches are not affected.
+
+Underneath, they call two endpoints on the edge.
+
 A CI job can tell Airlock about its build, on the edge it already uses,
 with the same credentials as its package fetches (ADR-0016). The identity
 must name a build, `<project>~<build>`, and its project passes the same
@@ -130,5 +146,4 @@ or a sign of an incomplete lockfile. For Go, `go.sum` also lists modules
 whose packages the build never imports: Go downloads a module only when a
 build needs one of its packages, so those show as declared but not
 fetched. The build's SBOM (`airlockctl sbom build`) and vulnerability
-report (`airlockctl vulns --build`) cover both. `airlockctl ci begin` and `ci end` will
-call these for you.
+report (`airlockctl vulns --build`) cover both.

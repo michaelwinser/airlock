@@ -44,7 +44,9 @@ jobs:
       # and the build to run-$GITHUB_RUN_ID; pass --project or --build to
       # choose others.
       - name: Route package managers through Airlock
-        run: airlockctl ci env >> "$GITHUB_ENV"
+        run: |
+          airlockctl ci env >> "$GITHUB_ENV"
+          airlockctl ci begin   # the commit, branch and run, for airlockctl build show
 
       # Your build. Each line below is an example; keep the ones you use.
       - run: npm ci
@@ -52,3 +54,11 @@ jobs:
       - run: go build ./...
       - run: cargo build --locked
       - run: bundle install
+
+      # Declares the lockfiles, so Airlock can reconcile them against what
+      # the build fetched (airlockctl build show) and put them in the
+      # build's SBOM. Name the ones your repository has. It runs even when
+      # the build failed, to record the end.
+      - name: Declare lockfiles to Airlock
+        if: always()
+        run: airlockctl ci end package-lock.json requirements.txt go.sum Cargo.lock Gemfile.lock
