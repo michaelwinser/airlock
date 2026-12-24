@@ -65,11 +65,13 @@ func TestOSVRecords(t *testing.T) {
 func TestParseRefuses(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct{ format, raw string }{
-		"format":    {"spdx", `{}`},
-		"not json":  {external.FormatOSV, `nope`},
-		"no id":     {external.FormatOSV, `{"affected":[]}`},
-		"space id":  {external.FormatOSV, `[{"id":"A B"}]`},
-		"too large": {external.FormatOSV, "[" + strings.Repeat(" ", external.MaxBytes) + "]"},
+		"format":     {"spdx", `{}`},
+		"cdx json":   {external.FormatCycloneDX, `[`},
+		"sarif json": {external.FormatSARIF, `{`},
+		"not json":   {external.FormatOSV, `nope`},
+		"no id":      {external.FormatOSV, `{"affected":[]}`},
+		"space id":   {external.FormatOSV, `[{"id":"A B"}]`},
+		"too large":  {external.FormatOSV, "[" + strings.Repeat(" ", external.MaxBytes) + "]"},
 	} {
 		if _, err := external.Parse(c.format, []byte(c.raw), at); !errors.Is(err, external.ErrInvalid) {
 			t.Errorf("%s: %v", name, err)
@@ -98,6 +100,8 @@ func TestCanonical(t *testing.T) {
 func FuzzParse(f *testing.F) {
 	f.Add(external.FormatOSV, []byte(scannerOut))
 	f.Add(external.FormatOSV, []byte(`[{"id":"X","affected":[{"package":{"purl":"pkg:npm/a"},"versions":["1"]}]}]`))
+	f.Add(external.FormatCycloneDX, []byte(vdr))
+	f.Add(external.FormatSARIF, []byte(sarifLog))
 	f.Fuzz(func(t *testing.T, format string, raw []byte) {
 		r, err := external.Parse(format, raw, at)
 		if err != nil {

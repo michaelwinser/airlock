@@ -673,13 +673,19 @@ func (e ListFindingsParamsState) Valid() bool {
 
 // Defines values for IngestFindingsParamsFormat.
 const (
-	Osv IngestFindingsParamsFormat = "osv"
+	IngestFindingsParamsFormatCyclonedx IngestFindingsParamsFormat = "cyclonedx"
+	IngestFindingsParamsFormatOsv       IngestFindingsParamsFormat = "osv"
+	IngestFindingsParamsFormatSarif     IngestFindingsParamsFormat = "sarif"
 )
 
 // Valid indicates whether the value is a known member of the IngestFindingsParamsFormat enum.
 func (e IngestFindingsParamsFormat) Valid() bool {
 	switch e {
-	case Osv:
+	case IngestFindingsParamsFormatCyclonedx:
+		return true
+	case IngestFindingsParamsFormatOsv:
+		return true
+	case IngestFindingsParamsFormatSarif:
 		return true
 	default:
 		return false
@@ -2104,7 +2110,7 @@ type ClientInterface interface {
 
 	// IngestFindingsWithBody Store a vulnerability report from another tool
 	//
-	// Reads a report (DESIGN §7.6; format osv: osv-scanner's JSON output, or OSV records listing the versions they affect) and makes the findings of source, for the versions the report names, exactly the report's: new ones open, and ones the report no longer lists resolve. Versions not in the catalog are added. Findings keep their source, never change another source's, and are merged with the rest by advisory alias, so policy and reports see them. A report's advisory that Airlock does not have is stored, and OSV's record replaces it if OSV publishes the same ID. At most 16 MiB. Audited as findings.ingest.
+	// Reads a report (DESIGN §7.6; format osv: osv-scanner's JSON output, or OSV records listing the versions they affect; cyclonedx: a CycloneDX VDR or VEX, JSON; sarif: SARIF 2.1.0 whose results name a package URL) and makes the findings of source, for the versions the report names, exactly the report's: new ones open, and ones the report no longer lists resolve. Versions not in the catalog are added. Findings keep their source, never change another source's, and are merged with the rest by advisory alias, so policy and reports see them. A report's advisory that Airlock does not have is stored, and OSV's record replaces it if OSV publishes the same ID. At most 16 MiB. Audited as findings.ingest.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -2669,7 +2675,7 @@ func (c *Client) ListFindings(ctx context.Context, params *ListFindingsParams, r
 
 // IngestFindingsWithBody Store a vulnerability report from another tool
 //
-// Reads a report (DESIGN §7.6; format osv: osv-scanner's JSON output, or OSV records listing the versions they affect) and makes the findings of source, for the versions the report names, exactly the report's: new ones open, and ones the report no longer lists resolve. Versions not in the catalog are added. Findings keep their source, never change another source's, and are merged with the rest by advisory alias, so policy and reports see them. A report's advisory that Airlock does not have is stored, and OSV's record replaces it if OSV publishes the same ID. At most 16 MiB. Audited as findings.ingest.
+// Reads a report (DESIGN §7.6; format osv: osv-scanner's JSON output, or OSV records listing the versions they affect; cyclonedx: a CycloneDX VDR or VEX, JSON; sarif: SARIF 2.1.0 whose results name a package URL) and makes the findings of source, for the versions the report names, exactly the report's: new ones open, and ones the report no longer lists resolve. Versions not in the catalog are added. Findings keep their source, never change another source's, and are merged with the rest by advisory alias, so policy and reports see them. A report's advisory that Airlock does not have is stored, and OSV's record replaces it if OSV publishes the same ID. At most 16 MiB. Audited as findings.ingest.
 //
 // Takes any type of body and a specified content type.
 //
@@ -5270,7 +5276,7 @@ type ClientWithResponsesInterface interface {
 
 	// IngestFindingsWithBodyWithResponse Store a vulnerability report from another tool
 	//
-	// Reads a report (DESIGN §7.6; format osv: osv-scanner's JSON output, or OSV records listing the versions they affect) and makes the findings of source, for the versions the report names, exactly the report's: new ones open, and ones the report no longer lists resolve. Versions not in the catalog are added. Findings keep their source, never change another source's, and are merged with the rest by advisory alias, so policy and reports see them. A report's advisory that Airlock does not have is stored, and OSV's record replaces it if OSV publishes the same ID. At most 16 MiB. Audited as findings.ingest.
+	// Reads a report (DESIGN §7.6; format osv: osv-scanner's JSON output, or OSV records listing the versions they affect; cyclonedx: a CycloneDX VDR or VEX, JSON; sarif: SARIF 2.1.0 whose results name a package URL) and makes the findings of source, for the versions the report names, exactly the report's: new ones open, and ones the report no longer lists resolve. Versions not in the catalog are added. Findings keep their source, never change another source's, and are merged with the rest by advisory alias, so policy and reports see them. A report's advisory that Airlock does not have is stored, and OSV's record replaces it if OSV publishes the same ID. At most 16 MiB. Audited as findings.ingest.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -7654,7 +7660,7 @@ func (c *ClientWithResponses) ListFindingsWithResponse(ctx context.Context, para
 
 // IngestFindingsWithBodyWithResponse Store a vulnerability report from another tool
 //
-// Reads a report (DESIGN §7.6; format osv: osv-scanner's JSON output, or OSV records listing the versions they affect) and makes the findings of source, for the versions the report names, exactly the report's: new ones open, and ones the report no longer lists resolve. Versions not in the catalog are added. Findings keep their source, never change another source's, and are merged with the rest by advisory alias, so policy and reports see them. A report's advisory that Airlock does not have is stored, and OSV's record replaces it if OSV publishes the same ID. At most 16 MiB. Audited as findings.ingest.
+// Reads a report (DESIGN §7.6; format osv: osv-scanner's JSON output, or OSV records listing the versions they affect; cyclonedx: a CycloneDX VDR or VEX, JSON; sarif: SARIF 2.1.0 whose results name a package URL) and makes the findings of source, for the versions the report names, exactly the report's: new ones open, and ones the report no longer lists resolve. Versions not in the catalog are added. Findings keep their source, never change another source's, and are merged with the rest by advisory alias, so policy and reports see them. A report's advisory that Airlock does not have is stored, and OSV's record replaces it if OSV publishes the same ID. At most 16 MiB. Audited as findings.ingest.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //

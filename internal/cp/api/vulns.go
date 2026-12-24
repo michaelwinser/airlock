@@ -214,7 +214,7 @@ func (s *server) IngestFindings(ctx context.Context, req gen.IngestFindingsReque
 		return nil, &badRequest{errNoVuln}
 	}
 	if !req.Params.Format.Valid() {
-		return nil, &badRequest{fmt.Errorf("format %q is not osv", req.Params.Format)}
+		return nil, &badRequest{fmt.Errorf("format %q is not osv, cyclonedx or sarif", req.Params.Format)}
 	}
 	raw, err := io.ReadAll(req.Body)
 	if err != nil {

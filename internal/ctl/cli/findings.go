@@ -26,16 +26,21 @@ func newFindings(env Env) *cobra.Command {
 			"report names exactly the report's: new ones open, and ones it no longer lists resolve. Other sources'\n" +
 			"findings are untouched, and findings of one vulnerability from several sources show as one\n" +
 			"(airlockctl vulns, SOURCE). Policy sees them as it sees Airlock's own.\n\n" +
-			"Formats: osv (osv-scanner --format json, or OSV records listing the versions they affect).",
-		Example: "  osv-scanner --format json -r . > osv.json\n  airlockctl findings ingest osv.json --source osv-scanner --format osv",
-		Args:    cobra.ExactArgs(1),
+			"Formats:\n" +
+			"  osv        osv-scanner --format json, or OSV records listing the versions they affect\n" +
+			"  cyclonedx  a CycloneDX VDR or VEX (JSON); a vulnerability analyzed as not_affected or resolved\n" +
+			"             is not a finding\n" +
+			"  sarif      SARIF 2.1.0 whose results name a package URL (properties.purl, or a logical location)",
+		Example: "  osv-scanner --format json -r . > osv.json\n  airlockctl findings ingest osv.json --source osv-scanner\n" +
+			"  airlockctl findings ingest vdr.cdx.json --source trivy --format cyclonedx",
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if source == "" {
 				return usagef("--source is required: who made the report, such as trivy")
 			}
 			f := gen.IngestFindingsParamsFormat(format)
 			if !f.Valid() {
-				return usagef("--format %q: use osv", format)
+				return usagef("--format %q: use osv, cyclonedx or sarif", format)
 			}
 			raw, err := os.ReadFile(args[0])
 			if err != nil {
@@ -61,7 +66,7 @@ func newFindings(env Env) *cobra.Command {
 	}
 	sf.register(ingest)
 	ingest.Flags().StringVar(&source, "source", "", "who made the report: lower-case letters, digits and hyphens, such as trivy (required)")
-	ingest.Flags().StringVar(&format, "format", "osv", "the report's format: osv")
+	ingest.Flags().StringVar(&format, "format", "osv", "the report's format: osv, cyclonedx or sarif")
 	cmd.AddCommand(ingest)
 	return cmd
 }
