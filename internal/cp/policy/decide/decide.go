@@ -173,23 +173,13 @@ func (d *Decider) rules(ctx context.Context) ([]*rules.Compiled, error) {
 
 // decide evaluates rs for vs and records the verdicts.
 func (d *Decider) decide(ctx context.Context, rs []*rules.Compiled, vs []catalog.Version, cause string) error {
-	ids := make([]int64, len(vs))
-	for i, v := range vs {
-		ids[i] = v.ID
+	facts, err := d.facts(ctx, vs)
+	if err != nil {
+		return err
 	}
-	advisories := map[int64][]rules.Advisory{}
-	if d.opts.Advisories != nil {
-		var err error
-		if advisories, err = d.opts.Advisories.OpenAdvisories(ctx, ids); err != nil {
-			return err //nolint:wrapcheck // Says what failed.
-		}
-	}
-	now := d.opts.Clock.Now().UTC()
 	verdicts := make([]policy.Verdict, 0, len(vs))
-	for _, v := range vs {
-		pkg, ver := rules.FactsOf(v.Package, v.Version)
-		f := rules.Facts{Package: pkg, Version: ver, Advisories: advisories[v.ID], Now: now}
-		verdicts = append(verdicts, policy.Verdict{VersionID: v.ID, PURL: ver.PURL, Outcome: rules.Decide(rs, rules.StageContinuous, f)})
+	for i, v := range vs {
+		verdicts = append(verdicts, policy.Verdict{VersionID: v.ID, PURL: facts[i].Version.PURL, Outcome: rules.Decide(rs, rules.StageContinuous, facts[i])})
 	}
 	n, err := d.opts.Store.Record(ctx, verdicts, cause)
 	if err != nil {
@@ -199,4 +189,26 @@ func (d *Decider) decide(ctx context.Context, rs []*rules.Compiled, vs []catalog
 		d.opts.Log.InfoContext(ctx, "policy: decisions changed", "count", n, "cause", cause)
 	}
 	return nil
+}
+
+// facts returns the facts of each version, in order.
+func (d *Decider) facts(ctx context.Context, vs []catalog.Version) ([]rules.Facts, error) {
+	ids := make([]int64, len(vs))
+	for i, v := range vs {
+		ids[i] = v.ID
+	}
+	advisories := map[int64][]rules.Advisory{}
+	if d.opts.Advisories != nil {
+		var err error
+		if advisories, err = d.opts.Advisories.OpenAdvisories(ctx, ids); err != nil {
+			return nil, err //nolint:wrapcheck // Says what failed.
+		}
+	}
+	now := d.opts.Clock.Now().UTC()
+	out := make([]rules.Facts, len(vs))
+	for i, v := range vs {
+		pkg, ver := rules.FactsOf(v.Package, v.Version)
+		out[i] = rules.Facts{Package: pkg, Version: ver, Advisories: advisories[v.ID], Now: now}
+	}
+	return out, nil
 }

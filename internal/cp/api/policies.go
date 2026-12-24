@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -43,6 +44,34 @@ func (s *server) ApplyPolicy(ctx context.Context, req gen.ApplyPolicyRequestObje
 		return nil, err //nolint:wrapcheck // Mapped to a problem by classify.
 	}
 	return gen.ApplyPolicy200JSONResponse{Policy: policyOut(p), Changed: changed}, nil
+}
+
+// DryRunPolicy implements gen.StrictServerInterface.
+func (s *server) DryRunPolicy(ctx context.Context, req gen.DryRunPolicyRequestObject) (gen.DryRunPolicyResponseObject, error) {
+	if s.dryRun == nil {
+		return nil, errors.New("dry run is not configured")
+	}
+	doc, err := policy.ParseDocument(req.Body.Name, req.Body.Source)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Mapped to a problem by classify.
+	}
+	r, err := s.dryRun.DryRun(ctx, doc)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Mapped to a problem by classify.
+	}
+	out := gen.PolicyDryRun{Policy: r.Policy, Versions: r.Versions, Total: r.Total, Truncated: r.Truncated, Changes: make([]gen.PolicyChange, 0, len(r.Changes))}
+	for _, c := range r.Changes {
+		projects := c.Projects
+		if projects == nil {
+			projects = []string{}
+		}
+		out.Changes = append(out.Changes, gen.PolicyChange{Purl: c.PURL, Before: outcomeOut(c.Before), After: outcomeOut(c.After), Projects: projects})
+	}
+	return gen.DryRunPolicy200JSONResponse(out), nil
+}
+
+func outcomeOut(o rules.Outcome) gen.Outcome {
+	return gen.Outcome{State: gen.OutcomeState(o.State), ShadowState: gen.OutcomeShadowState(o.Shadow), Matches: matchesOut(o.Matches)}
 }
 
 // DeletePolicy implements gen.StrictServerInterface.

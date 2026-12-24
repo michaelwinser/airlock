@@ -47,6 +47,14 @@ type Options struct {
 	// Reports serves findings and advisories; nil (vuln disabled) makes
 	// those endpoints say so.
 	Reports vuln.Reports
+	// DryRun evaluates a candidate policy; nil makes the endpoint say it
+	// is unavailable.
+	DryRun DryRunner
+}
+
+// DryRunner evaluates a candidate policy against the catalog.
+type DryRunner interface {
+	DryRun(ctx context.Context, candidate policy.Document) (policy.DryRun, error)
 }
 
 // VulnFeeds is what the status endpoint asks of the vuln module: every
@@ -74,6 +82,7 @@ type server struct {
 	jobs      JobCounter
 	vuln      VulnFeeds
 	reports   vuln.Reports
+	dryRun    DryRunner
 }
 
 var _ gen.StrictServerInterface = (*server)(nil)
@@ -81,7 +90,7 @@ var _ gen.StrictServerInterface = (*server)(nil)
 // Handler returns the /v1 API, authenticated.
 func Handler(opts Options) http.Handler {
 	p := problems{log: opts.Log}
-	s := &server{version: opts.Version, db: opts.Database, identity: opts.Identity, ledger: opts.Ledger, policy: opts.Policy, log: opts.Log, retention: opts.Retention, jobs: opts.Jobs, vuln: opts.Vuln, reports: opts.Reports}
+	s := &server{version: opts.Version, db: opts.Database, identity: opts.Identity, ledger: opts.Ledger, policy: opts.Policy, log: opts.Log, retention: opts.Retention, jobs: opts.Jobs, vuln: opts.Vuln, reports: opts.Reports, dryRun: opts.DryRun}
 	s.events = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "airlock_cp_events_total",
 		Help: "Usage events received from edges, by what became of them: accepted, duplicate or rejected.",

@@ -71,6 +71,31 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/PolicyList" }
         default: { $ref: "#/components/responses/Problem" }
+  /v1/policies:dryRun:
+    post:
+      operationId: dryRunPolicy
+      summary: What applying a policy document would change
+      description: >-
+        Compiles a candidate policy document and evaluates every catalog
+        version under the policies in force, and under them with the
+        candidate in place of the policy of its name. Lists every version
+        whose state or shadow state would change, before and after, with
+        the projects that used it in the last 30 days. Records nothing.
+        At most 1000 changes are listed; total counts them all. A document
+        that does not compile is refused with bad-request, as by apply.
+      tags: [policy]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PolicyDryRunRequest" }
+      responses:
+        "200":
+          description: The changes.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PolicyDryRun" }
+        default: { $ref: "#/components/responses/Problem" }
   /v1/policies/{name}:
     parameters:
       - name: name
@@ -660,6 +685,43 @@ components:
           type: array
           description: The age rules that apply to the version's ecosystem. Enforce rules hide versions younger than their age.
           items: { $ref: "#/components/schemas/AgeRule" }
+    PolicyDryRunRequest:
+      type: object
+      required: [name, source]
+      properties:
+        name: { type: string, description: The policy the candidate would replace or add. }
+        source: { type: string, description: The candidate document, as YAML. }
+    PolicyDryRun:
+      type: object
+      required: [policy, versions, total, truncated, changes]
+      properties:
+        policy: { type: string }
+        versions: { type: integer, description: Catalog versions evaluated. }
+        total: { type: integer, description: Versions whose state or shadow state would change. }
+        truncated: { type: boolean, description: More changed than are listed. }
+        changes:
+          type: array
+          items: { $ref: "#/components/schemas/PolicyChange" }
+    PolicyChange:
+      type: object
+      required: [purl, before, after, projects]
+      properties:
+        purl: { type: string, description: The versioned package URL. }
+        before: { $ref: "#/components/schemas/Outcome" }
+        after: { $ref: "#/components/schemas/Outcome" }
+        projects:
+          type: array
+          description: Projects that used the version in the last 30 days, most recent first (at most 20).
+          items: { type: string }
+    Outcome:
+      type: object
+      required: [state, shadow_state, matches]
+      properties:
+        state: { type: string, enum: [allowed, denied] }
+        shadow_state: { type: string, enum: [allowed, denied] }
+        matches:
+          type: array
+          items: { $ref: "#/components/schemas/RuleMatch" }
     SnapshotRef:
       type: object
       required: [revision, issued_at]

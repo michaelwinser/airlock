@@ -18,6 +18,7 @@ import (
 	catalogstore "github.com/michaelwinser/airlock/internal/cp/catalog/store"
 	identitystore "github.com/michaelwinser/airlock/internal/cp/identity/store"
 	"github.com/michaelwinser/airlock/internal/cp/jobs"
+	"github.com/michaelwinser/airlock/internal/cp/ledger"
 	"github.com/michaelwinser/airlock/internal/cp/policy"
 	"github.com/michaelwinser/airlock/internal/cp/policy/decide"
 	policystore "github.com/michaelwinser/airlock/internal/cp/policy/store"
@@ -176,5 +177,66 @@ func TestDecide(t *testing.T) {
 	e.run(decide.KindAll, decide.Payload{Cause: decide.CausePolicy})
 	if d, ev := e.decision("pkg:npm/evil@1.0.0"); d.State != rules.Allowed || len(ev) != 3 || d.ID != evil.ID {
 		t.Errorf("after delete: %+v, %d events; want allowed again, same ID", d, len(ev))
+	}
+}
+
+// users is a fake ledger.
+type users map[string][]ledger.Use
+
+func (u users) PackageUsers(_ context.Context, pkg, version string, _ ledger.Page) ([]ledger.Use, string, error) {
+	return u[pkg+"@"+version], "", nil
+}
+
+// TestDryRun: a candidate's changes against the policies in force, with
+// recent users, and nothing recorded.
+func TestDryRun(t *testing.T) {
+	e := setup(t, func(ids map[string]int64) advisories {
+		return advisories{
+			ids["pkg:npm/evil@1.0.0"]: {{ID: "MAL-2026-1", Severity: "critical", Aliases: []string{}}},
+			ids["pkg:pypi/crit@3.0"]:  {{ID: "GHSA-c", Severity: "critical", Aliases: []string{}}},
+		}
+	})
+	ctx := t.Context()
+	doc, err := policy.ParseDocument("starter", starter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := users{"pkg:npm/evil@1.0.0": {
+		{Project: "team-a/api", LastSeen: t0.Add(-24 * time.Hour)},
+		{Project: "old/app", LastSeen: t0.Add(-40 * 24 * time.Hour)},
+	}}
+	r, err := e.decider.DryRun(ctx, doc, u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Versions != 3 || r.Total != 2 || len(r.Changes) != 2 || r.Truncated {
+		t.Fatalf("dry run: %+v", r)
+	}
+	evil := r.Changes[0]
+	if evil.PURL != "pkg:npm/evil@1.0.0" || evil.Before.State != rules.Allowed || evil.After.State != rules.Denied ||
+		len(evil.Projects) != 1 || evil.Projects[0] != "team-a/api" {
+		t.Errorf("evil: %+v", evil)
+	}
+	if crit := r.Changes[1]; crit.After.State != rules.Allowed || crit.After.Shadow != rules.Denied || len(crit.Projects) != 0 {
+		t.Errorf("crit: %+v", crit)
+	}
+	if _, err := e.policies.Policy(ctx, "starter"); err == nil {
+		t.Error("the dry run applied the policy")
+	}
+
+	// In force, the same document changes nothing; the candidate replaces
+	// its namesake.
+	if _, _, err := e.policies.Apply(ctx, "admin", doc); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := e.decider.DryRun(ctx, doc, u); err != nil || r.Total != 0 {
+		t.Errorf("the policy in force, again: %+v, %v", r, err)
+	}
+	empty, err := policy.ParseDocument("starter", "apiVersion: airlock/v1\nkind: Policy\nspec:\n  rules: []\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err := e.decider.DryRun(ctx, empty, nil); err != nil || r.Total != 2 || r.Changes[0].After.State != rules.Allowed {
+		t.Errorf("replacing it with no rules: %+v, %v", r, err)
 	}
 }

@@ -61,6 +61,15 @@ current state (edges enforce it from then on), and the age rules that apply
 to the version's ecosystem. A version the control plane has not seen
 answers 200 with no `decision`, so its cooldown still shows.
 
+`POST /v1/policies:dryRun` (`airlockctl policy dry-run <file>`) takes
+`{name, source}`, evaluates every catalog version under the policies in
+force and under them with the candidate in place of the policy of that
+name, and lists each version whose state or shadow state would change,
+before and after, with the projects that used it in the last 30 days (at
+most 20 per version). Nothing is recorded. At most 1000 changes are listed;
+`total` counts them all. A document that does not compile is refused as by
+apply.
+
 ## Ledger
 
 - `GET /v1/packages/{purl}/users`: the projects that fetched a package, one

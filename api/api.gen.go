@@ -223,6 +223,42 @@ func (e FindingState) Valid() bool {
 	}
 }
 
+// Defines values for OutcomeShadowState.
+const (
+	OutcomeShadowStateAllowed OutcomeShadowState = "allowed"
+	OutcomeShadowStateDenied  OutcomeShadowState = "denied"
+)
+
+// Valid indicates whether the value is a known member of the OutcomeShadowState enum.
+func (e OutcomeShadowState) Valid() bool {
+	switch e {
+	case OutcomeShadowStateAllowed:
+		return true
+	case OutcomeShadowStateDenied:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OutcomeState.
+const (
+	OutcomeStateAllowed OutcomeState = "allowed"
+	OutcomeStateDenied  OutcomeState = "denied"
+)
+
+// Valid indicates whether the value is a known member of the OutcomeState enum.
+func (e OutcomeState) Valid() bool {
+	switch e {
+	case OutcomeStateAllowed:
+		return true
+	case OutcomeStateDenied:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PolicyFailMode.
 const (
 	PolicyFailModeClosed PolicyFailMode = "closed"
@@ -735,6 +771,19 @@ type LedgerStatus struct {
 	Retention Retention `json:"retention"`
 }
 
+// Outcome defines model for Outcome.
+type Outcome struct {
+	Matches     []RuleMatch        `json:"matches"`
+	ShadowState OutcomeShadowState `json:"shadow_state"`
+	State       OutcomeState       `json:"state"`
+}
+
+// OutcomeShadowState defines model for Outcome.ShadowState.
+type OutcomeShadowState string
+
+// OutcomeState defines model for Outcome.State.
+type OutcomeState string
+
 // Policy One revision of a policy document.
 type Policy struct {
 	AppliedAt time.Time      `json:"applied_at"`
@@ -765,6 +814,42 @@ type PolicyApplied struct {
 // PolicyApply defines model for PolicyApply.
 type PolicyApply struct {
 	// Source The policy document, as YAML.
+	Source string `json:"source"`
+}
+
+// PolicyChange defines model for PolicyChange.
+type PolicyChange struct {
+	After  Outcome `json:"after"`
+	Before Outcome `json:"before"`
+
+	// Projects Projects that used the version in the last 30 days, most recent first (at most 20).
+	Projects []string `json:"projects"`
+
+	// Purl The versioned package URL.
+	Purl string `json:"purl"`
+}
+
+// PolicyDryRun defines model for PolicyDryRun.
+type PolicyDryRun struct {
+	Changes []PolicyChange `json:"changes"`
+	Policy  string         `json:"policy"`
+
+	// Total Versions whose state or shadow state would change.
+	Total int `json:"total"`
+
+	// Truncated More changed than are listed.
+	Truncated bool `json:"truncated"`
+
+	// Versions Catalog versions evaluated.
+	Versions int `json:"versions"`
+}
+
+// PolicyDryRunRequest defines model for PolicyDryRunRequest.
+type PolicyDryRunRequest struct {
+	// Name The policy the candidate would replace or add.
+	Name string `json:"name"`
+
+	// Source The candidate document
 	Source string `json:"source"`
 }
 
@@ -1163,6 +1248,9 @@ type CreateEdgeJSONRequestBody = EdgeCreate
 // ApplyPolicyJSONRequestBody defines body for ApplyPolicy for application/json ContentType.
 type ApplyPolicyJSONRequestBody = PolicyApply
 
+// DryRunPolicyJSONRequestBody defines body for DryRunPolicy for application/json ContentType.
+type DryRunPolicyJSONRequestBody = PolicyDryRunRequest
+
 // CreateProjectJSONRequestBody defines body for CreateProject for application/json ContentType.
 type CreateProjectJSONRequestBody = ProjectCreate
 
@@ -1397,6 +1485,24 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /v1/policies/{name} (the `ApplyPolicy` operationId).
 	ApplyPolicy(ctx context.Context, name string, body ApplyPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DryRunPolicyWithBody What applying a policy document would change
+	//
+	// Compiles a candidate policy document and evaluates every catalog version under the policies in force, and under them with the candidate in place of the policy of its name. Lists every version whose state or shadow state would change, before and after, with the projects that used it in the last 30 days. Records nothing. At most 1000 changes are listed; total counts them all. A document that does not compile is refused with bad-request, as by apply.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/policies:dryRun (the `DryRunPolicy` operationId).
+	DryRunPolicyWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DryRunPolicy What applying a policy document would change
+	//
+	// Compiles a candidate policy document and evaluates every catalog version under the policies in force, and under them with the candidate in place of the policy of its name. Lists every version whose state or shadow state would change, before and after, with the projects that used it in the last 30 days. Records nothing. At most 1000 changes are listed; total counts them all. A document that does not compile is refused with bad-request, as by apply.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/policies:dryRun (the `DryRunPolicy` operationId).
+	DryRunPolicy(ctx context.Context, body DryRunPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListProjects List projects
 	//
@@ -1828,6 +1934,44 @@ func (c *Client) ApplyPolicyWithBody(ctx context.Context, name string, contentTy
 // Corresponds with PUT /v1/policies/{name} (the `ApplyPolicy` operationId).
 func (c *Client) ApplyPolicy(ctx context.Context, name string, body ApplyPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewApplyPolicyRequest(c.Server, name, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DryRunPolicyWithBody What applying a policy document would change
+//
+// Compiles a candidate policy document and evaluates every catalog version under the policies in force, and under them with the candidate in place of the policy of its name. Lists every version whose state or shadow state would change, before and after, with the projects that used it in the last 30 days. Records nothing. At most 1000 changes are listed; total counts them all. A document that does not compile is refused with bad-request, as by apply.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/policies:dryRun (the `DryRunPolicy` operationId).
+func (c *Client) DryRunPolicyWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDryRunPolicyRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DryRunPolicy What applying a policy document would change
+//
+// Compiles a candidate policy document and evaluates every catalog version under the policies in force, and under them with the candidate in place of the policy of its name. Lists every version whose state or shadow state would change, before and after, with the projects that used it in the last 30 days. Records nothing. At most 1000 changes are listed; total counts them all. A document that does not compile is refused with bad-request, as by apply.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/policies:dryRun (the `DryRunPolicy` operationId).
+func (c *Client) DryRunPolicy(ctx context.Context, body DryRunPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDryRunPolicyRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -2884,6 +3028,46 @@ func NewApplyPolicyRequestWithBody(server string, name string, contentType strin
 	return req, nil
 }
 
+// NewDryRunPolicyRequest calls the generic DryRunPolicy builder with application/json body
+func NewDryRunPolicyRequest(server string, body DryRunPolicyJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewDryRunPolicyRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewDryRunPolicyRequestWithBody constructs an http.Request for the DryRunPolicy method, with any body, and a specified content type
+func NewDryRunPolicyRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/policies:dryRun"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewListProjectsRequest constructs an http.Request for the ListProjects method
 func NewListProjectsRequest(server string, params *ListProjectsParams) (*http.Request, error) {
 	var err error
@@ -3492,6 +3676,24 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PUT /v1/policies/{name} (the `ApplyPolicy` operationId).
 	ApplyPolicyWithResponse(ctx context.Context, name string, body ApplyPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*ApplyPolicyResponse, error)
+
+	// DryRunPolicyWithBodyWithResponse What applying a policy document would change
+	//
+	// Compiles a candidate policy document and evaluates every catalog version under the policies in force, and under them with the candidate in place of the policy of its name. Lists every version whose state or shadow state would change, before and after, with the projects that used it in the last 30 days. Records nothing. At most 1000 changes are listed; total counts them all. A document that does not compile is refused with bad-request, as by apply.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/policies:dryRun (the `DryRunPolicy` operationId).
+	DryRunPolicyWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DryRunPolicyResponse, error)
+
+	// DryRunPolicyWithResponse What applying a policy document would change
+	//
+	// Compiles a candidate policy document and evaluates every catalog version under the policies in force, and under them with the candidate in place of the policy of its name. Lists every version whose state or shadow state would change, before and after, with the projects that used it in the last 30 days. Records nothing. At most 1000 changes are listed; total counts them all. A document that does not compile is refused with bad-request, as by apply.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/policies:dryRun (the `DryRunPolicy` operationId).
+	DryRunPolicyWithResponse(ctx context.Context, body DryRunPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*DryRunPolicyResponse, error)
 
 	// ListProjectsWithResponse List projects
 	//
@@ -4451,6 +4653,54 @@ func (r ApplyPolicyResponse) ContentType() string {
 	return ""
 }
 
+type DryRunPolicyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *PolicyDryRun
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r DryRunPolicyResponse) GetJSON200() *PolicyDryRun {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r DryRunPolicyResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r DryRunPolicyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DryRunPolicyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DryRunPolicyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DryRunPolicyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListProjectsResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -5144,6 +5394,36 @@ func (c *ClientWithResponses) ApplyPolicyWithResponse(ctx context.Context, name 
 		return nil, err
 	}
 	return ParseApplyPolicyResponse(rsp)
+}
+
+// DryRunPolicyWithBodyWithResponse What applying a policy document would change
+//
+// Compiles a candidate policy document and evaluates every catalog version under the policies in force, and under them with the candidate in place of the policy of its name. Lists every version whose state or shadow state would change, before and after, with the projects that used it in the last 30 days. Records nothing. At most 1000 changes are listed; total counts them all. A document that does not compile is refused with bad-request, as by apply.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/policies:dryRun (the `DryRunPolicy` operationId).
+func (c *ClientWithResponses) DryRunPolicyWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DryRunPolicyResponse, error) {
+	rsp, err := c.DryRunPolicyWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDryRunPolicyResponse(rsp)
+}
+
+// DryRunPolicyWithResponse What applying a policy document would change
+//
+// Compiles a candidate policy document and evaluates every catalog version under the policies in force, and under them with the candidate in place of the policy of its name. Lists every version whose state or shadow state would change, before and after, with the projects that used it in the last 30 days. Records nothing. At most 1000 changes are listed; total counts them all. A document that does not compile is refused with bad-request, as by apply.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/policies:dryRun (the `DryRunPolicy` operationId).
+func (c *ClientWithResponses) DryRunPolicyWithResponse(ctx context.Context, body DryRunPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*DryRunPolicyResponse, error) {
+	rsp, err := c.DryRunPolicy(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDryRunPolicyResponse(rsp)
 }
 
 // ListProjectsWithResponse List projects
@@ -5908,6 +6188,39 @@ func ParseApplyPolicyResponse(rsp *http.Response) (*ApplyPolicyResponse, error) 
 	return response, nil
 }
 
+// ParseDryRunPolicyResponse parses an HTTP response from a DryRunPolicyWithResponse call
+func ParseDryRunPolicyResponse(rsp *http.Response) (*DryRunPolicyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DryRunPolicyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest PolicyDryRun
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListProjectsResponse parses an HTTP response from a ListProjectsWithResponse call
 func ParseListProjectsResponse(rsp *http.Response) (*ListProjectsResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -6228,6 +6541,9 @@ type ServerInterface interface {
 	// ApplyPolicy Apply a policy document
 	// (PUT /v1/policies/{name})
 	ApplyPolicy(w http.ResponseWriter, r *http.Request, name string)
+	// DryRunPolicy What applying a policy document would change
+	// (POST /v1/policies:dryRun)
+	DryRunPolicy(w http.ResponseWriter, r *http.Request)
 	// ListProjects List projects
 	// (GET /v1/projects)
 	ListProjects(w http.ResponseWriter, r *http.Request, params ListProjectsParams)
@@ -6890,6 +7206,20 @@ func (siw *ServerInterfaceWrapper) ApplyPolicy(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// DryRunPolicy operation middleware
+func (siw *ServerInterfaceWrapper) DryRunPolicy(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DryRunPolicy(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListProjects operation middleware
 func (siw *ServerInterfaceWrapper) ListProjects(w http.ResponseWriter, r *http.Request) {
 
@@ -7252,6 +7582,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/settings", wrapper.GetSettings)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/v1/settings", wrapper.UpdateSettings)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/policies", wrapper.ListPolicies)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/policies:dryRun", wrapper.DryRunPolicy)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/policies/{name}", wrapper.DeletePolicy)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/policies/{name}", wrapper.GetPolicy)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/policies/{name}", wrapper.ApplyPolicy)
@@ -8015,6 +8346,45 @@ func (response ApplyPolicydefaultApplicationProblemPlusJSONResponse) VisitApplyP
 	return err
 }
 
+type DryRunPolicyRequestObject struct {
+	Body *DryRunPolicyJSONRequestBody
+}
+
+type DryRunPolicyResponseObject interface {
+	VisitDryRunPolicyResponse(w http.ResponseWriter) error
+}
+
+type DryRunPolicy200JSONResponse PolicyDryRun
+
+func (response DryRunPolicy200JSONResponse) VisitDryRunPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DryRunPolicydefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response DryRunPolicydefaultApplicationProblemPlusJSONResponse) VisitDryRunPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListProjectsRequestObject struct {
 	Params ListProjectsParams
 }
@@ -8383,6 +8753,9 @@ type StrictServerInterface interface {
 	// ApplyPolicy Apply a policy document
 	// (PUT /v1/policies/{name})
 	ApplyPolicy(ctx context.Context, request ApplyPolicyRequestObject) (ApplyPolicyResponseObject, error)
+	// DryRunPolicy What applying a policy document would change
+	// (POST /v1/policies:dryRun)
+	DryRunPolicy(ctx context.Context, request DryRunPolicyRequestObject) (DryRunPolicyResponseObject, error)
 	// ListProjects List projects
 	// (GET /v1/projects)
 	ListProjects(ctx context.Context, request ListProjectsRequestObject) (ListProjectsResponseObject, error)
@@ -8928,6 +9301,37 @@ func (sh *strictHandler) ApplyPolicy(w http.ResponseWriter, r *http.Request, nam
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ApplyPolicyResponseObject); ok {
 		if err := validResponse.VisitApplyPolicyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DryRunPolicy operation middleware
+func (sh *strictHandler) DryRunPolicy(w http.ResponseWriter, r *http.Request) {
+	var request DryRunPolicyRequestObject
+
+	var body DryRunPolicyJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DryRunPolicy(ctx, request.(DryRunPolicyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DryRunPolicy")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DryRunPolicyResponseObject); ok {
+		if err := validResponse.VisitDryRunPolicyResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
