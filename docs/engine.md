@@ -41,7 +41,7 @@ Each gap is tracked as an upstream contribution (DESIGN §11). While a gap is op
 | U4 | Structured event output | Not yet opened (planned M4) | — |
 | U5 | More private-route ecosystems; Cargo `auth-required` option | Not yet opened | — |
 | U6 | Denylist metadata filtering for Go and RubyGems | Not yet opened | None needed for safety: the download is refused with 403 and the reason. Go and RubyGems clients still see the version listed, so they pick it and fail rather than resolving to the previous one (docs/ecosystems.md) |
-| U7 | Cooldown refuses a cached PyPI file requested by its URL | Not yet opened; to raise with the maintainer | None yet. The simple index leaves the version out, so resolvers pick an older one; a lockfile or a direct URL naming a cached file still gets it. The other four ecosystems refuse the download (docs/ecosystems.md). A deny decision is not affected: it refuses the file |
+| U7 | Cooldown refuses a cached PyPI file requested by its URL | Not yet opened upstream; tracked in #48 (to discuss with the maintainer first) | None yet. The simple index leaves the version out, so resolvers pick an older one; a lockfile or a direct URL naming a cached file still gets it. The other four ecosystems refuse the download (docs/ecosystems.md). A deny decision is not affected: it refuses the file |
 | — | Per-client path prefix (`X-Forwarded-Prefix`), git-pkgs/proxy#1027 | Filed 2026-12-22. The maintainer recommends a static absolute `base_url` with credentials as Basic auth, which is Airlock's design; reply and close, tracked in #26 | Not needed: identity travels in credentials, never in the URL |
 
 ## Patches
