@@ -403,7 +403,7 @@ paths:
       operationId: getBuildSbom
       summary: A build's SBOM
       description: >-
-        Every version the build fetched, as CycloneDX 1.6 or SPDX 2.3 JSON,
+        Every version the build fetched or declared, as CycloneDX 1.6 or SPDX 2.3 JSON,
         with Airlock's annotations (see getProjectSbom).
       tags: [sbom]
       parameters:
@@ -582,7 +582,7 @@ paths:
           schema: { type: string }
         - name: build
           in: query
-          description: Only versions this build fetched, by ID (bld_…) or identity (project~build).
+          description: Only versions this build fetched or declared, by ID (bld_…) or identity (project~build).
           schema: { type: string }
         - name: package
           in: query

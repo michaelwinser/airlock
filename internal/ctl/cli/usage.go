@@ -249,17 +249,7 @@ func buildText(b *gen.BuildDetail) string {
 	fmt.Fprintf(&head, "Build    %s\nID       %s\nProject  %s (%s)\nFetched  %s\n", b.Identity, b.Id, b.Project.Path, b.Project.Id, fetched)
 	head.WriteString(metadataText(b.Metadata))
 	files := deref(b.DeclaredFiles)
-	for i, f := range files {
-		label := "Declared"
-		if i > 0 {
-			label = ""
-		}
-		incomplete := ""
-		if f.PartsReceived < f.Parts {
-			incomplete = fmt.Sprintf(", %d of %d parts received so far", f.PartsReceived, f.Parts)
-		}
-		fmt.Fprintf(&head, "%-8s %s (%s, sha256 %.12s…, %s%s)\n", label, f.File, f.Ecosystem, f.Sha256, stamp(f.DeclaredAt), incomplete)
-	}
+	head.WriteString(declaredText(files))
 	only := deref(b.DeclaredOnly)
 	if len(b.Components) == 0 && len(only) == 0 {
 		return head.String()
@@ -289,6 +279,22 @@ func buildText(b *gen.BuildDetail) string {
 		out += reconcileNote(b.Components, only)
 	}
 	return out
+}
+
+func declaredText(files []gen.DeclaredFile) string {
+	var b strings.Builder
+	for i, f := range files {
+		label := "Declared"
+		if i > 0 {
+			label = ""
+		}
+		incomplete := ""
+		if f.PartsReceived < f.Parts {
+			incomplete = fmt.Sprintf(", %d of %d parts received so far", f.PartsReceived, f.Parts)
+		}
+		fmt.Fprintf(&b, "%-8s %s (%s, sha256 %.12s…, %s%s)\n", label, f.File, f.Ecosystem, f.Sha256, stamp(f.DeclaredAt), incomplete)
+	}
+	return b.String()
 }
 
 func metadataText(m *gen.BuildMetadata) string {
@@ -331,6 +337,7 @@ func reconcileNote(fetched, only []gen.Component) string {
 	}
 	return b.String()
 }
+
 // deref is *p, or the zero value for nil.
 func deref[T any](p *T) T {
 	var zero T

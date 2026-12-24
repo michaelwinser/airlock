@@ -82,7 +82,13 @@ apply.
 - `GET /v1/projects/{project}/builds`: the project's builds that fetched
   artifacts, most recent first.
 - `GET /v1/builds/{build}`: what a build fetched. `{build}` is `bld_…` or
-  `project~build`.
+  `project~build`. From M5 it also has the build's `metadata` (commit,
+  branch, pipeline URL, start and end, as the CI job sent them, docs/ci.md)
+  and, once the build declared a lockfile or SBOM, the reconciliation
+  (FR-3.5): each fetched component's `declared`, `declared_only` (versions
+  the files name that the build did not fetch through Airlock: served from
+  a client cache, or fetched around Airlock) and `declared_files`. A file
+  arrives in parts; it is complete when `parts_received` equals `parts`.
 
 - `GET /v1/anomalies`: flags for people to look at, newest first, with
   `?project=` for one project's. In M2 the one kind is `new_network`: a
@@ -106,7 +112,7 @@ these endpoints answer `bad-request`.
 
 - `GET /v1/findings`: findings, most severe first, then newest. Scope with
   at most one of `?project=` (versions the project used), `?build=`
-  (versions the build fetched) and `?package=` (a versionless package URL);
+  (versions the build fetched or declared) and `?package=` (a versionless package URL);
   none means org-wide. `?severity=` is the lowest to include (`critical`,
   `high`, `medium`, `low`); `?state=` is `open` (the default), `resolved`
   or `all`. Each has a `summary` of the vulnerability (the advisory's own;
@@ -125,10 +131,10 @@ these endpoints answer `bad-request`.
 ## SBOMs
 
 `GET /v1/builds/{build}/sbom` and `GET /v1/projects/{project}/sbom` return
-an SBOM of what was fetched through Airlock (DESIGN §6.7): `?format=cyclonedx`
+an SBOM (DESIGN §6.7): `?format=cyclonedx`
 (CycloneDX 1.6 JSON, `application/vnd.cyclonedx+json`, the default) or
 `?format=spdx` (SPDX 2.3 JSON, `application/spdx+json`). A build's lists
-every version the build fetched; a project's, every version it fetched on
+every version the build fetched or declared (docs/ci.md); a project's, every version it fetched on
 the days (UTC) from `since` to `until` (`YYYY-MM-DD`; default the 30 days
 up to today). The document's component is the project (and the build's
 name as its version). Each component has a package URL and these
@@ -137,13 +143,13 @@ annotations, CycloneDX properties or SPDX package annotations
 
 | Annotation | Value |
 |---|---|
-| `airlock:observed` | `true`: an edge served it |
-| `airlock:declared` | `false` until declared SBOMs and lockfiles (M5) |
+| `airlock:observed` | `true`: an edge served it to the build (project) |
+| `airlock:declared` | `true`: a lockfile or SBOM the build declared names it; always `false` in a project SBOM |
 | `airlock:decision` | `allowed`, `denied`, or `none` when undecided |
 | `airlock:decision-id` | the decision, when there is one (`airlockctl decision show`) |
 | `airlock:monitor` | the state with monitor rules enforced, when it differs |
 | `airlock:first-party` | `false` until first-party packages (M8) |
-| `airlock:fetched-at` | when the build (project) first fetched it; for a build whose events have left the hot tier, the build's first fetch |
+| `airlock:fetched-at` | when the build (project) first fetched it, absent if it did not; for a build whose events have left the hot tier, the build's first fetch |
 
 There is no digest annotation yet: the engine does not report the hash of
 what it served (upstream U1). `airlockctl sbom build|project` fetches

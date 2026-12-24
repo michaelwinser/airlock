@@ -346,7 +346,9 @@ The choice per ecosystem is made and documented in M8 (`docs/ecosystems.md`).
 
   Reconciliation results surface in `airlockctl build show` and are exportable.
 
-In M5 so far: `GET /v1/builds/{id}/sbom` and `GET /v1/projects/{p}/sbom?since=&until=` export the observed set (module `sbom`, `internal/cp/sbom/export`, with `git-pkgs/sbom`) as CycloneDX 1.6 or SPDX 2.3; the annotations are in docs/api.md. `airlock:digest` waits for the engine to report hashes (U1). `airlock:fetched-at` is read from the hot tier's raw events (the build's first fetch once they are archived). The encoder drops properties from SPDX, so the exporter adds them as SPDX package annotations.
+As built in M5: the control plane records `build.metadata` in `identity.build_metadata` (one row per build and field; the newest event that set a field wins, so `ci begin` and `ci end` can arrive in either order), and `build.declared` in `ledger.declared_files` and `ledger.declared_components`. A file is named by its build and SHA-256, its parts are idempotent, and the file itself is not kept. Declared versions are recorded in the catalog like fetched ones (with no artifact), so policy decides them and advisories match them; they are not usage, so they do not count in `usage_summary` or `airlockctl package users`. Reconciliation is computed when a build is read: `GET /v1/builds/{id}` gives `components` (fetched, each with `declared`), `declared_only` and `declared_files`. A build's vulnerability report and SBOM cover both sets; the project SBOM, like project usage, covers what was fetched.
+
+`GET /v1/builds/{id}/sbom` and `GET /v1/projects/{p}/sbom?since=&until=` export the build's merged set, or the project's observed set (module `sbom`, `internal/cp/sbom/export`, with `git-pkgs/sbom`) as CycloneDX 1.6 or SPDX 2.3; the annotations are in docs/api.md. `airlock:digest` waits for the engine to report hashes (U1). `airlock:fetched-at` is read from the hot tier's raw events (the build's first fetch once they are archived). The encoder drops properties from SPDX, so the exporter adds them as SPDX package annotations.
 
 ### 6.8 Continuous vulnerability analysis
 
@@ -569,7 +571,8 @@ ledger.build_manifests(build_id PK, project_id, version_ids bigint[], first_at, 
                                                   -- compact per-build component set (§9.1)
 ledger.usage_summary(project_id, version_id, first_seen, last_seen, build_count, last_build_id)
 ledger.archive_segments(period, tier, uri, rows, sha256, archived_at)
-ledger.declared_sboms(id, build_id|project_id, format, blob_ref, uploaded_at)
+ledger.declared_files(build_id, sha256, project_id, file, ecosystem, bytes, parts, parts_seen, declared_at)
+ledger.declared_components(build_id, sha256, version_id, scope)   -- M5: the file is not kept (ADR-0016)
 
 policy.policies(name, revision, doc jsonb, applied_by, applied_at)
 policy.decisions(id, purl_version, digest NULL, scope, state, shadow_state, reasons jsonb,

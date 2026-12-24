@@ -1330,7 +1330,7 @@ type ListFindingsParams struct {
 	// Project Only versions this project used, by ID (prj_…) or path.
 	Project *string `form:"project,omitempty" json:"project,omitempty"`
 
-	// Build Only versions this build fetched, by ID (bld_…) or identity (project~build).
+	// Build Only versions this build fetched or declared, by ID (bld_…) or identity (project~build).
 	Build *string `form:"build,omitempty" json:"build,omitempty"`
 
 	// Package Only this package, as a versionless package URL.
@@ -1517,7 +1517,7 @@ type ClientInterface interface {
 
 	// GetBuildSbom A build's SBOM
 	//
-	// Every version the build fetched, as CycloneDX 1.6 or SPDX 2.3 JSON, with Airlock's annotations (see getProjectSbom).
+	// Every version the build fetched or declared, as CycloneDX 1.6 or SPDX 2.3 JSON, with Airlock's annotations (see getProjectSbom).
 	//
 	// Corresponds with GET /v1/builds/{build}/sbom (the `GetBuildSbom` operationId).
 	GetBuildSbom(ctx context.Context, build string, params *GetBuildSbomParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -1809,7 +1809,7 @@ func (c *Client) GetBuild(ctx context.Context, build string, reqEditors ...Reque
 
 // GetBuildSbom A build's SBOM
 //
-// Every version the build fetched, as CycloneDX 1.6 or SPDX 2.3 JSON, with Airlock's annotations (see getProjectSbom).
+// Every version the build fetched or declared, as CycloneDX 1.6 or SPDX 2.3 JSON, with Airlock's annotations (see getProjectSbom).
 //
 // Corresponds with GET /v1/builds/{build}/sbom (the `GetBuildSbom` operationId).
 func (c *Client) GetBuildSbom(ctx context.Context, build string, params *GetBuildSbomParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -3878,7 +3878,7 @@ type ClientWithResponsesInterface interface {
 
 	// GetBuildSbomWithResponse A build's SBOM
 	//
-	// Every version the build fetched, as CycloneDX 1.6 or SPDX 2.3 JSON, with Airlock's annotations (see getProjectSbom).
+	// Every version the build fetched or declared, as CycloneDX 1.6 or SPDX 2.3 JSON, with Airlock's annotations (see getProjectSbom).
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -5617,7 +5617,7 @@ func (c *ClientWithResponses) GetBuildWithResponse(ctx context.Context, build st
 
 // GetBuildSbomWithResponse A build's SBOM
 //
-// Every version the build fetched, as CycloneDX 1.6 or SPDX 2.3 JSON, with Airlock's annotations (see getProjectSbom).
+// Every version the build fetched or declared, as CycloneDX 1.6 or SPDX 2.3 JSON, with Airlock's annotations (see getProjectSbom).
 //
 // Returns a wrapper object for the known response body format(s).
 //
