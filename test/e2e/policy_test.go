@@ -137,6 +137,7 @@ func TestMalwareIsRefused(t *testing.T) {
 	refused = true
 	t.Logf("all five refused %s after the advisory", time.Since(start).Round(time.Second))
 
+	checkWhy(t, "pkg:npm/airlock-fixture-hello@1.1.0", mal)
 	t.Run("resolvers", func(t *testing.T) { resolvePrevious(t, ns) })
 	checkShadow(t, fs, shadow)
 
@@ -306,3 +307,23 @@ func TestFailClosed(t *testing.T) {
 
 // staleAfter is the fixtures stack's snapshot.stale_after.
 const staleAfter = 20 * time.Second
+
+// checkWhy: airlockctl why's answer names the enforce rule, its evidence
+// and the snapshot revision edges enforce the denial from.
+func checkWhy(t *testing.T, purl, advisory string) {
+	t.Helper()
+	r, err := cpClient(t).GetPackageWhyWithResponse(t.Context(), purl)
+	if err != nil || r.JSON200 == nil {
+		t.Fatalf("why %s: %v %s", purl, err, r.Body)
+	}
+	w := r.JSON200
+	if w.Decision == nil || string(w.Decision.State) != "denied" || w.Snapshot == nil || w.Snapshot.Revision == 0 || len(w.History) == 0 {
+		t.Fatalf("why %s: %s", purl, r.Body)
+	}
+	for _, m := range w.Decision.Matches {
+		if string(m.Mode) == "enforce" && len(m.Evidence) == 1 && m.Evidence[0] == advisory {
+			return
+		}
+	}
+	t.Errorf("why %s names no enforce match on %s: %s", purl, advisory, r.Body)
+}

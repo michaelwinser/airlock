@@ -104,6 +104,37 @@ func (s *server) GetPackageDecision(ctx context.Context, req gen.GetPackageDecis
 	return gen.GetPackageDecision200JSONResponse(decisionOut(d, events)), nil
 }
 
+// GetPackageWhy implements gen.StrictServerInterface.
+func (s *server) GetPackageWhy(ctx context.Context, req gen.GetPackageWhyRequestObject) (gen.GetPackageWhyResponseObject, error) {
+	pkg, version, err := splitPURL(req.Purl)
+	if err != nil {
+		return nil, err
+	}
+	if version == "" {
+		return nil, &badRequest{fmt.Errorf("%q has no version: why is per version, such as %s@1.0.0", req.Purl, pkg)}
+	}
+	w, err := s.policy.Why(ctx, pkg+"@"+version)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Mapped to a problem by classify.
+	}
+	return gen.GetPackageWhy200JSONResponse(whyOut(w)), nil
+}
+
+func whyOut(w policy.Why) gen.Why {
+	out := gen.Why{Purl: w.PURL, History: []gen.DecisionEvent{}, Cooldown: make([]gen.AgeRule, 0, len(w.Cooldown))}
+	if w.Decision != nil {
+		d := decisionOut(*w.Decision, w.History)
+		out.Decision, out.History = &d.Decision, d.History
+	}
+	if w.Revision > 0 {
+		out.Snapshot = &gen.SnapshotRef{Revision: w.Revision, IssuedAt: w.RevisionAt}
+	}
+	for _, a := range w.Cooldown {
+		out.Cooldown = append(out.Cooldown, gen.AgeRule{Rule: a.Rule, Mode: gen.AgeRuleMode(a.Mode), Age: a.Age.String()})
+	}
+	return out
+}
+
 func decisionOut(d policy.Decision, events []policy.DecisionEvent) gen.DecisionDetail {
 	out := gen.DecisionDetail{
 		Decision: gen.Decision{

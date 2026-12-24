@@ -120,3 +120,37 @@ func TestDecisionShow(t *testing.T) {
 		t.Errorf("paths %v", paths)
 	}
 }
+
+func TestWhy(t *testing.T) {
+	t.Parallel()
+	answers := map[string]string{
+		"/v1/packages/pkg:npm%2Fevil@1.0.0/why": `{"purl":"pkg:npm/evil@1.0.0",
+		  "decision":{"id":"d_01JG","purl":"pkg:npm/evil@1.0.0","state":"denied","shadow_state":"denied",
+		    "matches":[{"rule":"starter/deny-malware","mode":"enforce","effect":"deny","evidence":["MAL-1"]}],
+		    "created_at":"2026-12-24T12:00:00Z","updated_at":"2026-12-24T12:00:00Z"},
+		  "history":[{"to_state":"denied","to_shadow_state":"denied","matches":[],"cause":"new version","at":"2026-12-24T12:00:00Z"}],
+		  "snapshot":{"revision":31,"issued_at":"2026-12-24T12:00:02Z"},
+		  "cooldown":[{"rule":"starter/cooldown","mode":"enforce","age":"72h0m0s"}]}`,
+		"/v1/packages/pkg:npm%2Fnew@1.0.0/why": `{"purl":"pkg:npm/new@1.0.0","history":[],"cooldown":[]}`,
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, answers[r.URL.EscapedPath()])
+	}))
+	t.Cleanup(srv.Close)
+	vars := map[string]string{"AIRLOCK_SERVER": srv.URL, "AIRLOCK_TOKEN": testToken}
+	got := airlockctl(t, vars, "why", "pkg:npm/evil@1.0.0")
+	for _, want := range []string{
+		"pkg:npm/evil@1.0.0  DENIED\ndecision d_01JG",
+		"starter/deny-malware  enforce  MAL-1",
+		"Edges enforce this from snapshot revision 31 (issued 2026-12-24T12:00:02Z).",
+		"COOLDOWN\nRULE              MODE     AGE\nstarter/cooldown  enforce  72h0m0s\n",
+	} {
+		if got.code != 0 || !strings.Contains(got.stdout, want) {
+			t.Errorf("why: exit %d, want %q in\n%s", got.code, want, got.stdout)
+		}
+	}
+	if got := airlockctl(t, vars, "why", "pkg:npm/new@1.0.0"); got.code != 0 || !strings.Contains(got.stdout, "has no decision") || strings.Contains(got.stdout, "COOLDOWN") {
+		t.Errorf("unseen: %d\n%s", got.code, got.stdout)
+	}
+}

@@ -163,6 +163,32 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/DecisionDetail" }
         default: { $ref: "#/components/responses/Problem" }
+  /v1/packages/{purl}/why:
+    get:
+      operationId: getPackageWhy
+      summary: What the policy does to a package version, and why
+      description: >-
+        Reconstructs a refusal or an admission (ARCH-POL-4), for airlockctl
+        why: the decision on the version and every change to it, the rules
+        that matched in each mode with their evidence, the first snapshot
+        revision that carried the decision's current state (edges enforce
+        it from then on), and the age rules that apply to its ecosystem. A
+        version the control plane has never seen has no decision; the
+        answer is still 200, so the cooldown is shown.
+      tags: [policy]
+      parameters:
+        - name: purl
+          in: path
+          required: true
+          description: The package URL with its version, URL-escaped as one path segment.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The explanation.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Why" }
+        default: { $ref: "#/components/responses/Problem" }
   /v1/projects:
     post:
       operationId: createProject
@@ -615,6 +641,38 @@ components:
           type: array
           items: { type: string, enum: [admission, continuous] }
         age: { type: string, description: "For require: the minimum age, as a Go duration such as 72h0m0s." }
+    Why:
+      type: object
+      required: [purl, history, cooldown]
+      properties:
+        purl: { type: string, description: The versioned package URL asked about. }
+        decision:
+          $ref: "#/components/schemas/Decision"
+          description: Absent when the control plane has not seen the version; admission decides it on its first fetch.
+        history:
+          type: array
+          description: Every change to the decision, oldest first.
+          items: { $ref: "#/components/schemas/DecisionEvent" }
+        snapshot:
+          $ref: "#/components/schemas/SnapshotRef"
+          description: The first snapshot revision that carried the decision's current state. Absent until one has.
+        cooldown:
+          type: array
+          description: The age rules that apply to the version's ecosystem. Enforce rules hide versions younger than their age.
+          items: { $ref: "#/components/schemas/AgeRule" }
+    SnapshotRef:
+      type: object
+      required: [revision, issued_at]
+      properties:
+        revision: { type: integer, format: int64 }
+        issued_at: { type: string, format: date-time }
+    AgeRule:
+      type: object
+      required: [rule, mode, age]
+      properties:
+        rule: { type: string }
+        mode: { type: string, enum: [enforce, monitor] }
+        age: { type: string, description: "A Go duration, such as 72h0m0s." }
     DecisionDetail:
       type: object
       required: [decision, history]
