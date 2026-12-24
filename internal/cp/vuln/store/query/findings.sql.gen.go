@@ -43,6 +43,36 @@ func (q *Queries) AdvisoriesForPackages(ctx context.Context, purls []string) ([]
 	return items, nil
 }
 
+const advisoriesNamed = `-- name: AdvisoriesNamed :many
+SELECT id, doc FROM vuln.advisories WHERE id = $1 OR aliases @> ARRAY[$1::text] ORDER BY id
+`
+
+type AdvisoriesNamedRow struct {
+	ID  string
+	Doc []byte
+}
+
+// Advisories with this ID or alias.
+func (q *Queries) AdvisoriesNamed(ctx context.Context, name string) ([]AdvisoriesNamedRow, error) {
+	rows, err := q.db.Query(ctx, advisoriesNamed, name)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AdvisoriesNamedRow
+	for rows.Next() {
+		var i AdvisoriesNamedRow
+		if err := rows.Scan(&i.ID, &i.Doc); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const advisoryDoc = `-- name: AdvisoryDoc :one
 SELECT doc FROM vuln.advisories WHERE id = $1
 `
@@ -54,64 +84,51 @@ func (q *Queries) AdvisoryDoc(ctx context.Context, id string) ([]byte, error) {
 	return doc, err
 }
 
-const advisorySummary = `-- name: AdvisorySummary :one
-SELECT id, summary, severity, cvss_score, aliases, withdrawn, modified, published, doc FROM vuln.advisories WHERE id = $1
+const groupMembers = `-- name: GroupMembers :many
+SELECT f.id, f.group_id, f.advisory_id, f.version_id, f.package_purl, f.version, f.state,
+       f.first_seen_at, f.resolved_at, f.resolved_reason, a.doc
+FROM vuln.findings f JOIN vuln.advisories a ON a.id = f.advisory_id
+WHERE f.source = 'osv'
+  AND (f.group_id = ANY($1::uuid[]) OR (f.group_id IS NULL AND f.id = ANY($1::uuid[])))
+ORDER BY f.first_seen_at, f.id
 `
 
-type AdvisorySummaryRow struct {
-	ID        string
-	Summary   string
-	Severity  string
-	CvssScore pgtype.Float4
-	Aliases   []string
-	Withdrawn pgtype.Timestamptz
-	Modified  pgtype.Timestamptz
-	Published pgtype.Timestamptz
-	Doc       []byte
+type GroupMembersRow struct {
+	ID             pgtype.UUID
+	GroupID        pgtype.UUID
+	AdvisoryID     string
+	VersionID      int64
+	PackagePurl    string
+	Version        string
+	State          string
+	FirstSeenAt    pgtype.Timestamptz
+	ResolvedAt     pgtype.Timestamptz
+	ResolvedReason pgtype.Text
+	Doc            []byte
 }
 
-func (q *Queries) AdvisorySummary(ctx context.Context, id string) (AdvisorySummaryRow, error) {
-	row := q.db.QueryRow(ctx, advisorySummary, id)
-	var i AdvisorySummaryRow
-	err := row.Scan(
-		&i.ID,
-		&i.Summary,
-		&i.Severity,
-		&i.CvssScore,
-		&i.Aliases,
-		&i.Withdrawn,
-		&i.Modified,
-		&i.Published,
-		&i.Doc,
-	)
-	return i, err
-}
-
-const findingsByIDs = `-- name: FindingsByIDs :many
-SELECT id, advisory_id, version_id, package_purl, version, source, state, first_seen_at, resolved_at, resolved_reason, updated_at FROM vuln.findings WHERE id = ANY($1::uuid[]) ORDER BY id
-`
-
-func (q *Queries) FindingsByIDs(ctx context.Context, ids []pgtype.UUID) ([]VulnFinding, error) {
-	rows, err := q.db.Query(ctx, findingsByIDs, ids)
+// The findings of some groups, with their advisories, oldest first.
+func (q *Queries) GroupMembers(ctx context.Context, groupIds []pgtype.UUID) ([]GroupMembersRow, error) {
+	rows, err := q.db.Query(ctx, groupMembers, groupIds)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []VulnFinding
+	var items []GroupMembersRow
 	for rows.Next() {
-		var i VulnFinding
+		var i GroupMembersRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.GroupID,
 			&i.AdvisoryID,
 			&i.VersionID,
 			&i.PackagePurl,
 			&i.Version,
-			&i.Source,
 			&i.State,
 			&i.FirstSeenAt,
 			&i.ResolvedAt,
 			&i.ResolvedReason,
-			&i.UpdatedAt,
+			&i.Doc,
 		); err != nil {
 			return nil, err
 		}
@@ -123,24 +140,53 @@ func (q *Queries) FindingsByIDs(ctx context.Context, ids []pgtype.UUID) ([]VulnF
 	return items, nil
 }
 
-const listFindings = `-- name: ListFindings :many
-SELECT f.id, f.advisory_id, f.version_id, f.package_purl, f.version, f.state, f.first_seen_at, f.resolved_at, f.resolved_reason,
-       a.summary, a.severity, a.cvss_score, a.aliases, a.withdrawn, a.doc,
-       (CASE a.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END)::int AS rank
-FROM vuln.findings f JOIN vuln.advisories a ON a.id = f.advisory_id
-WHERE f.source = 'osv'
-  AND (NOT $1::boolean OR f.version_id = ANY($2::bigint[]))
-  AND ($3::text = '' OR f.package_purl = $3::text)
-  AND f.state = ANY($4::text[])
-  AND (CASE a.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END) >= $5::int
+const groupsOfAdvisories = `-- name: GroupsOfAdvisories :many
+SELECT DISTINCT COALESCE(group_id, id)::uuid AS group_id FROM vuln.findings
+WHERE advisory_id = ANY($1::text[]) AND source = 'osv'
+`
+
+func (q *Queries) GroupsOfAdvisories(ctx context.Context, advisoryIds []string) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, groupsOfAdvisories, advisoryIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var group_id pgtype.UUID
+		if err := rows.Scan(&group_id); err != nil {
+			return nil, err
+		}
+		items = append(items, group_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listFindingGroups = `-- name: ListFindingGroups :many
+WITH g AS (
+    SELECT COALESCE(f.group_id, f.id)::uuid AS group_id,
+           COALESCE(max((CASE a.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END)) FILTER (WHERE f.state = 'open'), max((CASE a.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END)))::int AS rank,
+           min(f.first_seen_at)::timestamptz AS first_seen_at,
+           bool_or(f.state = 'open')::boolean AS open
+    FROM vuln.findings f JOIN vuln.advisories a ON a.id = f.advisory_id
+    WHERE f.source = 'osv'
+      AND (NOT $1::boolean OR f.version_id = ANY($2::bigint[]))
+      AND ($3::text = '' OR f.package_purl = $3::text)
+    GROUP BY COALESCE(f.group_id, f.id)
+)
+SELECT g.group_id, g.rank, g.first_seen_at FROM g
+WHERE (CASE WHEN g.open THEN 'open' ELSE 'resolved' END) = ANY($4::text[])
+  AND g.rank >= $5::int
   AND ($6::boolean OR
-       ((CASE a.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END), f.first_seen_at, f.id)
-         < ($7::int, $8::timestamptz, $9::uuid))
-ORDER BY rank DESC, f.first_seen_at DESC, f.id DESC
+       (g.rank, g.first_seen_at, g.group_id) < ($7::int, $8::timestamptz, $9::uuid))
+ORDER BY g.rank DESC, g.first_seen_at DESC, g.group_id DESC
 LIMIT $10::int
 `
 
-type ListFindingsParams struct {
+type ListFindingGroupsParams struct {
 	Scoped      bool
 	VersionIds  []int64
 	PackagePurl string
@@ -153,30 +199,19 @@ type ListFindingsParams struct {
 	MaxRows     int32
 }
 
-type ListFindingsRow struct {
-	ID             pgtype.UUID
-	AdvisoryID     string
-	VersionID      int64
-	PackagePurl    string
-	Version        string
-	State          string
-	FirstSeenAt    pgtype.Timestamptz
-	ResolvedAt     pgtype.Timestamptz
-	ResolvedReason pgtype.Text
-	Summary        string
-	Severity       string
-	CvssScore      pgtype.Float4
-	Aliases        []string
-	Withdrawn      pgtype.Timestamptz
-	Doc            []byte
-	Rank           int32
+type ListFindingGroupsRow struct {
+	GroupID     pgtype.UUID
+	Rank        int32
+	FirstSeenAt pgtype.Timestamptz
 }
 
-// Findings with their advisory, most severe first, then newest. Filters:
-// scoped (only version_ids), package_purl (” for any), min_rank (0 for
-// any severity) and states. Keyset paging on (rank, first_seen_at, id).
-func (q *Queries) ListFindings(ctx context.Context, arg ListFindingsParams) ([]ListFindingsRow, error) {
-	rows, err := q.db.Query(ctx, listFindings,
+// Finding groups (migration 0012), most severe first, then newest. A
+// group is open if any member is; its rank is its open members' highest
+// severity (all members', if none is open). Filters: scoped (only
+// version_ids), package_purl (” for any), min_rank (0 for any severity)
+// and states. Keyset paging on (rank, first_seen_at, group_id).
+func (q *Queries) ListFindingGroups(ctx context.Context, arg ListFindingGroupsParams) ([]ListFindingGroupsRow, error) {
+	rows, err := q.db.Query(ctx, listFindingGroups,
 		arg.Scoped,
 		arg.VersionIds,
 		arg.PackagePurl,
@@ -192,27 +227,10 @@ func (q *Queries) ListFindings(ctx context.Context, arg ListFindingsParams) ([]L
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListFindingsRow
+	var items []ListFindingGroupsRow
 	for rows.Next() {
-		var i ListFindingsRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.AdvisoryID,
-			&i.VersionID,
-			&i.PackagePurl,
-			&i.Version,
-			&i.State,
-			&i.FirstSeenAt,
-			&i.ResolvedAt,
-			&i.ResolvedReason,
-			&i.Summary,
-			&i.Severity,
-			&i.CvssScore,
-			&i.Aliases,
-			&i.Withdrawn,
-			&i.Doc,
-			&i.Rank,
-		); err != nil {
+		var i ListFindingGroupsRow
+		if err := rows.Scan(&i.GroupID, &i.Rank, &i.FirstSeenAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -237,7 +255,7 @@ func (q *Queries) LockPackages(ctx context.Context, purls []string) error {
 }
 
 const openFindingsByAdvisory = `-- name: OpenFindingsByAdvisory :many
-SELECT id, advisory_id, version_id, package_purl, version, source, state, first_seen_at, resolved_at, resolved_reason, updated_at FROM vuln.findings WHERE advisory_id = $1 AND source = $2 AND state = 'open'
+SELECT id, advisory_id, version_id, package_purl, version, source, state, first_seen_at, resolved_at, resolved_reason, updated_at, group_id FROM vuln.findings WHERE advisory_id = $1 AND source = $2 AND state = 'open'
 `
 
 type OpenFindingsByAdvisoryParams struct {
@@ -266,6 +284,7 @@ func (q *Queries) OpenFindingsByAdvisory(ctx context.Context, arg OpenFindingsBy
 			&i.ResolvedAt,
 			&i.ResolvedReason,
 			&i.UpdatedAt,
+			&i.GroupID,
 		); err != nil {
 			return nil, err
 		}
@@ -278,7 +297,7 @@ func (q *Queries) OpenFindingsByAdvisory(ctx context.Context, arg OpenFindingsBy
 }
 
 const openFindingsByVersions = `-- name: OpenFindingsByVersions :many
-SELECT id, advisory_id, version_id, package_purl, version, source, state, first_seen_at, resolved_at, resolved_reason, updated_at FROM vuln.findings WHERE version_id = ANY($1::bigint[]) AND source = $2 AND state = 'open'
+SELECT id, advisory_id, version_id, package_purl, version, source, state, first_seen_at, resolved_at, resolved_reason, updated_at, group_id FROM vuln.findings WHERE version_id = ANY($1::bigint[]) AND source = $2 AND state = 'open'
 `
 
 type OpenFindingsByVersionsParams struct {
@@ -307,6 +326,7 @@ func (q *Queries) OpenFindingsByVersions(ctx context.Context, arg OpenFindingsBy
 			&i.ResolvedAt,
 			&i.ResolvedReason,
 			&i.UpdatedAt,
+			&i.GroupID,
 		); err != nil {
 			return nil, err
 		}
@@ -318,36 +338,60 @@ func (q *Queries) OpenFindingsByVersions(ctx context.Context, arg OpenFindingsBy
 	return items, nil
 }
 
-const resolvedFindingsByAdvisory = `-- name: ResolvedFindingsByAdvisory :many
-SELECT id, advisory_id, version_id, package_purl, version, source, state, first_seen_at, resolved_at, resolved_reason, updated_at FROM vuln.findings WHERE advisory_id = $1 AND source = $2 AND state = 'resolved' ORDER BY resolved_at DESC
+const ungrouped = `-- name: Ungrouped :one
+SELECT EXISTS (SELECT 1 FROM vuln.findings WHERE group_id IS NULL)::boolean
 `
 
-type ResolvedFindingsByAdvisoryParams struct {
-	AdvisoryID string
+func (q *Queries) Ungrouped(ctx context.Context) (bool, error) {
+	row := q.db.QueryRow(ctx, ungrouped)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const versionFindings = `-- name: VersionFindings :many
+SELECT f.id, f.group_id, f.version_id, f.package_purl, f.version, f.state, f.advisory_id, a.aliases
+FROM vuln.findings f JOIN vuln.advisories a ON a.id = f.advisory_id
+WHERE f.version_id = ANY($1::bigint[]) AND f.source = $2
+ORDER BY f.version_id, f.first_seen_at, f.id
+`
+
+type VersionFindingsParams struct {
+	VersionIds []int64
 	Source     string
 }
 
-func (q *Queries) ResolvedFindingsByAdvisory(ctx context.Context, arg ResolvedFindingsByAdvisoryParams) ([]VulnFinding, error) {
-	rows, err := q.db.Query(ctx, resolvedFindingsByAdvisory, arg.AdvisoryID, arg.Source)
+type VersionFindingsRow struct {
+	ID          pgtype.UUID
+	GroupID     pgtype.UUID
+	VersionID   int64
+	PackagePurl string
+	Version     string
+	State       string
+	AdvisoryID  string
+	Aliases     []string
+}
+
+// Every finding of some versions, any state, with its advisory's IDs,
+// oldest first per version: what grouping reads.
+func (q *Queries) VersionFindings(ctx context.Context, arg VersionFindingsParams) ([]VersionFindingsRow, error) {
+	rows, err := q.db.Query(ctx, versionFindings, arg.VersionIds, arg.Source)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []VulnFinding
+	var items []VersionFindingsRow
 	for rows.Next() {
-		var i VulnFinding
+		var i VersionFindingsRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.AdvisoryID,
+			&i.GroupID,
 			&i.VersionID,
 			&i.PackagePurl,
 			&i.Version,
-			&i.Source,
 			&i.State,
-			&i.FirstSeenAt,
-			&i.ResolvedAt,
-			&i.ResolvedReason,
-			&i.UpdatedAt,
+			&i.AdvisoryID,
+			&i.Aliases,
 		); err != nil {
 			return nil, err
 		}

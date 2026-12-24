@@ -55,4 +55,5 @@ type VulnFinding struct {
 	ResolvedAt     pgtype.Timestamptz
 	ResolvedReason pgtype.Text
 	UpdatedAt      pgtype.Timestamptz
+	GroupID        pgtype.UUID
 }

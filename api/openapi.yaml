@@ -365,15 +365,19 @@ paths:
       operationId: getAdvisory
       summary: An advisory, and who it affects
       description: >-
-        The advisory, every version it affects or affected, and, for each
-        affected version, the projects that used it (FR-5.3): "affected
-        projects for advisory X".
+        The advisory, every version the vulnerability affects or affected
+        (as findings, grouped as in listFindings), and, for each affected
+        version, the projects that used it (FR-5.3): "affected projects for
+        advisory X".
       tags: [vuln]
       parameters:
         - name: advisory
           in: path
           required: true
-          description: The advisory's OSV ID, such as GHSA-… or GO-2020-0015.
+          description: >-
+            The advisory's OSV ID, such as GHSA-… or GO-2020-0015, or any of
+            its aliases, such as CVE-…. Where several advisories have that
+            alias, the most severe is shown.
           schema: { type: string }
       responses:
         "200":
@@ -470,10 +474,21 @@ components:
           description: Pass as cursor for the next page; absent on the last page.
     Finding:
       type: object
-      required: [id, advisory, purl, version, state, first_seen_at]
+      description: >-
+        One vulnerability affecting one version. OSV often reports a
+        vulnerability under several IDs (a GHSA and a RUSTSEC advisory that
+        alias each other, say); Airlock shows them as one finding. advisory
+        is the most severe of them that is still open, and also_known_as
+        lists the other IDs. The finding is open while any of them affects
+        the version.
+      required: [id, advisory, also_known_as, purl, version, state, first_seen_at]
       properties:
         id: { type: string, description: "fnd_ followed by a ULID." }
         advisory: { $ref: "#/components/schemas/AdvisorySummary" }
+        also_known_as:
+          type: array
+          items: { type: string }
+          description: Every other ID of the vulnerability, sorted, such as CVE-… and the other advisories reporting it.
         purl: { type: string, description: "Versionless package URL." }
         version: { type: string }
         fixed_in: { type: string, description: "The lowest version the advisory says fixes it; absent if it names none." }

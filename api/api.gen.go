@@ -187,6 +187,7 @@ type AdvisorySummarySeverity string
 
 // AffectedVersion defines model for AffectedVersion.
 type AffectedVersion struct {
+	// Finding One vulnerability affecting one version. OSV often reports a vulnerability under several IDs (a GHSA and a RUSTSEC advisory that alias each other, say); Airlock shows them as one finding. advisory is the most severe of them that is still open, and also_known_as lists the other IDs. The finding is open while any of them affects the version.
 	Finding Finding `json:"finding"`
 	Users   []Usage `json:"users"`
 }
@@ -355,10 +356,13 @@ type EventBatch struct {
 	Schema string `json:"schema"`
 }
 
-// Finding defines model for Finding.
+// Finding One vulnerability affecting one version. OSV often reports a vulnerability under several IDs (a GHSA and a RUSTSEC advisory that alias each other, say); Airlock shows them as one finding. advisory is the most severe of them that is still open, and also_known_as lists the other IDs. The finding is open while any of them affects the version.
 type Finding struct {
-	Advisory    AdvisorySummary `json:"advisory"`
-	FirstSeenAt time.Time       `json:"first_seen_at"`
+	Advisory AdvisorySummary `json:"advisory"`
+
+	// AlsoKnownAs Every other ID of the vulnerability, sorted, such as CVE-… and the other advisories reporting it.
+	AlsoKnownAs []string  `json:"also_known_as"`
+	FirstSeenAt time.Time `json:"first_seen_at"`
 
 	// FixedIn The lowest version the advisory says fixes it; absent if it names none.
 	FixedIn *string `json:"fixed_in,omitempty"`
@@ -613,6 +617,7 @@ type VulnStatus struct {
 
 // WebhookEvent What Airlock POSTs to webhooks.url (docs/webhooks.md). Not served by any endpoint. finding is as it stood when the event happened; a reopened finding is sent as finding.created.
 type WebhookEvent struct {
+	// Finding One vulnerability affecting one version. OSV often reports a vulnerability under several IDs (a GHSA and a RUSTSEC advisory that alias each other, say); Airlock shows them as one finding. advisory is the most severe of them that is still open, and also_known_as lists the other IDs. The finding is open while any of them affects the version.
 	Finding Finding `json:"finding"`
 
 	// Id evt_ followed by a ULID; the same on every retry.
@@ -812,7 +817,7 @@ type ClientInterface interface {
 
 	// GetAdvisory An advisory, and who it affects
 	//
-	// The advisory, every version it affects or affected, and, for each affected version, the projects that used it (FR-5.3): "affected projects for advisory X".
+	// The advisory, every version the vulnerability affects or affected (as findings, grouped as in listFindings), and, for each affected version, the projects that used it (FR-5.3): "affected projects for advisory X".
 	//
 	// Corresponds with GET /v1/advisories/{advisory} (the `GetAdvisory` operationId).
 	GetAdvisory(ctx context.Context, advisory string, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -977,7 +982,7 @@ type ClientInterface interface {
 
 // GetAdvisory An advisory, and who it affects
 //
-// The advisory, every version it affects or affected, and, for each affected version, the projects that used it (FR-5.3): "affected projects for advisory X".
+// The advisory, every version the vulnerability affects or affected (as findings, grouped as in listFindings), and, for each affected version, the projects that used it (FR-5.3): "affected projects for advisory X".
 //
 // Corresponds with GET /v1/advisories/{advisory} (the `GetAdvisory` operationId).
 func (c *Client) GetAdvisory(ctx context.Context, advisory string, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -2352,7 +2357,7 @@ type ClientWithResponsesInterface interface {
 
 	// GetAdvisoryWithResponse An advisory, and who it affects
 	//
-	// The advisory, every version it affects or affected, and, for each affected version, the projects that used it (FR-5.3): "affected projects for advisory X".
+	// The advisory, every version the vulnerability affects or affected (as findings, grouped as in listFindings), and, for each affected version, the projects that used it (FR-5.3): "affected projects for advisory X".
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -3423,7 +3428,7 @@ func (r GetStatusResponse) ContentType() string {
 
 // GetAdvisoryWithResponse An advisory, and who it affects
 //
-// The advisory, every version it affects or affected, and, for each affected version, the projects that used it (FR-5.3): "affected projects for advisory X".
+// The advisory, every version the vulnerability affects or affected (as findings, grouped as in listFindings), and, for each affected version, the projects that used it (FR-5.3): "affected projects for advisory X".
 //
 // Returns a wrapper object for the known response body format(s).
 //

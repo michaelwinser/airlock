@@ -23,8 +23,9 @@ SELECT * FROM vuln.findings WHERE version_id = ANY(@version_ids::bigint[]) AND s
 -- name: OpenFinding :batchone
 -- Opens a finding, or reopens a resolved one. Returns a row only if it
 -- was not already open: created is true for a new one.
-INSERT INTO vuln.findings (id, advisory_id, version_id, package_purl, version, source, state, first_seen_at, updated_at)
-VALUES (@id, @advisory_id, @version_id, @package_purl, @version, @source, 'open', @now, @now)
+-- A new finding starts as a group of its own.
+INSERT INTO vuln.findings (id, group_id, advisory_id, version_id, package_purl, version, source, state, first_seen_at, updated_at)
+VALUES (@id, @id, @advisory_id, @version_id, @package_purl, @version, @source, 'open', @now, @now)
 ON CONFLICT (advisory_id, version_id, source) DO UPDATE
 SET state = 'open', resolved_at = NULL, resolved_reason = NULL, updated_at = EXCLUDED.updated_at
 WHERE vuln.findings.state = 'resolved'
@@ -35,30 +36,58 @@ UPDATE vuln.findings SET state = 'resolved', resolved_at = @now, resolved_reason
 WHERE id = @id AND state = 'open'
 RETURNING id;
 
--- name: ListFindings :many
--- Findings with their advisory, most severe first, then newest. Filters:
--- scoped (only version_ids), package_purl ('' for any), min_rank (0 for
--- any severity) and states. Keyset paging on (rank, first_seen_at, id).
-SELECT f.id, f.advisory_id, f.version_id, f.package_purl, f.version, f.state, f.first_seen_at, f.resolved_at, f.resolved_reason,
-       a.summary, a.severity, a.cvss_score, a.aliases, a.withdrawn, a.doc,
-       (CASE a.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END)::int AS rank
-FROM vuln.findings f JOIN vuln.advisories a ON a.id = f.advisory_id
-WHERE f.source = 'osv'
-  AND (NOT sqlc.arg(scoped)::boolean OR f.version_id = ANY(sqlc.arg(version_ids)::bigint[]))
-  AND (sqlc.arg(package_purl)::text = '' OR f.package_purl = sqlc.arg(package_purl)::text)
-  AND f.state = ANY(sqlc.arg(states)::text[])
-  AND (CASE a.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END) >= sqlc.arg(min_rank)::int
+-- name: ListFindingGroups :many
+-- Finding groups (migration 0012), most severe first, then newest. A
+-- group is open if any member is; its rank is its open members' highest
+-- severity (all members', if none is open). Filters: scoped (only
+-- version_ids), package_purl ('' for any), min_rank (0 for any severity)
+-- and states. Keyset paging on (rank, first_seen_at, group_id).
+WITH g AS (
+    SELECT COALESCE(f.group_id, f.id)::uuid AS group_id,
+           COALESCE(max((CASE a.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END)) FILTER (WHERE f.state = 'open'), max((CASE a.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END)))::int AS rank,
+           min(f.first_seen_at)::timestamptz AS first_seen_at,
+           bool_or(f.state = 'open')::boolean AS open
+    FROM vuln.findings f JOIN vuln.advisories a ON a.id = f.advisory_id
+    WHERE f.source = 'osv'
+      AND (NOT sqlc.arg(scoped)::boolean OR f.version_id = ANY(sqlc.arg(version_ids)::bigint[]))
+      AND (sqlc.arg(package_purl)::text = '' OR f.package_purl = sqlc.arg(package_purl)::text)
+    GROUP BY COALESCE(f.group_id, f.id)
+)
+SELECT g.group_id, g.rank, g.first_seen_at FROM g
+WHERE (CASE WHEN g.open THEN 'open' ELSE 'resolved' END) = ANY(sqlc.arg(states)::text[])
+  AND g.rank >= sqlc.arg(min_rank)::int
   AND (sqlc.arg(first_page)::boolean OR
-       ((CASE a.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END), f.first_seen_at, f.id)
-         < (sqlc.arg(after_rank)::int, sqlc.arg(after_seen)::timestamptz, sqlc.arg(after_id)::uuid))
-ORDER BY rank DESC, f.first_seen_at DESC, f.id DESC
+       (g.rank, g.first_seen_at, g.group_id) < (sqlc.arg(after_rank)::int, sqlc.arg(after_seen)::timestamptz, sqlc.arg(after_id)::uuid))
+ORDER BY g.rank DESC, g.first_seen_at DESC, g.group_id DESC
 LIMIT sqlc.arg(max_rows)::int;
 
--- name: AdvisorySummary :one
-SELECT id, summary, severity, cvss_score, aliases, withdrawn, modified, published, doc FROM vuln.advisories WHERE id = @id;
+-- name: GroupMembers :many
+-- The findings of some groups, with their advisories, oldest first.
+SELECT f.id, f.group_id, f.advisory_id, f.version_id, f.package_purl, f.version, f.state,
+       f.first_seen_at, f.resolved_at, f.resolved_reason, a.doc
+FROM vuln.findings f JOIN vuln.advisories a ON a.id = f.advisory_id
+WHERE f.source = 'osv'
+  AND (f.group_id = ANY(@group_ids::uuid[]) OR (f.group_id IS NULL AND f.id = ANY(@group_ids::uuid[])))
+ORDER BY f.first_seen_at, f.id;
 
--- name: ResolvedFindingsByAdvisory :many
-SELECT * FROM vuln.findings WHERE advisory_id = @advisory_id AND source = @source AND state = 'resolved' ORDER BY resolved_at DESC;
+-- name: AdvisoriesNamed :many
+-- Advisories with this ID or alias.
+SELECT id, doc FROM vuln.advisories WHERE id = @name OR aliases @> ARRAY[@name::text] ORDER BY id;
 
--- name: FindingsByIDs :many
-SELECT * FROM vuln.findings WHERE id = ANY(@ids::uuid[]) ORDER BY id;
+-- name: GroupsOfAdvisories :many
+SELECT DISTINCT COALESCE(group_id, id)::uuid AS group_id FROM vuln.findings
+WHERE advisory_id = ANY(@advisory_ids::text[]) AND source = 'osv';
+
+-- name: VersionFindings :many
+-- Every finding of some versions, any state, with its advisory's IDs,
+-- oldest first per version: what grouping reads.
+SELECT f.id, f.group_id, f.version_id, f.package_purl, f.version, f.state, f.advisory_id, a.aliases
+FROM vuln.findings f JOIN vuln.advisories a ON a.id = f.advisory_id
+WHERE f.version_id = ANY(@version_ids::bigint[]) AND f.source = @source
+ORDER BY f.version_id, f.first_seen_at, f.id;
+
+-- name: SetFindingGroup :batchexec
+UPDATE vuln.findings SET group_id = @group_id WHERE id = @id;
+
+-- name: Ungrouped :one
+SELECT EXISTS (SELECT 1 FROM vuln.findings WHERE group_id IS NULL)::boolean;

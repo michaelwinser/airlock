@@ -8,7 +8,7 @@ import (
 )
 
 const finding = `{"id":"fnd_1","advisory":{"id":"GO-2020-0015","summary":"Infinite loop when decoding some inputs in golang.org/x/text","severity":"high","aliases":["CVE-2020-14040"]},
-	"purl":"pkg:golang/golang.org/x/text","version":"v0.0.0-20170915032832-14c0d48ead0c","fixed_in":"v0.3.3","state":"open","first_seen_at":"2026-12-23T12:00:00Z"}`
+	"also_known_as":["CVE-2020-14040","GHSA-5rcv-m4m3-hfh7"],"purl":"pkg:golang/golang.org/x/text","version":"v0.0.0-20170915032832-14c0d48ead0c","fixed_in":"v0.3.3","state":"open","first_seen_at":"2026-12-23T12:00:00Z"}`
 
 func TestVulnsCommands(t *testing.T) {
 	t.Parallel()
@@ -37,15 +37,15 @@ func TestVulnsCommands(t *testing.T) {
 	}{
 		{
 			[]string{"vulns", "--project", "team-a/api", "--severity", "high"},
-			"SEVERITY  ADVISORY      PACKAGE                       VERSION                             FIXED IN  STATE  SUMMARY\n" +
-				"HIGH      GO-2020-0015  pkg:golang/golang.org/x/text  v0.0.0-20170915032832-14c0d48ead0c  v0.3.3    open   Infinite loop when decoding some inputs in golang.org/x/text\n",
+			"SEVERITY  ADVISORY      CVE             PACKAGE                       VERSION                             FIXED IN  STATE  SUMMARY\n" +
+				"HIGH      GO-2020-0015  CVE-2020-14040  pkg:golang/golang.org/x/text  v0.0.0-20170915032832-14c0d48ead0c  v0.3.3    open   Infinite loop when decoding some inputs in golang.org/x/text\n",
 			"/v1/findings?project=team-a%2Fapi&severity=high&limit=100",
 		},
 		{[]string{"vulns", "--project", "quiet"}, "No findings.\n", "/v1/findings?project=quiet&limit=100"},
 		{
 			[]string{"vulns", "-o", "csv", "--state", "all"},
-			"SEVERITY,ADVISORY,PACKAGE,VERSION,FIXED IN,STATE,SUMMARY\n" +
-				"HIGH,GO-2020-0015,pkg:golang/golang.org/x/text,v0.0.0-20170915032832-14c0d48ead0c,v0.3.3,open,Infinite loop when decoding some inputs in golang.org/x/text\n",
+			"SEVERITY,ADVISORY,CVE,PACKAGE,VERSION,FIXED IN,STATE,SUMMARY,ALSO KNOWN AS\n" +
+				"HIGH,GO-2020-0015,CVE-2020-14040,pkg:golang/golang.org/x/text,v0.0.0-20170915032832-14c0d48ead0c,v0.3.3,open,Infinite loop when decoding some inputs in golang.org/x/text,CVE-2020-14040 GHSA-5rcv-m4m3-hfh7\n",
 			"/v1/findings?state=all&limit=100",
 		},
 		{

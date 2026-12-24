@@ -98,6 +98,9 @@ func Run(ctx context.Context, opts Options) error {
 	if err != nil {
 		return err
 	}
+	if err := vulns.regroup(ctx, pool); err != nil {
+		return err
+	}
 	catalog := catalogstore.New(pool, vulns.onNewVersions)
 	vulns.matchCatalog(catalog)
 	runner, err := jobs.NewRunner(jobs.RunnerOptions{
@@ -193,6 +196,19 @@ func (v *vulnParts) onNewVersions(ctx context.Context, tx pgx.Tx, ids []int64) e
 		return nil
 	}
 	return v.queue.Enqueue(ctx, tx, jobs.Spec{Kind: match.KindVersions, Payload: match.VersionsPayload{VersionIDs: ids}}) //nolint:wrapcheck // Says what failed.
+}
+
+// regroup has every catalog version matched again if some findings are
+// not grouped yet (migration 0012): matching groups them.
+func (v *vulnParts) regroup(ctx context.Context, pool *pgxpool.Pool) error {
+	if v == nil {
+		return nil
+	}
+	ungrouped, err := v.match.Store.Ungrouped(ctx)
+	if err != nil || !ungrouped {
+		return err //nolint:wrapcheck // Says what failed.
+	}
+	return v.queue.Enqueue(ctx, pool, jobs.Spec{Kind: match.KindAll, Key: "all"}) //nolint:wrapcheck // Says what failed.
 }
 
 func (v *vulnParts) matchCatalog(c match.Catalog) {

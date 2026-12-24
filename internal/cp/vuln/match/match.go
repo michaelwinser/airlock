@@ -47,8 +47,9 @@ type Catalog interface {
 	VersionsAfter(ctx context.Context, after int64, limit int) ([]catalog.Version, error)
 }
 
-// Changed is called in the matching transaction with what it changed, so
-// that notifications commit with the findings.
+// Changed is called in the matching transaction with the finding groups
+// matching opened or resolved (store.Matching.Regroup), so that
+// notifications commit with the findings.
 type Changed func(ctx context.Context, m *store.Matching, changes []vuln.FindingChange) error
 
 // Options are a Matcher's dependencies.
@@ -135,12 +136,14 @@ func (m *Matcher) Advisory(ctx context.Context, advisoryID string) error {
 			return err //nolint:wrapcheck // Says what failed.
 		}
 		var want []vuln.Finding
+		var versions []int64
 		for _, pkg := range a.Packages {
 			vs, err := m.opts.Catalog.VersionsOf(ctx, pkg, "")
 			if err != nil {
 				return err //nolint:wrapcheck // Says what failed.
 			}
 			for _, v := range vs {
+				versions = append(versions, v.ID)
 				if a.Affects(v.Package, v.Version) {
 					want = append(want, finding(a.ID, v))
 				}
@@ -151,7 +154,7 @@ func (m *Matcher) Advisory(ctx context.Context, advisoryID string) error {
 		if err != nil {
 			return err //nolint:wrapcheck // Says what failed.
 		}
-		return m.changed(ctx, tx, changes)
+		return m.changed(ctx, tx, versions, changes)
 	})
 }
 
@@ -188,18 +191,25 @@ func (m *Matcher) Versions(ctx context.Context, vs []catalog.Version) error {
 		if err != nil {
 			return err //nolint:wrapcheck // Says what failed.
 		}
-		return m.changed(ctx, tx, changes)
+		return m.changed(ctx, tx, ids, changes)
 	})
 }
 
-func (m *Matcher) changed(ctx context.Context, tx *store.Matching, changes []vuln.FindingChange) error {
+// changed regroups the findings of versions, the versions matching
+// considered, and of those it changed, and tells Changed which groups
+// opened or resolved.
+func (m *Matcher) changed(ctx context.Context, tx *store.Matching, versions []int64, changes []vuln.FindingChange) error {
 	for _, c := range changes {
 		m.opts.Log.InfoContext(ctx, "vuln: finding "+c.Change, "advisory", c.AdvisoryID, "package", c.Package, "version", c.Version, "reason", c.Reason)
+		if !slices.Contains(versions, c.VersionID) {
+			versions = append(versions, c.VersionID)
+		}
 	}
-	if m.opts.Changed == nil || len(changes) == 0 {
-		return nil
+	groups, err := tx.Regroup(ctx, versions, changes)
+	if err != nil || m.opts.Changed == nil || len(groups) == 0 {
+		return err //nolint:wrapcheck // Says what failed.
 	}
-	return m.opts.Changed(ctx, tx, changes)
+	return m.opts.Changed(ctx, tx, groups)
 }
 
 func finding(advisoryID string, v catalog.Version) vuln.Finding {

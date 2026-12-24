@@ -9,8 +9,13 @@ signatures.
 
 | Type | When |
 |---|---|
-| `finding.created` | An advisory affects a version the catalog has: a new advisory, a changed one, or a new version of a package. Also sent when a resolved finding opens again. |
-| `finding.resolved` | It no longer does: the advisory was withdrawn (`resolved_reason: withdrawn`) or no longer names the version (`not_affected`). |
+| `finding.created` | A vulnerability affects a version the catalog has: a new advisory, a changed one, or a new version of a package. Also sent when a resolved finding opens again. |
+| `finding.resolved` | It no longer does: every advisory of it was withdrawn (`resolved_reason: withdrawn`) or no longer names the version (`not_affected`). |
+
+A finding is one vulnerability, however many advisories report it (docs/api.md,
+"Vulnerabilities"): a second advisory with the same CVE adds to the finding's
+`also_known_as` and sends nothing, and withdrawing one of two sends nothing
+either.
 
 The body is the API's `WebhookEvent` (`api/openapi.yaml`). Its `finding` is
 the API's `Finding`, as `GET /v1/findings` showed it when the change
@@ -27,6 +32,7 @@ happened:
                  "severity": "high", "aliases": ["CVE-2020-14040"], "modified_at": "…", "published_at": "…"},
     "purl": "pkg:golang/golang.org/x/text",
     "version": "v0.0.0-20170915032832-14c0d48ead0c",
+    "also_known_as": ["CVE-2020-14040", "GHSA-5rcv-m4m3-hfh7"],
     "fixed_in": "v0.3.3",
     "state": "open",
     "first_seen_at": "2026-12-23T12:00:10Z"
@@ -35,7 +41,7 @@ happened:
 ```
 
 To see which projects used the version, call `GET /v1/advisories/{id}`
-(or run `airlockctl advisory affected <id>`).
+(or run `airlockctl advisory affected <id>`), with any of its IDs.
 
 ## Delivery
 

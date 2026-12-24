@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -13,7 +14,10 @@ import (
 	gen "github.com/michaelwinser/airlock/api"
 )
 
-var findingHeader = []string{"SEVERITY", "ADVISORY", "PACKAGE", "VERSION", "FIXED IN", "STATE", "SUMMARY"}
+var findingHeader = []string{"SEVERITY", "ADVISORY", "CVE", "PACKAGE", "VERSION", "FIXED IN", "STATE", "SUMMARY"}
+
+// csvFindingHeader adds every other ID of the vulnerability.
+var csvFindingHeader = append(slices.Clone(findingHeader), "ALSO KNOWN AS")
 
 func newVulns(env Env) *cobra.Command {
 	var (
@@ -87,9 +91,9 @@ func renderFindings(output, raw string, list *gen.FindingList) string {
 	case "csv":
 		rows := make([][]string, 0, len(list.Items))
 		for _, f := range list.Items {
-			rows = append(rows, findingRow(f, false))
+			rows = append(rows, append(findingRow(f, false), strings.Join(f.AlsoKnownAs, " ")))
 		}
-		return csvOf(findingHeader, rows)
+		return csvOf(csvFindingHeader, rows)
 	}
 	if len(list.Items) == 0 && list.NextCursor == nil {
 		return "No findings.\n"
@@ -114,7 +118,23 @@ func findingRow(f gen.Finding, short bool) []string {
 	if f.ResolvedReason != nil {
 		state += " (" + string(*f.ResolvedReason) + ")"
 	}
-	return []string{strings.ToUpper(string(f.Advisory.Severity)), f.Advisory.Id, f.Purl, f.Version, fixed, state, summary}
+	return []string{strings.ToUpper(string(f.Advisory.Severity)), f.Advisory.Id, cves(f), f.Purl, f.Version, fixed, state, summary}
+}
+
+// cves are the CVE IDs a finding is known by, or "-": the ID people
+// usually look a vulnerability up by.
+func cves(f gen.Finding) string {
+	var out []string
+	for _, id := range append(append([]string{f.Advisory.Id}, f.Advisory.Aliases...), f.AlsoKnownAs...) {
+		if strings.HasPrefix(id, "CVE-") && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	if len(out) == 0 {
+		return "-"
+	}
+	slices.Sort(out)
+	return strings.Join(out, ",")
 }
 
 func newAdvisory(env Env) *cobra.Command {
@@ -124,10 +144,13 @@ func newAdvisory(env Env) *cobra.Command {
 		output string
 	)
 	affected := &cobra.Command{
-		Use:     "affected <advisory-id>",
-		Short:   "Show which projects used versions an advisory affects",
-		Example: "  airlockctl advisory affected GHSA-35jh-r3h4-6jhm\n  airlockctl advisory affected GO-2020-0015",
-		Args:    cobra.ExactArgs(1),
+		Use:   "affected <advisory-id>",
+		Short: "Show which projects used versions an advisory affects",
+		Long: "affected looks the advisory up by its OSV ID or any alias, such as a CVE, and lists every version\n" +
+			"the vulnerability affects or affected, with the projects that used it.",
+		Example: "  airlockctl advisory affected GHSA-35jh-r3h4-6jhm\n  airlockctl advisory affected CVE-2021-25900\n" +
+			"  airlockctl advisory affected GO-2020-0015",
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if output != "csv" && checkOutput(output) != nil {
 				return usagef("--output %q: use text, json or csv", output)

@@ -117,8 +117,8 @@ func (b *ClearAdvisoryPackagesBatchResults) Close() error {
 }
 
 const openFinding = `-- name: OpenFinding :batchone
-INSERT INTO vuln.findings (id, advisory_id, version_id, package_purl, version, source, state, first_seen_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, 'open', $7, $7)
+INSERT INTO vuln.findings (id, group_id, advisory_id, version_id, package_purl, version, source, state, first_seen_at, updated_at)
+VALUES ($1, $1, $2, $3, $4, $5, $6, 'open', $7, $7)
 ON CONFLICT (advisory_id, version_id, source) DO UPDATE
 SET state = 'open', resolved_at = NULL, resolved_reason = NULL, updated_at = EXCLUDED.updated_at
 WHERE vuln.findings.state = 'resolved'
@@ -149,6 +149,7 @@ type OpenFindingRow struct {
 
 // Opens a finding, or reopens a resolved one. Returns a row only if it
 // was not already open: created is true for a new one.
+// A new finding starts as a group of its own.
 func (q *Queries) OpenFinding(ctx context.Context, arg []OpenFindingParams) *OpenFindingBatchResults {
 	batch := &pgx.Batch{}
 	for _, a := range arg {
@@ -292,6 +293,55 @@ func (b *SetAdvisoryPackagesBatchResults) Exec(f func(int, error)) {
 }
 
 func (b *SetAdvisoryPackagesBatchResults) Close() error {
+	b.closed = true
+	return b.br.Close()
+}
+
+const setFindingGroup = `-- name: SetFindingGroup :batchexec
+UPDATE vuln.findings SET group_id = $1 WHERE id = $2
+`
+
+type SetFindingGroupBatchResults struct {
+	br     pgx.BatchResults
+	tot    int
+	closed bool
+}
+
+type SetFindingGroupParams struct {
+	GroupID pgtype.UUID
+	ID      pgtype.UUID
+}
+
+func (q *Queries) SetFindingGroup(ctx context.Context, arg []SetFindingGroupParams) *SetFindingGroupBatchResults {
+	batch := &pgx.Batch{}
+	for _, a := range arg {
+		vals := []any{
+			a.GroupID,
+			a.ID,
+		}
+		batch.Queue(setFindingGroup, vals...)
+	}
+	br := q.db.SendBatch(ctx, batch)
+	return &SetFindingGroupBatchResults{br, len(arg), false}
+}
+
+func (b *SetFindingGroupBatchResults) Exec(f func(int, error)) {
+	defer b.br.Close()
+	for t := 0; t < b.tot; t++ {
+		if b.closed {
+			if f != nil {
+				f(t, ErrBatchAlreadyClosed)
+			}
+			continue
+		}
+		_, err := b.br.Exec()
+		if f != nil {
+			f(t, err)
+		}
+	}
+}
+
+func (b *SetFindingGroupBatchResults) Close() error {
 	b.closed = true
 	return b.br.Close()
 }
