@@ -132,6 +132,17 @@ func TestWhy(t *testing.T) {
 		  "snapshot":{"revision":31,"issued_at":"2026-12-24T12:00:02Z"},
 		  "cooldown":[{"rule":"starter/cooldown","mode":"enforce","age":"72h0m0s"}]}`,
 		"/v1/packages/pkg:npm%2Fnew@1.0.0/why": `{"purl":"pkg:npm/new@1.0.0","history":[],"cooldown":[]}`,
+		"/v1/packages/pkg:npm%2Fyoung@1.0.0/why": `{"purl":"pkg:npm/young@1.0.0","history":[],
+		  "cooldown":[{"rule":"org/cooldown","mode":"enforce","age":"72h0m0s"}],
+		  "published_at":"2098-12-29T00:00:00Z","cooldown_until":"2099-01-01T00:00:00Z"}`,
+		"/v1/packages/pkg:npm%2Fold@1.0.0/why": `{"purl":"pkg:npm/old@1.0.0","history":[],
+		  "cooldown":[{"rule":"org/cooldown","mode":"enforce","age":"72h0m0s"}],
+		  "published_at":"2026-01-01T00:00:00Z","cooldown_until":"2026-01-04T00:00:00Z"}`,
+		"/v1/packages/pkg:npm%2Fok@1.0.0/why": `{"purl":"pkg:npm/ok@1.0.0","history":[],
+		  "cooldown":[{"rule":"org/cooldown","mode":"enforce","age":"72h0m0s"}],
+		  "published_at":"2098-12-29T00:00:00Z","cooldown_lifted":"approved"}`,
+		"/v1/packages/pkg:npm%2Funknown@1.0.0/why": `{"purl":"pkg:npm/unknown@1.0.0","history":[],
+		  "cooldown":[{"rule":"org/cooldown","mode":"enforce","age":"72h0m0s"}]}`,
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -152,6 +163,19 @@ func TestWhy(t *testing.T) {
 	}
 	if got := airlockctl(t, vars, "why", "pkg:npm/new@1.0.0"); got.code != 0 || !strings.Contains(got.stdout, "has no decision") || strings.Contains(got.stdout, "COOLDOWN") {
 		t.Errorf("unseen: %d\n%s", got.code, got.stdout)
+	}
+	for purl, want := range map[string]string{
+		"pkg:npm/young@1.0.0":   "Published 2098-12-29T00:00:00Z.\nIn cooldown until 2099-01-01T00:00:00Z (in ",
+		"pkg:npm/old@1.0.0":     "Published 2026-01-01T00:00:00Z.\nOut of cooldown since 2026-01-04T00:00:00Z.\n",
+		"pkg:npm/ok@1.0.0":      "Cooldown is lifted: an approver approved this version.\n",
+		"pkg:npm/unknown@1.0.0": "The publish time is not known yet",
+	} {
+		if got := airlockctl(t, vars, "why", purl); got.code != 0 || !strings.Contains(got.stdout, want) {
+			t.Errorf("why %s: exit %d, want %q in\n%s", purl, got.code, want, got.stdout)
+		}
+	}
+	if got := airlockctl(t, vars, "why", "pkg:npm/young@1.0.0"); !strings.Contains(got.stdout, "airlockctl request pkg:npm/young@1.0.0 --reason") {
+		t.Errorf("why young: no next step in\n%s", got.stdout)
 	}
 }
 

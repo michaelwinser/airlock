@@ -118,7 +118,7 @@ func pypiJSONAPI(name string, files []pypiFile) ([]byte, error) {
 		entry := map[string]any{
 			"filename": f.filename, "url": f.url, "digests": map[string]string{"sha256": f.sha256},
 			"size": f.size, "packagetype": "bdist_wheel", "python_version": "py3",
-			"upload_time_iso_8601": f.uploaded, "yanked": false,
+			"upload_time": strings.TrimSuffix(f.uploaded, "Z"), "upload_time_iso_8601": f.uploaded, "yanked": false, // As PyPI: upload_time is UTC without a zone.
 		}
 		releases[f.version] = append(releases[f.version], entry)
 		if i == len(files)-1 {

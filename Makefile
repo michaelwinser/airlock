@@ -34,6 +34,9 @@ COMPOSE_ALL := docker compose -f deploy/compose/compose.yaml -f deploy/compose/c
 
 # CODE-DEP-3: licences Airlock may depend on.
 ALLOWED_LICENSES := MIT,BSD-2-Clause,BSD-3-Clause,Apache-2.0,ISC,MPL-2.0
+# Modules whose licence go-licenses cannot classify, each reviewed by hand
+# and recorded in docs/licence-reviews.md. Add one only with an entry there.
+LICENSE_REVIEWED := github.com/oapi-codegen/nullable
 
 export CGO_ENABLED := 0
 
@@ -105,7 +108,7 @@ vuln: tools ## govulncheck
 	$(BIN)/govulncheck ./...
 
 licenses: tools ## Dependency licence allowlist (CODE-DEP-3)
-	$(BIN)/go-licenses check ./... --allowed_licenses=$(ALLOWED_LICENSES)
+	$(BIN)/go-licenses check ./... --allowed_licenses=$(ALLOWED_LICENSES) $(addprefix --ignore=,$(LICENSE_REVIEWED))
 
 check: fmt-check lint vet archtest test generate-check vuln licenses ## Everything CI runs
 

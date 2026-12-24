@@ -7,8 +7,8 @@ import (
 	"time"
 )
 
-// buildCargo serves a sparse index (https://doc.rust-lang.org/cargo/reference/registry-index.html)
-// and crate downloads at {dl}/{name}/{name}-{version}.crate, the layout of
+// buildCargo serves a sparse index (https://doc.rust-lang.org/cargo/reference/registry-index.html),
+// crates.io's crate API, and crate downloads at {dl}/{name}/{name}-{version}.crate, the layout of
 // static.crates.io that the engine expects.
 func buildCargo(base string, pkgs []Package, now time.Time, out docs) error {
 	config, err := json.Marshal(map[string]string{"dl": base + "/cargo/dl/{crate}/{crate}-{version}.crate"})
@@ -20,6 +20,7 @@ func buildCargo(base string, pkgs []Package, now time.Time, out docs) error {
 	for _, p := range pkgs {
 		name := strings.ToLower(p.Name)
 		var index strings.Builder
+		api := cargoAPI{Crate: cargoCrate{ID: p.Name, Name: p.Name}}
 		for _, v := range p.sortedVersions() {
 			root := fmt.Sprintf("%s-%s/", p.Name, v.Version)
 			crate, err := tarGz([]file{
@@ -41,10 +42,35 @@ func buildCargo(base string, pkgs []Package, now time.Time, out docs) error {
 			}
 			index.Write(line)
 			index.WriteByte('\n')
+			api.Versions = append(api.Versions, cargoVersion{Num: v.Version, Checksum: sha256Hex(crate), CreatedAt: rfc3339(now.Add(-v.Age)), License: "MIT"})
 		}
 		out.add("/cargo/index/"+cargoIndexPath(name), "text/plain; charset=utf-8", []byte(index.String()))
+		body, err := json.Marshal(api)
+		if err != nil {
+			return fmt.Errorf("crate API: %w", err)
+		}
+		out.add("/cargo/api/v1/crates/"+p.Name, "application/json", body)
 	}
 	return nil
+}
+
+// cargoAPI is crates.io's GET /api/v1/crates/{name}, as much as release
+// data reads (internal/cp/catalog/upstream).
+type cargoAPI struct {
+	Crate    cargoCrate     `json:"crate"`
+	Versions []cargoVersion `json:"versions"`
+}
+
+type cargoCrate struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type cargoVersion struct {
+	Num       string `json:"num"`
+	Checksum  string `json:"checksum"`
+	CreatedAt string `json:"created_at"`
+	License   string `json:"license"`
 }
 
 // cargoIndexPath is the index file path for a lowercase crate name.

@@ -4,6 +4,8 @@ package e2e
 
 import (
 	"bufio"
+	"context"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -16,19 +18,36 @@ func edgeAdminURL() string { return "http://127.0.0.1:" + envOr("AIRLOCK_ADMIN_P
 // edgeMetric returns a sample's value from the edge's /metrics, or 0.
 func edgeMetric(t *testing.T, sample string) float64 {
 	t.Helper()
-	resp := get(t, http.DefaultClient, edgeAdminURL()+"/metrics", "")
+	v, err := edgeMetricCtx(t.Context(), sample)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// edgeMetricCtx reads one sample of the edge's metrics, 0 if absent; for
+// cleanups, whose test context is already done.
+func edgeMetricCtx(ctx context.Context, sample string) (float64, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, edgeAdminURL()+"/metrics", nil)
+	if err != nil {
+		return 0, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0, fmt.Errorf("edge metrics: %w", err)
+	}
 	defer func() { _ = resp.Body.Close() }() // Read-only.
 	sc := bufio.NewScanner(resp.Body)
 	for sc.Scan() {
 		if v, ok := strings.CutPrefix(sc.Text(), sample+" "); ok {
 			f, err := strconv.ParseFloat(v, 64)
 			if err != nil {
-				t.Fatalf("metric %s: %v", sample, err)
+				return 0, fmt.Errorf("metric %s: %w", sample, err)
 			}
-			return f
+			return f, nil
 		}
 	}
-	return 0
+	return 0, sc.Err()
 }
 
 // TestUsageIsShipped: an artifact fetch becomes an event the control

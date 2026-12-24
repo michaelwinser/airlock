@@ -7,10 +7,141 @@ package query
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const insertReleases = `-- name: InsertReleases :many
+INSERT INTO catalog.versions (package_purl, version, first_seen_at, published_at, source)
+SELECT $1, r.version, $2, r.published_at, 'upstream'
+FROM (SELECT unnest($3::text[]) AS version, unnest($4::timestamptz[]) AS published_at) AS r
+ORDER BY r.version
+ON CONFLICT (package_purl, version) DO NOTHING
+RETURNING id
+`
+
+type InsertReleasesParams struct {
+	PackagePurl string
+	At          pgtype.Timestamptz
+	Versions    []string
+	Published   []pgtype.Timestamptz
+}
+
+// Puts versions read from upstream in the catalog; those it has already
+// are left alone. Returns the IDs inserted.
+func (q *Queries) InsertReleases(ctx context.Context, arg InsertReleasesParams) ([]int64, error) {
+	rows, err := q.db.Query(ctx, insertReleases,
+		arg.PackagePurl,
+		arg.At,
+		arg.Versions,
+		arg.Published,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markPolled = `-- name: MarkPolled :exec
+UPDATE catalog.packages SET releases_polled_at = $1 WHERE purl = $2
+`
+
+type MarkPolledParams struct {
+	At   pgtype.Timestamptz
+	Purl string
+}
+
+func (q *Queries) MarkPolled(ctx context.Context, arg MarkPolledParams) error {
+	_, err := q.db.Exec(ctx, markPolled, arg.At, arg.Purl)
+	return err
+}
+
+const packagesToPoll = `-- name: PackagesToPoll :many
+SELECT purl FROM catalog.packages
+WHERE last_seen_at >= $1
+  AND (releases_polled_at IS NULL OR releases_polled_at < $2)
+ORDER BY releases_polled_at NULLS FIRST, purl
+LIMIT $3::int
+`
+
+type PackagesToPollParams struct {
+	UsedSince    pgtype.Timestamptz
+	PolledBefore pgtype.Timestamptz
+	Max          int32
+}
+
+// Packages served since used_since whose releases were last read before
+// polled_before (or never), least recently read first.
+func (q *Queries) PackagesToPoll(ctx context.Context, arg PackagesToPollParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, packagesToPoll, arg.UsedSince, arg.PolledBefore, arg.Max)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var purl string
+		if err := rows.Scan(&purl); err != nil {
+			return nil, err
+		}
+		items = append(items, purl)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const setPublished = `-- name: SetPublished :many
+UPDATE catalog.versions v SET published_at = r.published_at
+FROM (SELECT unnest($1::text[]) AS version, unnest($2::timestamptz[]) AS published_at) AS r
+WHERE v.package_purl = $3 AND v.version = r.version
+  AND v.published_at IS DISTINCT FROM r.published_at
+RETURNING v.id
+`
+
+type SetPublishedParams struct {
+	Versions    []string
+	Published   []pgtype.Timestamptz
+	PackagePurl string
+}
+
+// Records publish times the catalog did not have, or that changed, and
+// returns the versions changed.
+func (q *Queries) SetPublished(ctx context.Context, arg SetPublishedParams) ([]int64, error) {
+	rows, err := q.db.Query(ctx, setPublished, arg.Versions, arg.Published, arg.PackagePurl)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const versionsAfter = `-- name: VersionsAfter :many
-SELECT id, package_purl, version FROM catalog.versions WHERE id > $1::bigint ORDER BY id LIMIT $2::int
+SELECT id, package_purl, version, published_at FROM catalog.versions WHERE id > $1::bigint ORDER BY id LIMIT $2::int
 `
 
 type VersionsAfterParams struct {
@@ -22,6 +153,7 @@ type VersionsAfterRow struct {
 	ID          int64
 	PackagePurl string
 	Version     string
+	PublishedAt pgtype.Timestamptz
 }
 
 // Every version, in ID order, a page at a time.
@@ -34,7 +166,12 @@ func (q *Queries) VersionsAfter(ctx context.Context, arg VersionsAfterParams) ([
 	var items []VersionsAfterRow
 	for rows.Next() {
 		var i VersionsAfterRow
-		if err := rows.Scan(&i.ID, &i.PackagePurl, &i.Version); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.PackagePurl,
+			&i.Version,
+			&i.PublishedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -46,13 +183,14 @@ func (q *Queries) VersionsAfter(ctx context.Context, arg VersionsAfterParams) ([
 }
 
 const versionsByID = `-- name: VersionsByID :many
-SELECT id, package_purl, version FROM catalog.versions WHERE id = ANY($1::bigint[])
+SELECT id, package_purl, version, published_at FROM catalog.versions WHERE id = ANY($1::bigint[])
 `
 
 type VersionsByIDRow struct {
 	ID          int64
 	PackagePurl string
 	Version     string
+	PublishedAt pgtype.Timestamptz
 }
 
 func (q *Queries) VersionsByID(ctx context.Context, ids []int64) ([]VersionsByIDRow, error) {
@@ -64,7 +202,12 @@ func (q *Queries) VersionsByID(ctx context.Context, ids []int64) ([]VersionsByID
 	var items []VersionsByIDRow
 	for rows.Next() {
 		var i VersionsByIDRow
-		if err := rows.Scan(&i.ID, &i.PackagePurl, &i.Version); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.PackagePurl,
+			&i.Version,
+			&i.PublishedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -76,7 +219,7 @@ func (q *Queries) VersionsByID(ctx context.Context, ids []int64) ([]VersionsByID
 }
 
 const versionsOf = `-- name: VersionsOf :many
-SELECT id, package_purl, version FROM catalog.versions
+SELECT id, package_purl, version, published_at FROM catalog.versions
 WHERE package_purl = $1
   AND ($2::text = '' OR version = $2::text)
 ORDER BY id
@@ -91,6 +234,7 @@ type VersionsOfRow struct {
 	ID          int64
 	PackagePurl string
 	Version     string
+	PublishedAt pgtype.Timestamptz
 }
 
 // A package's versions, or one version when version is not empty.
@@ -103,7 +247,12 @@ func (q *Queries) VersionsOf(ctx context.Context, arg VersionsOfParams) ([]Versi
 	var items []VersionsOfRow
 	for rows.Next() {
 		var i VersionsOfRow
-		if err := rows.Scan(&i.ID, &i.PackagePurl, &i.Version); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.PackagePurl,
+			&i.Version,
+			&i.PublishedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

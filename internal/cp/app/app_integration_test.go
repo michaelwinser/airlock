@@ -30,6 +30,7 @@ func TestRun(t *testing.T) {
 	_, dbURL := pgtest.Empty(t)
 	cfg := cpconfig.Default()
 	cfg.Vuln.Enabled = false // No network in tests (ARCH-TEST-2).
+	cfg.Upstream.Enabled = false
 
 	cfg.Listen = "127.0.0.1:0"
 	cfg.TLS.Disabled = true

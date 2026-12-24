@@ -922,6 +922,22 @@ components:
           type: array
           description: The age rules that apply to the version's ecosystem. Enforce rules hide versions younger than their age.
           items: { $ref: "#/components/schemas/AgeRule" }
+        published_at:
+          type: string
+          format: date-time
+          description: When the registry published the version, from release data (M6). Absent while unknown.
+        cooldown_until:
+          type: string
+          format: date-time
+          description: >-
+            When the version leaves cooldown: published_at plus the longest
+            enforce age rule. Absent if no enforce age rule applies, the
+            publish time is unknown, or cooldown_lifted is set. It may be in
+            the past.
+        cooldown_lifted:
+          type: string
+          enum: [approved, waived]
+          description: Set when an approval, or a waiver of an age rule, lifts the version's cooldown.
     ApprovalList:
       type: object
       required: [items]

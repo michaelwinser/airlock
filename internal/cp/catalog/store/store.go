@@ -19,8 +19,9 @@ import (
 
 // Store implements catalog.Service.
 type Store struct {
-	pool  *pgxpool.Pool
-	onNew NewVersions
+	pool        *pgxpool.Pool
+	onNew       NewVersions
+	onPublished NewVersions
 }
 
 var _ catalog.Service = (*Store)(nil)
@@ -32,6 +33,11 @@ type NewVersions func(ctx context.Context, tx pgx.Tx, ids []int64) error
 
 // New returns a Store on pool. onNew may be nil.
 func New(pool *pgxpool.Pool, onNew NewVersions) *Store { return &Store{pool: pool, onNew: onNew} }
+
+// OnPublished sets what runs, in the transaction that records them, with
+// the IDs of versions whose publish time was recorded or changed: having
+// them decided again, since version.published is a fact.
+func (s *Store) OnPublished(f NewVersions) { s.onPublished = f }
 
 type artifactKey struct {
 	catalog.VersionKey
@@ -144,11 +150,7 @@ func (s *Store) Versions(ctx context.Context, ids []int64) ([]catalog.Version, e
 	if err != nil {
 		return nil, fmt.Errorf("read versions: %w", err)
 	}
-	out := make([]catalog.Version, len(rows))
-	for i, r := range rows {
-		out[i] = catalog.Version{ID: r.ID, VersionKey: catalog.VersionKey{Package: r.PackagePurl, Version: r.Version}}
-	}
-	return out, nil
+	return versionsOut(rows, func(r query.VersionsByIDRow) query.VersionsByIDRow { return r }), nil
 }
 
 // VersionsOf implements catalog.Service.
@@ -157,11 +159,7 @@ func (s *Store) VersionsOf(ctx context.Context, pkg, version string) ([]catalog.
 	if err != nil {
 		return nil, fmt.Errorf("read versions: %w", err)
 	}
-	out := make([]catalog.Version, len(rows))
-	for i, r := range rows {
-		out[i] = catalog.Version{ID: r.ID, VersionKey: catalog.VersionKey{Package: r.PackagePurl, Version: r.Version}}
-	}
-	return out, nil
+	return versionsOut(rows, func(r query.VersionsOfRow) query.VersionsByIDRow { return query.VersionsByIDRow(r) }), nil
 }
 
 // VersionsAfter implements catalog.Service.
@@ -170,11 +168,92 @@ func (s *Store) VersionsAfter(ctx context.Context, after int64, limit int) ([]ca
 	if err != nil {
 		return nil, fmt.Errorf("read versions: %w", err)
 	}
+	return versionsOut(rows, func(r query.VersionsAfterRow) query.VersionsByIDRow { return query.VersionsByIDRow(r) }), nil
+}
+
+func versionsOut[R any](rows []R, row func(R) query.VersionsByIDRow) []catalog.Version {
 	out := make([]catalog.Version, len(rows))
-	for i, r := range rows {
+	for i, x := range rows {
+		r := row(x)
 		out[i] = catalog.Version{ID: r.ID, VersionKey: catalog.VersionKey{Package: r.PackagePurl, Version: r.Version}}
+		if r.PublishedAt.Valid {
+			out[i].PublishedAt = r.PublishedAt.Time.UTC()
+		}
+	}
+	return out
+}
+
+// PackagesToPoll implements catalog.Service.
+func (s *Store) PackagesToPoll(ctx context.Context, usedSince, polledBefore time.Time, limit int) ([]string, error) {
+	out, err := query.New(s.pool).PackagesToPoll(ctx, query.PackagesToPollParams{
+		UsedSince: ts(usedSince), PolledBefore: ts(polledBefore), Max: int32(min(limit, 10000)), //nolint:gosec // G115: capped.
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read packages to poll: %w", err)
 	}
 	return out, nil
+}
+
+// releaseArgs are a package's releases with publish times, as query
+// arguments: all of them, and those published since addSince.
+type releaseArgs struct {
+	known, fresh     []string
+	knownAt, freshAt []pgtype.Timestamptz
+}
+
+func argsOf(releases []catalog.Release, addSince time.Time) releaseArgs {
+	var a releaseArgs
+	for _, r := range releases {
+		if r.Version == "" || r.PublishedAt.IsZero() {
+			continue
+		}
+		a.known, a.knownAt = append(a.known, r.Version), append(a.knownAt, ts(r.PublishedAt))
+		if !r.PublishedAt.Before(addSince) {
+			a.fresh, a.freshAt = append(a.fresh, r.Version), append(a.freshAt, ts(r.PublishedAt))
+		}
+	}
+	return a
+}
+
+// RecordReleases implements catalog.Service, in one transaction: new
+// versions are matched and decided as those edges serve are, and
+// versions whose publish time changed are decided again.
+func (s *Store) RecordReleases(ctx context.Context, pkg string, releases []catalog.Release, addSince, at time.Time) (catalog.Recorded, error) {
+	a := argsOf(releases, addSince)
+	var out catalog.Recorded
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := query.New(tx)
+		var err error
+		if out.Published, err = q.SetPublished(ctx, query.SetPublishedParams{PackagePurl: pkg, Versions: a.known, Published: a.knownAt}); err != nil {
+			return fmt.Errorf("record publish times: %w", err)
+		}
+		if len(a.fresh) > 0 {
+			if out.Added, err = q.InsertReleases(ctx, query.InsertReleasesParams{PackagePurl: pkg, At: ts(at), Versions: a.fresh, Published: a.freshAt}); err != nil {
+				return fmt.Errorf("add releases: %w", err)
+			}
+		}
+		if err := q.MarkPolled(ctx, query.MarkPolledParams{At: ts(at), Purl: pkg}); err != nil {
+			return fmt.Errorf("mark polled: %w", err)
+		}
+		return s.tell(ctx, tx, out)
+	})
+	if err != nil {
+		return catalog.Recorded{}, fmt.Errorf("record releases of %s: %w", pkg, err)
+	}
+	return out, nil
+}
+
+// tell runs the hooks for what RecordReleases changed.
+func (s *Store) tell(ctx context.Context, tx pgx.Tx, r catalog.Recorded) error {
+	if s.onNew != nil && len(r.Added) > 0 {
+		if err := s.onNew(ctx, tx, r.Added); err != nil {
+			return err
+		}
+	}
+	if s.onPublished != nil && len(r.Published) > 0 {
+		return s.onPublished(ctx, tx, r.Published)
+	}
+	return nil
 }
 
 func compareVersions(a, b catalog.VersionKey) int {

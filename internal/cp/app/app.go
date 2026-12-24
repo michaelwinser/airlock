@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/git-pkgs/registries"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
@@ -30,7 +31,9 @@ import (
 
 	gen "github.com/michaelwinser/airlock/api"
 	"github.com/michaelwinser/airlock/internal/cp/api"
+	"github.com/michaelwinser/airlock/internal/cp/catalog"
 	catalogstore "github.com/michaelwinser/airlock/internal/cp/catalog/store"
+	"github.com/michaelwinser/airlock/internal/cp/catalog/upstream"
 	"github.com/michaelwinser/airlock/internal/cp/connectors"
 	"github.com/michaelwinser/airlock/internal/cp/cpconfig"
 	identitystore "github.com/michaelwinser/airlock/internal/cp/identity/store"
@@ -114,6 +117,14 @@ func Run(ctx context.Context, opts Options) error {
 		}
 		return decider.Versions(ctx, tx, vs, decide.CauseNewVersion)
 	})
+	catalog.OnPublished(func(ctx context.Context, tx pgx.Tx, vs []int64) error {
+		return decider.Versions(ctx, tx, vs, decide.CauseRelease)
+	})
+	releases, err := releasesModule(cfg.Upstream, catalog, opts)
+	if err != nil {
+		return err
+	}
+	kinds = append(kinds, releases...)
 	policies := policystore.New(pool, opts.Clock, idents, ids, signingKey)
 	decider = decide.New(decide.Options{
 		Store: policies, Catalog: catalog, Advisories: vulns.advisories(), Queue: queue, Clock: opts.Clock, Log: opts.Log,
@@ -314,6 +325,9 @@ func (v *vulnParts) feeds() api.VulnFeeds {
 // (internal/cp/vuln/osv).
 const osvTimeout = 30 * time.Second
 
+// upstreamTimeout bounds one request to a registry for release data.
+const upstreamTimeout = 30 * time.Second
+
 // vulnFeeds reports every configured feed, including those never synced.
 type vulnFeeds struct {
 	store      *vulnstore.Store
@@ -437,4 +451,27 @@ type dryRunner struct {
 
 func (d dryRunner) DryRun(ctx context.Context, candidate policy.Document) (policy.DryRun, error) {
 	return d.decider.DryRun(ctx, candidate, d.users) //nolint:wrapcheck // Says what failed.
+}
+
+// releasesModule is the releases job (DESIGN §7.5), if upstream.enabled.
+func releasesModule(cfg cpconfig.Upstream, cat catalog.Service, opts Options) ([]jobs.Kind, error) {
+	if !cfg.Enabled {
+		return nil, nil
+	}
+	var (
+		src catalog.Upstream
+		err error
+	)
+	switch cfg.Source {
+	case cpconfig.SourceEcosystems:
+		src, err = upstream.Ecosystems()
+	default:
+		src, err = upstream.Registries(cfg.Registries.ByType(), registries.NewClient(registries.WithTimeout(upstreamTimeout), registries.WithMaxRetries(2)))
+	}
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Says what failed.
+	}
+	return upstream.NewPoller(upstream.Options{
+		Catalog: cat, Source: src, Clock: opts.Clock, Log: opts.Log, Every: cfg.PollEvery.D(), Window: cfg.Window.D(),
+	}).Kinds(), nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	gen "github.com/michaelwinser/airlock/api"
@@ -152,8 +153,44 @@ func (s *server) GetPackageWhy(ctx context.Context, req gen.GetPackageWhyRequest
 	if err != nil {
 		return nil, err //nolint:wrapcheck // Mapped to a problem by classify.
 	}
-	return gen.GetPackageWhy200JSONResponse(whyOut(w)), nil
+	out := whyOut(w)
+	if s.catalog != nil {
+		vs, err := s.catalog.VersionsOf(ctx, pkg, version)
+		if err != nil {
+			return nil, err //nolint:wrapcheck // Mapped to a problem by classify.
+		}
+		if len(vs) == 1 && !vs[0].PublishedAt.IsZero() {
+			out.PublishedAt = &vs[0].PublishedAt
+		}
+	}
+	cooldownOut(&out, w)
+	return gen.GetPackageWhy200JSONResponse(out), nil
 }
+
+// cooldownOut says when the version leaves cooldown, as the engine
+// applies it: the longest enforce age rule for its ecosystem, from its
+// publish time, unless an approval or a waiver of an age rule lifts it.
+func cooldownOut(out *gen.Why, w policy.Why) {
+	var age time.Duration
+	ageRule := map[string]bool{}
+	for _, a := range w.Cooldown {
+		ageRule[a.Rule] = true
+		if a.Mode == rules.ModeEnforce {
+			age = max(age, a.Age)
+		}
+	}
+	switch {
+	case age == 0:
+	case w.Exempt.Approved:
+		out.CooldownLifted = ptr(gen.WhyCooldownLiftedApproved)
+	case slices.ContainsFunc(w.Exempt.Waived, func(r string) bool { return ageRule[r] }):
+		out.CooldownLifted = ptr(gen.WhyCooldownLiftedWaived)
+	case out.PublishedAt != nil:
+		out.CooldownUntil = ptr(out.PublishedAt.Add(age))
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
 
 func whyOut(w policy.Why) gen.Why {
 	out := gen.Why{Purl: w.PURL, History: []gen.DecisionEvent{}, Cooldown: make([]gen.AgeRule, 0, len(w.Cooldown))}

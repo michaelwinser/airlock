@@ -59,7 +59,9 @@ func TestValidateReportsEverything(t *testing.T) {
 		"AIRLOCK_LISTEN": "nope", "AIRLOCK_AUTH_ADMIN_TOKEN": "short", "AIRLOCK_DATABASE_MAX_CONNS": "-1",
 		"AIRLOCK_TLS_CERT_FILE": "c", "AIRLOCK_LEDGER_HOT": "-1h",
 		"AIRLOCK_JOBS_WORKERS": "0", "AIRLOCK_VULN_OSV_URL": "osv.dev", "AIRLOCK_VULN_SYNC_INTERVAL": "1s",
-		"AIRLOCK_WEBHOOKS_URL": "hooks.example/t0ps3cret",
+		"AIRLOCK_WEBHOOKS_URL":    "hooks.example/t0ps3cret",
+		"AIRLOCK_UPSTREAM_SOURCE": "deps.dev", "AIRLOCK_UPSTREAM_POLL_EVERY": "0s", "AIRLOCK_UPSTREAM_WINDOW": "400d",
+		"AIRLOCK_UPSTREAM_REGISTRIES_GO": "https://u:p@goproxy.internal", "AIRLOCK_UPSTREAM_REGISTRIES_NPM": "npm.internal",
 	}))
 	if err == nil {
 		t.Fatal("invalid config accepted")
@@ -67,12 +69,13 @@ func TestValidateReportsEverything(t *testing.T) {
 	for _, want := range []string{
 		"listen", "tls.cert_file and tls.key_file", "database.url is required", "max_conns", "admin_token must be at least 32 characters (it has 5)", "ledger.hot is negative", "snapshot.signing_key_file is required",
 		"jobs.workers 0", "vuln.osv_url", "vuln.sync_interval 1s", "webhooks.url is not",
+		`upstream.source "deps.dev"`, "upstream.poll_every 0s", "upstream.window 9600h", "upstream.registries.go is not", "upstream.registries.npm is not",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not mention %q", err, want)
 		}
 	}
-	if strings.Contains(err.Error(), "short") || strings.Contains(err.Error(), "t0ps3cret") {
+	if strings.Contains(err.Error(), "short") || strings.Contains(err.Error(), "t0ps3cret") || strings.Contains(err.Error(), "u:p") {
 		t.Errorf("error %q reveals a secret", err)
 	}
 	_, err = cpconfig.Load("", env(map[string]string{

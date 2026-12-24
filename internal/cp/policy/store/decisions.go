@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/michaelwinser/airlock/internal/cp/policy"
@@ -30,6 +31,24 @@ func (s *Store) Record(ctx context.Context, verdicts []policy.Verdict, cause str
 	for i, v := range verdicts {
 		ids[i] = v.VersionID
 	}
+	changed, err := s.recordOnce(ctx, verdicts, ids, cause)
+	if isDecisionRace(err) {
+		// Another transaction made a first decision for one of these
+		// versions since this one read them (FOR UPDATE locks only rows
+		// that exist): again, it updates that decision.
+		changed, err = s.recordOnce(ctx, verdicts, ids, cause)
+	}
+	return changed, err
+}
+
+// isDecisionRace reports whether err is two first decisions for one
+// version colliding.
+func isDecisionRace(err error) bool {
+	var pe *pgconn.PgError
+	return errors.As(err, &pe) && pe.Code == "23505" /* unique_violation */ && pe.ConstraintName == "decisions_version_id_key"
+}
+
+func (s *Store) recordOnce(ctx context.Context, verdicts []policy.Verdict, ids []int64, cause string) (int, error) {
 	var changed int
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := query.New(tx)

@@ -27,6 +27,60 @@ type Config struct {
 	Jobs     Jobs     `yaml:"jobs"`
 	Vuln     Vuln     `yaml:"vuln"`
 	Webhooks Webhooks `yaml:"webhooks"`
+	Upstream Upstream `yaml:"upstream"`
+}
+
+// Upstream configures reading release data from registries (DESIGN §7.5,
+// ADR-0017): publish times, and new releases for policy to decide ahead
+// of use.
+type Upstream struct {
+	// Enabled reads release data. Off, version.published is always
+	// unknown and new releases are decided when first fetched.
+	Enabled bool `yaml:"enabled"`
+	// Source is registries (each registry's API, at Registries) or
+	// ecosystems (ecosyste.ms).
+	Source string `yaml:"source"`
+	// PollEvery is how often each package's releases are read.
+	PollEvery config.Duration `yaml:"poll_every"`
+	// Window: packages served within it are read, and releases published
+	// within it are put in the catalog.
+	Window config.Duration `yaml:"window"`
+	// Registries are base URLs, for source registries; empty means the
+	// public registry.
+	Registries Registries `yaml:"registries"`
+}
+
+// Upstream sources.
+const (
+	SourceRegistries = "registries"
+	SourceEcosystems = "ecosystems"
+)
+
+// Registries are registry API base URLs, by ecosystem.
+type Registries struct {
+	NPM   string `yaml:"npm"`   // default https://registry.npmjs.org
+	PyPI  string `yaml:"pypi"`  // default https://pypi.org
+	Cargo string `yaml:"cargo"` // default https://crates.io
+	Gem   string `yaml:"gem"`   // default https://rubygems.org
+	Go    string `yaml:"go"`    // default https://proxy.golang.org
+}
+
+// registry is one Registries field: its key, package URL type and URL.
+type registry struct{ key, typ, url string }
+
+func (r Registries) list() []registry {
+	return []registry{{"npm", "npm", r.NPM}, {"pypi", "pypi", r.PyPI}, {"cargo", "cargo", r.Cargo}, {"gem", "gem", r.Gem}, {"go", "golang", r.Go}}
+}
+
+// ByType returns the base URLs set, by package URL type.
+func (r Registries) ByType() map[string]string {
+	out := map[string]string{}
+	for _, x := range r.list() {
+		if x.url != "" {
+			out[x.typ] = x.url
+		}
+	}
+	return out
 }
 
 // Webhooks configures outbound webhooks (docs/webhooks.md).
@@ -128,6 +182,10 @@ func Default() Config {
 			Enabled: true, OSVURL: "https://osv-vulnerabilities.storage.googleapis.com",
 			Ecosystems: osvEcosystems(), SyncInterval: config.Duration(15 * time.Minute),
 		},
+		Upstream: Upstream{
+			Enabled: true, Source: SourceRegistries,
+			PollEvery: config.Duration(time.Hour), Window: config.Duration(30 * 24 * time.Hour),
+		},
 	}
 }
 
@@ -179,6 +237,7 @@ func (c Config) Validate() error {
 	}
 	errs = append(errs, c.Vuln.validate()...)
 	errs = append(errs, c.Webhooks.validate()...)
+	errs = append(errs, c.Upstream.validate()...)
 	if n := len(c.Auth.AdminToken.Reveal()); n < minTokenLen {
 		bad("auth.admin_token must be at least %d characters (it has %d)", minTokenLen, n)
 	}
@@ -217,6 +276,31 @@ func (v Vuln) validate() []error {
 	}
 	if d := time.Duration(v.SyncInterval); d < 5*time.Second || d > 24*time.Hour {
 		errs = append(errs, fmt.Errorf("vuln.sync_interval %s is out of range (5s to 24h)", d))
+	}
+	return errs
+}
+
+func (u Upstream) validate() []error {
+	if !u.Enabled {
+		return nil
+	}
+	var errs []error
+	if u.Source != SourceRegistries && u.Source != SourceEcosystems {
+		errs = append(errs, fmt.Errorf("upstream.source %q is not registries or ecosystems", u.Source))
+	}
+	if d := time.Duration(u.PollEvery); d < time.Second || d > 7*24*time.Hour {
+		errs = append(errs, fmt.Errorf("upstream.poll_every %s is out of range (1s to 7d)", d))
+	}
+	if d := time.Duration(u.Window); d < time.Hour || d > 365*24*time.Hour {
+		errs = append(errs, fmt.Errorf("upstream.window %s is out of range (1h to 365d)", d))
+	}
+	for _, x := range u.Registries.list() {
+		if x.url == "" {
+			continue
+		}
+		if p, err := url.Parse(x.url); err != nil || (p.Scheme != "https" && p.Scheme != "http") || p.Host == "" || p.User != nil {
+			errs = append(errs, fmt.Errorf("upstream.registries.%s is not an http(s) URL without credentials", x.key))
+		}
 	}
 	return errs
 }

@@ -117,6 +117,43 @@ func TestWhy(t *testing.T) {
 	}
 }
 
+// TestWhyCooldown: why says when a version leaves cooldown, from its
+// publish time and the longest enforce age rule, or what lifted it.
+func TestWhyCooldown(t *testing.T) {
+	t.Parallel()
+	pub := t0.Add(-24 * time.Hour)
+	ages := []policy.AgeRule{
+		{Rule: "org/cooldown", Mode: "enforce", Age: 72 * time.Hour},
+		{Rule: "org/long", Mode: "monitor", Age: 30 * 24 * time.Hour}, // Monitor: does not hide.
+	}
+	h := api.Handler(api.Options{
+		Version: "v-test", AdminToken: secret.New(token), Database: fakeDB{version: 21}, Identity: &identitytest.Fake{},
+		Catalog: &fakeCatalog{published: map[string]time.Time{"pkg:npm/a@1.0.0": pub, "pkg:npm/b@1.0.0": pub, "pkg:npm/c@1.0.0": pub}},
+		Policy: &policytest.Fake{Whys: map[string]policy.Why{
+			"pkg:npm/a@1.0.0": {PURL: "pkg:npm/a@1.0.0", Cooldown: ages},
+			"pkg:npm/b@1.0.0": {PURL: "pkg:npm/b@1.0.0", Cooldown: ages, Exempt: rules.Exemption{Approved: true}},
+			"pkg:npm/c@1.0.0": {PURL: "pkg:npm/c@1.0.0", Cooldown: ages, Exempt: rules.Exemption{Waived: []string{"org/cooldown"}}},
+			"pkg:npm/d@1.0.0": {PURL: "pkg:npm/d@1.0.0", Cooldown: ages},
+		}},
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	why := func(purl string) gen.Why {
+		return decode[gen.Why](t, send(t, h, http.MethodGet, "/v1/packages/"+url.PathEscape(purl)+"/why", ""), 200)
+	}
+	if a := why("pkg:npm/a@1.0.0"); a.PublishedAt == nil || !a.PublishedAt.Equal(pub) || a.CooldownUntil == nil || !a.CooldownUntil.Equal(pub.Add(72*time.Hour)) || a.CooldownLifted != nil {
+		t.Errorf("a: %+v", a)
+	}
+	if b := why("pkg:npm/b@1.0.0"); b.CooldownUntil != nil || b.CooldownLifted == nil || *b.CooldownLifted != gen.WhyCooldownLiftedApproved {
+		t.Errorf("approved: %+v", b)
+	}
+	if c := why("pkg:npm/c@1.0.0"); c.CooldownUntil != nil || c.CooldownLifted == nil || *c.CooldownLifted != gen.WhyCooldownLiftedWaived {
+		t.Errorf("waived: %+v", c)
+	}
+	if d := why("pkg:npm/d@1.0.0"); d.PublishedAt != nil || d.CooldownUntil != nil {
+		t.Errorf("publish time unknown: %+v", d)
+	}
+}
+
 type fakeDryRun struct{ got policy.Document }
 
 func (f *fakeDryRun) DryRun(_ context.Context, doc policy.Document) (policy.DryRun, error) {

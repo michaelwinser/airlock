@@ -50,6 +50,11 @@ type Package struct {
 type Version struct {
 	Version string `cel:"version"`
 	PURL    string `cel:"purl"`
+	// Published is when the registry published the version, from release
+	// data (DESIGN §7.5); the zero time while unknown, and always at
+	// admission, where the edge does not know it. Rules see the zero time
+	// as CEL's, 1970-01-01T00:00:00Z.
+	Published time.Time `cel:"published"`
 }
 
 // Advisory is one advisory that affects the version (advisories).

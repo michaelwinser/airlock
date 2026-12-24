@@ -39,3 +39,10 @@ services:
       AIRLOCK_VULN_OSV_URL: http://fixtureregistry:8081/osv
       AIRLOCK_VULN_SYNC_INTERVAL: 10s
       AIRLOCK_WEBHOOKS_URL: http://fixtureregistry:8081/webhooks/
+      # Release data from the fixture registry, read often for e2e.
+      AIRLOCK_UPSTREAM_POLL_EVERY: 5s
+      AIRLOCK_UPSTREAM_REGISTRIES_NPM: http://fixtureregistry:8081/npm
+      AIRLOCK_UPSTREAM_REGISTRIES_PYPI: http://fixtureregistry:8081/pypi
+      AIRLOCK_UPSTREAM_REGISTRIES_CARGO: http://fixtureregistry:8081/cargo
+      AIRLOCK_UPSTREAM_REGISTRIES_GEM: http://fixtureregistry:8081/gem
+      AIRLOCK_UPSTREAM_REGISTRIES_GO: http://fixtureregistry:8081/go

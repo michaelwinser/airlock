@@ -59,12 +59,54 @@ func applyPolicy(t *testing.T, name, spec string) {
 	if err != nil || r.JSON200 == nil {
 		t.Fatalf("apply policy %s: %v %s", name, err, r.Body)
 	}
-	t.Cleanup(func() {
-		// 404: the test deleted it itself.
-		if r, err := c.DeletePolicyWithResponse(context.Background(), name); err != nil || (r.StatusCode() >= 300 && r.StatusCode() != 404) {
-			t.Errorf("delete policy %s: %v", name, err)
+	t.Cleanup(func() { deletePolicy(t, c, name) })
+}
+
+// deletePolicy deletes a policy and waits for the edge to hold a snapshot
+// without it, so the next test does not run under it (a cooldown would
+// hide the fixtures' newer versions). It runs in cleanups, whose test
+// context is done.
+func deletePolicy(t *testing.T, c *gen.ClientWithResponses, name string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	r, err := c.DeletePolicyWithResponse(ctx, name)
+	switch {
+	case err != nil || (r.StatusCode() >= 300 && r.StatusCode() != 404):
+		t.Errorf("delete policy %s: %v", name, err)
+		return
+	case r.StatusCode() == 404: // The test deleted it itself.
+		return
+	}
+	// The snapshot revision need not change (if the edge never saw the
+	// policy, it changes nothing), but the second poll that succeeds from
+	// now started after the deletion, so the edge then has it.
+	before, err := edgePolls(ctx)
+	for err == nil {
+		var now float64
+		if now, err = edgePolls(ctx); err == nil && now >= before+2 {
+			return
 		}
-	})
+		select {
+		case <-ctx.Done():
+			err = ctx.Err()
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+	t.Errorf("the edge did not poll for a snapshot without policy %s: %v", name, err)
+}
+
+// edgePolls is how many snapshot polls the edge has made that succeeded.
+func edgePolls(ctx context.Context) (float64, error) {
+	var sum float64
+	for _, result := range []string{"updated", "unchanged"} {
+		v, err := edgeMetricCtx(ctx, `airlock_edge_snapshot_polls_total{result="`+result+`"}`)
+		if err != nil {
+			return 0, err
+		}
+		sum += v
+	}
+	return sum, nil
 }
 
 // advisory publishes an OSV record naming one version of each fixture.
