@@ -250,16 +250,35 @@ func (s *Store) Build(ctx context.Context, buildID string) (ledger.BuildUsage, e
 	if err != nil {
 		return out, nil //nolint:nilerr // A malformed ID names no build: nothing fetched.
 	}
+	byID, err := s.observedComponents(ctx, bid, &out)
+	if err != nil {
+		return out, err
+	}
+	if err := s.declaredComponents(ctx, bid, &out, byID); err != nil {
+		return out, err
+	}
+	out.Components = make([]ledger.Component, 0, len(byID))
+	for _, c := range byID {
+		out.Components = append(out.Components, *c)
+	}
+	sortComponents(out.Components)
+	return out, nil
+}
+
+// observedComponents reads what a build fetched into out, returning its
+// components by version ID.
+func (s *Store) observedComponents(ctx context.Context, bid pgtype.UUID, out *ledger.BuildUsage) (map[int64]*ledger.Component, error) {
+	byID := map[int64]*ledger.Component{}
 	m, err := query.New(s.pool).Manifest(ctx, bid)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return out, nil
+		return byID, nil
 	}
 	if err != nil {
-		return out, fmt.Errorf("read build manifest: %w", err)
+		return nil, fmt.Errorf("read build manifest: %w", err)
 	}
 	versions, err := s.catalog.Versions(ctx, m.VersionIds)
 	if err != nil {
-		return out, fmt.Errorf("read versions: %w", err)
+		return nil, fmt.Errorf("read versions: %w", err)
 	}
 	out.ProjectID, out.Versions = postgres.ULID(m.ProjectID), int64(len(m.VersionIds))
 	out.FirstAt, out.LastAt = m.FirstAt.Time.UTC(), m.LastAt.Time.UTC()
@@ -267,7 +286,7 @@ func (s *Store) Build(ctx context.Context, buildID string) (ledger.BuildUsage, e
 		ProjectID: m.ProjectID, BuildID: bid, Since: m.FirstAt, Until: m.LastAt,
 	})
 	if err != nil {
-		return out, fmt.Errorf("read build fetches: %w", err)
+		return nil, fmt.Errorf("read build fetches: %w", err)
 	}
 	first := make(map[int64]time.Time, len(fetches))
 	for _, f := range fetches {
@@ -278,10 +297,60 @@ func (s *Store) Build(ctx context.Context, buildID string) (ledger.BuildUsage, e
 		if !ok {
 			at = out.FirstAt
 		}
-		out.Components = append(out.Components, ledger.Component{VersionID: v.ID, Package: v.Package, Version: v.Version, FirstAt: at})
+		byID[v.ID] = &ledger.Component{VersionID: v.ID, Package: v.Package, Version: v.Version, FirstAt: at, Observed: true}
 	}
-	sortComponents(out.Components)
-	return out, nil
+	return byID, nil
+}
+
+// declaredComponents adds a build's declared files and the versions they
+// name to out and byID.
+func (s *Store) declaredComponents(ctx context.Context, bid pgtype.UUID, out *ledger.BuildUsage, byID map[int64]*ledger.Component) error {
+	q := query.New(s.pool)
+	files, err := q.DeclaredFiles(ctx, bid)
+	if err != nil {
+		return fmt.Errorf("read declared files: %w", err)
+	}
+	if len(files) == 0 {
+		return nil
+	}
+	for _, f := range files {
+		out.Declared = append(out.Declared, ledger.DeclaredFile{
+			SHA256: f.Sha256, File: f.File, Ecosystem: f.Ecosystem, Bytes: f.Bytes,
+			Parts: int(f.Parts), PartsReceived: int(f.PartsReceived), DeclaredAt: f.DeclaredAt.Time.UTC(),
+		})
+	}
+	if out.ProjectID == "" { // Declared, but fetched nothing.
+		d, err := q.DeclaredBuild(ctx, bid)
+		if err != nil {
+			return fmt.Errorf("read declared build: %w", err)
+		}
+		out.ProjectID, out.FirstAt, out.LastAt = postgres.ULID(d.ProjectID), d.FirstAt.Time.UTC(), d.LastAt.Time.UTC()
+	}
+	rows, err := q.DeclaredComponents(ctx, bid)
+	if err != nil {
+		return fmt.Errorf("read declared components: %w", err)
+	}
+	var missing []int64
+	scopes := make(map[int64][]string, len(rows))
+	for _, r := range rows {
+		scopes[r.VersionID] = r.Scopes
+		if _, ok := byID[r.VersionID]; !ok {
+			missing = append(missing, r.VersionID)
+		}
+	}
+	versions, err := s.catalog.Versions(ctx, missing)
+	if err != nil {
+		return fmt.Errorf("read declared versions: %w", err)
+	}
+	for _, v := range versions {
+		byID[v.ID] = &ledger.Component{VersionID: v.ID, Package: v.Package, Version: v.Version, FirstAt: out.Declared[0].DeclaredAt}
+	}
+	for id, sc := range scopes {
+		if c, ok := byID[id]; ok {
+			c.Declared, c.Scopes = true, slices.DeleteFunc(sc, func(s string) bool { return s == "" })
+		}
+	}
+	return nil
 }
 
 func sortComponents(cs []ledger.Component) {
@@ -313,7 +382,7 @@ func (s *Store) ProjectComponents(ctx context.Context, projectID string, since, 
 	}
 	out := make([]ledger.Component, 0, len(versions))
 	for _, v := range versions {
-		out = append(out, ledger.Component{VersionID: v.ID, Package: v.Package, Version: v.Version, FirstAt: first[v.ID]})
+		out = append(out, ledger.Component{VersionID: v.ID, Package: v.Package, Version: v.Version, FirstAt: first[v.ID], Observed: true})
 	}
 	sortComponents(out)
 	return out, nil

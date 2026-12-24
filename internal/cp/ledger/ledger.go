@@ -63,6 +63,35 @@ const MaxBatch = 500
 // ErrTooLarge is a batch of more than MaxBatch events.
 var ErrTooLarge = errors.New("too many events in one batch")
 
+// DeclaredPart is one part of a lockfile or SBOM a build declared (event
+// type build.declared, ADR-0016).
+type DeclaredPart struct {
+	ID         string    // the event's ULID
+	At         time.Time // when the edge received the file
+	Identity   string    // project~build
+	File       string    // its name, such as package-lock.json
+	SHA256     string    // hex; with the build, names the file
+	Ecosystem  string    // the file's, such as npm, or sbom
+	Bytes      int64     // the file's size
+	Part       int       // from 1
+	Parts      int
+	Components []DeclaredComponent
+}
+
+// DeclaredComponent is a version a declared file names.
+type DeclaredComponent struct {
+	Package string // versionless package URL
+	Version string
+	Scope   string // runtime, development, … or ""
+}
+
+// Limits on a declared file.
+const (
+	MaxDeclaredParts    = 100
+	MaxPartComponents   = 500
+	MaxDeclaredFileName = 255
+)
+
 // Use is one project's use of one version: a usage_summary row with its
 // names resolved.
 type Use struct {
@@ -92,8 +121,23 @@ type BuildUsage struct {
 	FirstAt   time.Time
 	LastAt    time.Time
 	// Components are the versions, sorted by package and version; only
-	// filled by Build.
+	// filled by Build, which includes the versions its declared files
+	// name (M5).
 	Components []Component
+	// Declared are the lockfiles and SBOMs the build declared, oldest
+	// first; only filled by Build. With none, nothing is reconciled.
+	Declared []DeclaredFile
+}
+
+// DeclaredFile is a lockfile or SBOM a build declared.
+type DeclaredFile struct {
+	SHA256        string
+	File          string
+	Ecosystem     string
+	Bytes         int64
+	Parts         int
+	PartsReceived int // the file is complete when it equals Parts
+	DeclaredAt    time.Time
 }
 
 // Component is a version a build or project fetched.
@@ -103,7 +147,14 @@ type Component struct {
 	Version   string
 	// FirstAt is when the build (or project) first fetched it. For a
 	// build whose events have left the hot tier, the build's first fetch.
+	// For a version only declared, when it was declared.
 	FirstAt time.Time
+	// Observed: the build (or project) fetched it through Airlock.
+	Observed bool
+	// Declared: a file the build declared names it, with these scopes
+	// ("" when the file does not say). Builds only.
+	Declared bool
+	Scopes   []string
 }
 
 // Page asks for one page of a list: Cursor is the previous page's
@@ -133,6 +184,11 @@ type Service interface {
 	// ProjectComponents returns the versions a project fetched on the
 	// days (UTC) from since to until, sorted by package and version.
 	ProjectComponents(ctx context.Context, projectID string, since, until time.Time) ([]Component, error)
+	// Declare records parts of declared files. A part already recorded is
+	// a duplicate. Declared versions are recorded in the catalog, so
+	// policy decides them and advisories match them, but they are not
+	// usage.
+	Declare(ctx context.Context, parts []DeclaredPart) (Result, error)
 	// Anomalies returns flagged anomalies, newest first: one project's
 	// when projectID is not empty, otherwise every project's.
 	Anomalies(ctx context.Context, projectID string, p Page) (anomalies []Anomaly, next string, err error)

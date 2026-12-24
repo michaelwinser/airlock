@@ -19,15 +19,17 @@ import (
 	"github.com/michaelwinser/airlock/internal/cp/catalog"
 	"github.com/michaelwinser/airlock/internal/cp/identity/identitytest"
 	"github.com/michaelwinser/airlock/internal/cp/ledger"
+	shared "github.com/michaelwinser/airlock/internal/shared/identity"
 	"github.com/michaelwinser/airlock/internal/shared/secret"
 )
 
 // fakeLedger records what it is given and rejects events whose version
 // is "bad". Its reads return uses and build, and record their arguments.
 type fakeLedger struct {
-	mu     sync.Mutex
-	edge   string
-	events []ledger.Event
+	mu       sync.Mutex
+	edge     string
+	events   []ledger.Event
+	declared []ledger.DeclaredPart
 
 	uses      []ledger.Use
 	build     ledger.BuildUsage
@@ -68,6 +70,13 @@ func (f *fakeLedger) Build(_ context.Context, buildID string) (ledger.BuildUsage
 	defer f.mu.Unlock()
 	f.asked = append(f.asked, "build "+buildID)
 	return f.build, nil
+}
+
+func (f *fakeLedger) Declare(_ context.Context, parts []ledger.DeclaredPart) (ledger.Result, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.declared = append(f.declared, parts...)
+	return ledger.Result{Accepted: len(parts)}, nil
 }
 
 func (f *fakeLedger) ProjectComponents(_ context.Context, projectID string, since, until time.Time) ([]ledger.Component, error) {
@@ -238,3 +247,41 @@ func TestAdmissionNotices(t *testing.T) {
 }
 
 var t0Notice = time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+
+// TestBuildEvents: build.metadata sets the build's metadata and
+// build.declared goes to the ledger's Declare, not its usage (ADR-0016).
+func TestBuildEvents(t *testing.T) {
+	t.Parallel()
+	ids := &identitytest.Fake{Now: t0}
+	_, _ = ids.CreateEdge(t.Context(), "admin", "edge-us-1")
+	tok, _ := ids.IssueEdgeToken(t.Context(), "admin", "edge-us-1")
+	led := &fakeLedger{}
+	h := api.Handler(api.Options{
+		Version: "v-test", AdminToken: secret.New(token), Database: fakeDB{version: 5}, Identity: ids, Ledger: led,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	const common = `"at":"2026-12-23T12:00:00Z","ecosystem":"airlock","kind":"other","status":200,"cache":"unknown","bytes":0,"duration_ms":0`
+	meta := `{"id":"01JFAKE0000000000000000021","type":"build.metadata",` + common + `,"identity":"team-a/api~b1","commit":"abc","branch":"main"}`
+	noBuild := `{"id":"01JFAKE0000000000000000022","type":"build.metadata",` + common + `,"identity":"team-a/api","commit":"abc"}`
+	decl := `{"id":"01JFAKE0000000000000000023","type":"build.declared",` + strings.Replace(common, `"airlock"`, `"npm"`, 1) +
+		`,"identity":"team-a/api~b1","file":"package-lock.json","file_sha256":"` + strings.Repeat("ab", 32) +
+		`","part":1,"parts":1,"components":[{"purl":"pkg:npm/lodash","version":"4.17.21","scope":"runtime"}]}`
+	body := `{"schema":"airlock.events/v1","batch_id":"b","events":[` + meta + "," + noBuild + "," + decl + `]}`
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/dataplane/events", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+tok.Secret.Reveal())
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	got := decode[gen.IngestResult](t, w, 200)
+	if got.Accepted != 2 || len(got.Rejected) != 1 || got.Rejected[0].Id != "01JFAKE0000000000000000022" {
+		t.Errorf("result %+v", got)
+	}
+	b, err := ids.BuildByName(t.Context(), shared.Identity{Project: "team-a/api", Build: "b1"})
+	if err != nil || b.Metadata.Commit != "abc" || b.Metadata.Branch != "main" {
+		t.Errorf("build %+v, %v", b, err)
+	}
+	if len(led.declared) != 1 || len(led.declared[0].Components) != 1 || led.declared[0].Components[0].Scope != "runtime" ||
+		led.declared[0].Parts != 1 || len(led.events) != 0 {
+		t.Errorf("ledger got declared %+v, events %+v", led.declared, led.events)
+	}
+}

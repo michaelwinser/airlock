@@ -169,3 +169,36 @@ JOIN ledger.usage_summary s ON s.project_id = d.project_id AND s.version_id = d.
 WHERE d.project_id = sqlc.arg(project_id) AND d.day BETWEEN sqlc.arg(since)::date AND sqlc.arg(until)::date
 GROUP BY d.version_id
 ORDER BY d.version_id;
+
+-- name: AddDeclaredPart :one
+-- Records a part of a declared file; no row when the part was already
+-- recorded.
+INSERT INTO ledger.declared_files AS f (build_id, sha256, project_id, file, ecosystem, bytes, parts, parts_seen, declared_at, received_at)
+VALUES (sqlc.arg(build_id), sqlc.arg(sha256), sqlc.arg(project_id), sqlc.arg(file), sqlc.arg(ecosystem), sqlc.arg(bytes),
+        sqlc.arg(parts), ARRAY[sqlc.arg(part)::integer], sqlc.arg(declared_at), sqlc.arg(received_at))
+ON CONFLICT (build_id, sha256) DO UPDATE
+SET parts_seen = f.parts_seen || excluded.parts_seen,
+    declared_at = least(f.declared_at, excluded.declared_at)
+WHERE NOT (excluded.parts_seen[1] = ANY(f.parts_seen))
+RETURNING f.parts;
+
+-- name: AddDeclaredComponents :exec
+INSERT INTO ledger.declared_components (build_id, sha256, version_id, scope)
+SELECT sqlc.arg(build_id)::uuid, sqlc.arg(sha256)::text, unnest(sqlc.arg(version_ids)::bigint[]), unnest(sqlc.arg(scopes)::text[])
+ON CONFLICT DO NOTHING;
+
+-- name: DeclaredFiles :many
+SELECT sha256, file, ecosystem, bytes, parts, cardinality(parts_seen)::integer AS parts_received, declared_at
+FROM ledger.declared_files WHERE build_id = $1
+ORDER BY declared_at, file;
+
+-- name: DeclaredComponents :many
+-- A build's declared versions, with the files that declare each.
+SELECT version_id, array_agg(DISTINCT scope ORDER BY scope)::text[] AS scopes
+FROM ledger.declared_components WHERE build_id = $1
+GROUP BY version_id;
+
+-- name: DeclaredBuild :one
+SELECT project_id, min(declared_at)::timestamptz AS first_at, max(declared_at)::timestamptz AS last_at
+FROM ledger.declared_files WHERE build_id = $1
+GROUP BY project_id;

@@ -40,6 +40,73 @@ func (q *Queries) AddDaily(ctx context.Context, arg AddDailyParams) error {
 	return err
 }
 
+const addDeclaredComponents = `-- name: AddDeclaredComponents :exec
+INSERT INTO ledger.declared_components (build_id, sha256, version_id, scope)
+SELECT $1::uuid, $2::text, unnest($3::bigint[]), unnest($4::text[])
+ON CONFLICT DO NOTHING
+`
+
+type AddDeclaredComponentsParams struct {
+	BuildID    pgtype.UUID
+	Sha256     string
+	VersionIds []int64
+	Scopes     []string
+}
+
+func (q *Queries) AddDeclaredComponents(ctx context.Context, arg AddDeclaredComponentsParams) error {
+	_, err := q.db.Exec(ctx, addDeclaredComponents,
+		arg.BuildID,
+		arg.Sha256,
+		arg.VersionIds,
+		arg.Scopes,
+	)
+	return err
+}
+
+const addDeclaredPart = `-- name: AddDeclaredPart :one
+INSERT INTO ledger.declared_files AS f (build_id, sha256, project_id, file, ecosystem, bytes, parts, parts_seen, declared_at, received_at)
+VALUES ($1, $2, $3, $4, $5, $6,
+        $7, ARRAY[$8::integer], $9, $10)
+ON CONFLICT (build_id, sha256) DO UPDATE
+SET parts_seen = f.parts_seen || excluded.parts_seen,
+    declared_at = least(f.declared_at, excluded.declared_at)
+WHERE NOT (excluded.parts_seen[1] = ANY(f.parts_seen))
+RETURNING f.parts
+`
+
+type AddDeclaredPartParams struct {
+	BuildID    pgtype.UUID
+	Sha256     string
+	ProjectID  pgtype.UUID
+	File       string
+	Ecosystem  string
+	Bytes      int64
+	Parts      int32
+	Part       int32
+	DeclaredAt pgtype.Timestamptz
+	ReceivedAt pgtype.Timestamptz
+}
+
+// Records a part of a declared file; no row when the part was already
+// recorded.
+func (q *Queries) AddDeclaredPart(ctx context.Context, arg AddDeclaredPartParams) (int32, error) {
+	row := q.db.QueryRow(ctx, addDeclaredPart,
+		arg.BuildID,
+		arg.Sha256,
+		arg.ProjectID,
+		arg.File,
+		arg.Ecosystem,
+		arg.Bytes,
+		arg.Parts,
+		arg.Part,
+		arg.DeclaredAt,
+		arg.ReceivedAt,
+	)
+	var parts int32
+	err := row.Scan(&parts)
+	return parts, err
+}
+
 const addSummary = `-- name: AddSummary :exec
 INSERT INTO ledger.usage_summary (project_id, version_id, first_seen, last_seen, build_count, last_build_id)
 SELECT unnest($1::uuid[]), unnest($2::bigint[]),
@@ -224,6 +291,101 @@ func (q *Queries) BuildsOfProject(ctx context.Context, arg BuildsOfProjectParams
 			&i.Versions,
 			&i.FirstAt,
 			&i.LastAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const declaredBuild = `-- name: DeclaredBuild :one
+SELECT project_id, min(declared_at)::timestamptz AS first_at, max(declared_at)::timestamptz AS last_at
+FROM ledger.declared_files WHERE build_id = $1
+GROUP BY project_id
+`
+
+type DeclaredBuildRow struct {
+	ProjectID pgtype.UUID
+	FirstAt   pgtype.Timestamptz
+	LastAt    pgtype.Timestamptz
+}
+
+func (q *Queries) DeclaredBuild(ctx context.Context, buildID pgtype.UUID) (DeclaredBuildRow, error) {
+	row := q.db.QueryRow(ctx, declaredBuild, buildID)
+	var i DeclaredBuildRow
+	err := row.Scan(&i.ProjectID, &i.FirstAt, &i.LastAt)
+	return i, err
+}
+
+const declaredComponents = `-- name: DeclaredComponents :many
+SELECT version_id, array_agg(DISTINCT scope ORDER BY scope)::text[] AS scopes
+FROM ledger.declared_components WHERE build_id = $1
+GROUP BY version_id
+`
+
+type DeclaredComponentsRow struct {
+	VersionID int64
+	Scopes    []string
+}
+
+// A build's declared versions, with the files that declare each.
+func (q *Queries) DeclaredComponents(ctx context.Context, buildID pgtype.UUID) ([]DeclaredComponentsRow, error) {
+	rows, err := q.db.Query(ctx, declaredComponents, buildID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DeclaredComponentsRow
+	for rows.Next() {
+		var i DeclaredComponentsRow
+		if err := rows.Scan(&i.VersionID, &i.Scopes); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const declaredFiles = `-- name: DeclaredFiles :many
+SELECT sha256, file, ecosystem, bytes, parts, cardinality(parts_seen)::integer AS parts_received, declared_at
+FROM ledger.declared_files WHERE build_id = $1
+ORDER BY declared_at, file
+`
+
+type DeclaredFilesRow struct {
+	Sha256        string
+	File          string
+	Ecosystem     string
+	Bytes         int64
+	Parts         int32
+	PartsReceived int32
+	DeclaredAt    pgtype.Timestamptz
+}
+
+func (q *Queries) DeclaredFiles(ctx context.Context, buildID pgtype.UUID) ([]DeclaredFilesRow, error) {
+	rows, err := q.db.Query(ctx, declaredFiles, buildID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DeclaredFilesRow
+	for rows.Next() {
+		var i DeclaredFilesRow
+		if err := rows.Scan(
+			&i.Sha256,
+			&i.File,
+			&i.Ecosystem,
+			&i.Bytes,
+			&i.Parts,
+			&i.PartsReceived,
+			&i.DeclaredAt,
 		); err != nil {
 			return nil, err
 		}

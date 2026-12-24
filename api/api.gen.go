@@ -574,9 +574,12 @@ type Build struct {
 	Identity string `json:"identity"`
 
 	// LastAt Last artifact fetched; absent if none was.
-	LastAt  *time.Time     `json:"last_at,omitempty"`
-	Name    string         `json:"name"`
-	Project ProjectRefName `json:"project"`
+	LastAt *time.Time `json:"last_at,omitempty"`
+
+	// Metadata What the CI job said about the build (M5, docs/ci.md); fields never set are absent.
+	Metadata *BuildMetadata `json:"metadata,omitempty"`
+	Name     string         `json:"name"`
+	Project  ProjectRefName `json:"project"`
 
 	// Versions Distinct versions fetched.
 	Versions int64 `json:"versions"`
@@ -584,8 +587,14 @@ type Build struct {
 
 // BuildDetail defines model for BuildDetail.
 type BuildDetail struct {
-	// Components The versions the build fetched, sorted.
+	// Components The versions the build fetched, sorted. With declared files, those without declared are observed but not declared: tooling the build fetched, or a lockfile that is incomplete.
 	Components []Component `json:"components"`
+
+	// DeclaredFiles The lockfiles and SBOMs the build declared, oldest first; empty if none.
+	DeclaredFiles *[]DeclaredFile `json:"declared_files,omitempty"`
+
+	// DeclaredOnly Versions the build's declared files name that it did not fetch through Airlock, sorted: served from a client cache, or fetched around Airlock. For Go, go.sum also lists modules the build never downloads (docs/ci.md).
+	DeclaredOnly *[]Component `json:"declared_only,omitempty"`
 
 	// FirstAt First artifact fetched; absent if none was.
 	FirstAt *time.Time `json:"first_at,omitempty"`
@@ -597,9 +606,12 @@ type BuildDetail struct {
 	Identity string `json:"identity"`
 
 	// LastAt Last artifact fetched; absent if none was.
-	LastAt  *time.Time     `json:"last_at,omitempty"`
-	Name    string         `json:"name"`
-	Project ProjectRefName `json:"project"`
+	LastAt *time.Time `json:"last_at,omitempty"`
+
+	// Metadata What the CI job said about the build (M5, docs/ci.md); fields never set are absent.
+	Metadata *BuildMetadata `json:"metadata,omitempty"`
+	Name     string         `json:"name"`
+	Project  ProjectRefName `json:"project"`
 
 	// Versions Distinct versions fetched.
 	Versions int64 `json:"versions"`
@@ -613,6 +625,15 @@ type BuildList struct {
 	NextCursor *string `json:"next_cursor,omitempty"`
 }
 
+// BuildMetadata What the CI job said about the build (M5, docs/ci.md); fields never set are absent.
+type BuildMetadata struct {
+	Branch      *string    `json:"branch,omitempty"`
+	Commit      *string    `json:"commit,omitempty"`
+	FinishedAt  *time.Time `json:"finished_at,omitempty"`
+	PipelineUrl *string    `json:"pipeline_url,omitempty"`
+	StartedAt   *time.Time `json:"started_at,omitempty"`
+}
+
 // BuildRef defines model for BuildRef.
 type BuildRef struct {
 	// Id bld_ followed by a ULID.
@@ -624,8 +645,13 @@ type BuildRef struct {
 
 // Component defines model for Component.
 type Component struct {
-	Purl    string `json:"purl"`
-	Version string `json:"version"`
+	// Declared A declared file names it; absent when the build declared nothing.
+	Declared *bool  `json:"declared,omitempty"`
+	Purl     string `json:"purl"`
+
+	// Scopes The scopes the declared files give it, such as runtime or development, when they say.
+	Scopes  *[]string `json:"scopes,omitempty"`
+	Version string    `json:"version"`
 }
 
 // DatabaseStatus defines model for DatabaseStatus.
@@ -707,6 +733,23 @@ type DeclaredComponent struct {
 	// Scope runtime, development, test, build or optional, when the file says.
 	Scope   *string `json:"scope,omitempty"`
 	Version string  `json:"version"`
+}
+
+// DeclaredFile defines model for DeclaredFile.
+type DeclaredFile struct {
+	Bytes      int64     `json:"bytes"`
+	DeclaredAt time.Time `json:"declared_at"`
+
+	// Ecosystem The lockfile's ecosystem, or sbom.
+	Ecosystem string `json:"ecosystem"`
+
+	// File Its name, such as package-lock.json.
+	File  string `json:"file"`
+	Parts int    `json:"parts"`
+
+	// PartsReceived Complete when equal to parts; the rest are still on their way from the edge.
+	PartsReceived int    `json:"parts_received"`
+	Sha256        string `json:"sha256"`
 }
 
 // Edge defines model for Edge.
