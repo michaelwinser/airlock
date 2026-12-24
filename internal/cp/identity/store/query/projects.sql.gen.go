@@ -198,3 +198,27 @@ func (q *Queries) RegisterProject(ctx context.Context, arg RegisterProjectParams
 	)
 	return i, err
 }
+
+const registeredPaths = `-- name: RegisteredPaths :many
+SELECT path FROM identity.projects WHERE registered_at IS NOT NULL
+`
+
+func (q *Queries) RegisteredPaths(ctx context.Context) ([]string, error) {
+	rows, err := q.db.Query(ctx, registeredPaths)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		items = append(items, path)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

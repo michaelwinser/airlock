@@ -1,0 +1,15 @@
+# sqlc compiles query/*.sql into Go, checked against the policy module's
+# schema. `make generate` runs it.
+version: "2"
+sql:
+  - engine: postgresql
+    queries: [snapshots.sql]
+    schema: [../../../../../migrations/0008_policy_snapshots.sql] # Only this module's migrations (ARCH-MOD-3).
+    gen:
+      go:
+        package: query
+        out: .
+        sql_package: pgx/v5
+        output_db_file_name: db.gen.go
+        output_models_file_name: models.gen.go
+        output_files_suffix: .gen

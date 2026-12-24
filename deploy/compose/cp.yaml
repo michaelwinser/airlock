@@ -4,3 +4,5 @@ listen: ":8444"
 tls:
   cert_file: /etc/airlock/tls/tls.crt
   key_file: /etc/airlock/tls/tls.key
+snapshot:
+  signing_key_file: /etc/airlock/tls/snapshot-signing.key

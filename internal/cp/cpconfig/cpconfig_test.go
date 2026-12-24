@@ -24,6 +24,7 @@ func TestLoad(t *testing.T) {
 	}
 	c, err := cpconfig.Load(path, env(map[string]string{
 		"AIRLOCK_DATABASE_URL": "postgres://u:p@db/airlock", "AIRLOCK_AUTH_ADMIN_TOKEN": token,
+		"AIRLOCK_SNAPSHOT_SIGNING_KEY_FILE": "/k.pem",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +45,7 @@ func TestValidateReportsEverything(t *testing.T) {
 	if err == nil {
 		t.Fatal("invalid config accepted")
 	}
-	for _, want := range []string{"listen", "tls.cert_file and tls.key_file", "database.url is required", "max_conns", "admin_token must be at least 32 characters (it has 5)", "ledger.hot is negative"} {
+	for _, want := range []string{"listen", "tls.cert_file and tls.key_file", "database.url is required", "max_conns", "admin_token must be at least 32 characters (it has 5)", "ledger.hot is negative", "snapshot.signing_key_file is required"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not mention %q", err, want)
 		}

@@ -20,6 +20,15 @@ type Config struct {
 	Database Database `yaml:"database"`
 	Auth     Auth     `yaml:"auth"`
 	Ledger   Ledger   `yaml:"ledger"`
+	Snapshot Snapshot `yaml:"snapshot"`
+}
+
+// Snapshot configures the snapshot edges pull (DESIGN §8.2).
+type Snapshot struct {
+	// SigningKeyFile is the ed25519 private key (PEM, PKCS #8) that signs
+	// snapshots. It never leaves the control plane; edges are configured
+	// with its public half.
+	SigningKeyFile string `yaml:"signing_key_file"`
 }
 
 // Ledger is how long each ledger tier keeps data (DESIGN §9.1). Zero
@@ -104,6 +113,9 @@ func (c Config) Validate() error {
 	}
 	if c.Database.MaxConns < 0 || c.Database.MaxConns > 1000 {
 		bad("database.max_conns %d is out of range (0 to 1000)", c.Database.MaxConns)
+	}
+	if c.Snapshot.SigningKeyFile == "" {
+		bad("snapshot.signing_key_file is required (generate one with: openssl genpkey -algorithm ed25519 -out snapshot-signing.key)")
 	}
 	for name, d := range c.Ledger.tiers() {
 		if d < 0 {

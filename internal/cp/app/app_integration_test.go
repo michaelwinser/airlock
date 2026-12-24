@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/michaelwinser/airlock/internal/cp/postgres/pgtest"
 	"github.com/michaelwinser/airlock/internal/shared/clock"
 	"github.com/michaelwinser/airlock/internal/shared/secret"
+	"github.com/michaelwinser/airlock/test/devcert"
 )
 
 const token = "0123456789abcdef0123456789abcdef"
@@ -31,6 +33,11 @@ func TestRun(t *testing.T) {
 	cfg.TLS.Disabled = true
 	cfg.Database.URL = dbURL
 	cfg.Auth.AdminToken = secret.New(token)
+	keyDir := t.TempDir()
+	if _, err := devcert.EnsureSigningKey(keyDir); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Snapshot.SigningKeyFile = filepath.Join(keyDir, devcert.SigningKeyFile)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	addr := make(chan net.Addr, 1)

@@ -17,14 +17,7 @@ import (
 func TestNewNetworkIsFlagged(t *testing.T) {
 	admin := cpClient(t)
 	name := fmt.Sprintf("e2e-anomaly-%d", time.Now().UnixNano())
-	if r, err := admin.CreateEdgeWithResponse(t.Context(), gen.CreateEdgeJSONRequestBody{Name: name}); err != nil || r.JSON201 == nil {
-		t.Fatalf("create edge: %v", err)
-	}
-	tok, err := admin.IssueEdgeTokenWithResponse(t.Context(), name)
-	if err != nil || tok.JSON201 == nil {
-		t.Fatalf("issue token: %v", err)
-	}
-	edge := cpClientWith(t, tok.JSON201.Token)
+	edge := newEdge(t, name)
 	project := "e2e/" + name
 	ident := project + "~b1"
 	send := func(ips ...string) {
@@ -51,4 +44,18 @@ func TestNewNetworkIsFlagged(t *testing.T) {
 	if got := r.JSON200.Items; len(got) != 1 || got[0].Network != "192.0.2.0/24" || got[0].SourceIp != "192.0.2.9" || got[0].Identity != ident {
 		t.Errorf("anomalies of %s: %+v, want one, for 192.0.2.0/24", project, got)
 	}
+}
+
+// newEdge creates an edge principal and returns a client with its token.
+func newEdge(t *testing.T, name string) *gen.ClientWithResponses {
+	t.Helper()
+	admin := cpClient(t)
+	if r, err := admin.CreateEdgeWithResponse(t.Context(), gen.CreateEdgeJSONRequestBody{Name: name}); err != nil || r.JSON201 == nil {
+		t.Fatalf("create edge: %v", err)
+	}
+	tok, err := admin.IssueEdgeTokenWithResponse(t.Context(), name)
+	if err != nil || tok.JSON201 == nil {
+		t.Fatalf("issue token: %v", err)
+	}
+	return cpClientWith(t, tok.JSON201.Token)
 }

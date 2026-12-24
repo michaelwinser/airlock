@@ -3,6 +3,7 @@
 package store_test
 
 import (
+	"strings"
 	"testing"
 
 	auditq "github.com/michaelwinser/airlock/internal/cp/audit/query"
@@ -11,6 +12,7 @@ import (
 	"github.com/michaelwinser/airlock/internal/cp/postgres/pgtest"
 	"github.com/michaelwinser/airlock/internal/shared/clock/clocktest"
 	"github.com/michaelwinser/airlock/internal/shared/id"
+	shared "github.com/michaelwinser/airlock/internal/shared/identity"
 )
 
 func TestSettings(t *testing.T) {
@@ -41,6 +43,19 @@ func TestSettings(t *testing.T) {
 			t.Errorf("step %d: read back %+v", i, read)
 		}
 	}
+	// Registered paths, in byte order; observed projects are not listed.
+	for _, p := range []string{"team-a0/x", "team-a/api", "team-a-b/web"} {
+		if _, err := s.CreateProject(ctx, "admin", p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.Observe(ctx, []shared.Identity{{Project: "team-c/observed"}}); err != nil {
+		t.Fatal(err)
+	}
+	if paths, err := s.RegisteredPaths(ctx); err != nil || strings.Join(paths, " ") != "team-a-b/web team-a/api team-a0/x" {
+		t.Errorf("registered paths %q (%v)", paths, err)
+	}
+
 	entries, err := auditq.New(pool).Entries(ctx, "org:default")
 	if err != nil || len(entries) != 2 {
 		t.Fatalf("audit entries %d (%v), want 2: on, then off", len(entries), err)
