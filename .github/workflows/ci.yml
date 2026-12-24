@@ -55,6 +55,22 @@ jobs:
       - if: always()
         run: make reset
 
+  # Cross-plane compatibility (ARCH-TEST-5): the previous milestone's e2e
+  # suite with this edge and its control plane, and the reverse.
+  compat:
+    name: N-1 compatibility
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # The previous milestone's commit (test/compat/PREVIOUS).
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: make compat
+      - if: always()
+        run: make reset
+
   # Every milestone demo must keep passing (ROADMAP operating rule 9).
   demo:
     name: milestone demos

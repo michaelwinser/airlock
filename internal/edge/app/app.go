@@ -89,7 +89,7 @@ func Run(ctx context.Context, opts Options) error {
 	if syncer != nil { // Not a typed nil in the interface.
 		projects = syncer
 	}
-	enf, err := maybeEnforce(cfg, syncer, opts, reg)
+	enf, err := maybeEnforce(cfg, syncer, ship, opts, reg)
 	if err != nil {
 		return err
 	}

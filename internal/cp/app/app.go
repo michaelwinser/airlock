@@ -140,7 +140,7 @@ func Run(ctx context.Context, opts Options) error {
 	mux.Handle("/v1/", api.Handler(api.Options{
 		Version: buildinfo.Get().Version, AdminToken: cfg.Auth.AdminToken,
 		Database: database{pool}, Identity: idents, Ledger: ledgers,
-		Policy: policies, DryRun: dryRunner{decider, ledgers}, Log: opts.Log,
+		Policy: policies, DryRun: dryRunner{decider, ledgers}, Catalog: catalog, Log: opts.Log,
 		Metrics: reg, Retention: retention(cfg.Ledger), Jobs: jobCounter{pool}, Vuln: vulns.feeds(), Reports: vulns.reports(),
 	}))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {

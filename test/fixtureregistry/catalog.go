@@ -64,6 +64,7 @@ func DefaultCatalog() Catalog {
 		// Only the outage scenario fetches it, while policy refuses
 		// versions not yet cached, so the engine never caches it.
 		{Ecosystem: NPM, Name: "airlock-fixture-uncached", Versions: []Version{{Version: "1.0.0", Age: 365 * day}}, Unseeded: true},
+		{Ecosystem: NPM, Name: "airlock-fixture-unseen", Versions: []Version{{Version: "1.0.0", Age: 365 * day}}, Unseeded: true},
 	}}
 }
 

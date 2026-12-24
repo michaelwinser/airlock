@@ -4,7 +4,6 @@ package e2e
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -222,41 +221,51 @@ func checkShadow(t *testing.T, fs []fixture1, shadow string) {
 	})
 }
 
-// TestCooldown: an enforce age rule hides versions younger than its age
-// from npm's metadata, so the client gets 1.0.0 (365 days old) and not
-// 1.1.0 (1 day old), and refuses their downloads; deleting the policy
-// lifts it.
+// TestCooldown: an age rule hides versions younger than its age in all
+// five ecosystems' metadata, and refuses their downloads, so clients
+// resolve to an older version; deleting the policy lifts it. The
+// fixtures' 1.1.0 is a day old.
 func TestCooldown(t *testing.T) {
 	if mode() != "fixtures" {
 		t.Skip("relies on the fixture versions' ages")
 	}
-	newer := "/npm/airlock-fixture-hello/-/airlock-fixture-hello-1.1.0.tgz"
+	fs := fixtures(t) // Before the rule: PyPI's index will hide 1.1.0.
+	metadata := map[string]string{
+		"npm": "/npm/airlock-fixture-hello", "pypi": "/pypi/simple/airlock-fixture-hello/",
+		"cargo": "/cargo/ai/rl/airlock-fixture-hello", "golang": "/go/fixtures.airlock.test/hello/@v/list",
+		"gem": "/gem/info/airlock-fixture-hello",
+	}
 	name := fmt.Sprintf("e2e-cooldown-%d", time.Now().UnixNano())
 	start := time.Now()
 	applyPolicy(t, name, `  rules:
     - name: cooldown
-      when: 'pkg.ecosystem == "npm"'
+      when: 'true'
       effect: require
       require: { age: 48h }
       mode: enforce
 `)
-	// The engine answers 404 for an npm tarball in cooldown: the version is
-	// not in the packument it serves (docs/ecosystems.md).
-	waitCode(t, newer, 404, start)
-	var doc struct {
-		Versions map[string]any    `json:"versions"`
-		Tags     map[string]string `json:"dist-tags"`
+	for _, f := range fs {
+		// npm, Cargo and RubyGems answer 404, the version being gone from
+		// their metadata; Go answers 403 "version is in cooldown". The
+		// engine still serves a cached PyPI file by its URL, so for PyPI
+		// only the index is checked (docs/ecosystems.md).
+		if f.ecosystem != "pypi" {
+			waitNot(t, f.newer, 200, start)
+		}
+		body := waitMetadata(t, metadata[f.ecosystem], start)
+		if strings.Contains(body, "1.1.0") || !strings.Contains(body, "1.0.0") {
+			t.Errorf("%s metadata in cooldown lists 1.1.0, or not 1.0.0:\n%s", f.ecosystem, body)
+		}
 	}
-	if err := json.Unmarshal([]byte(fetchBody(t, "/npm/airlock-fixture-hello", "e2e/policy")), &doc); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := doc.Versions["1.1.0"]; ok || doc.Tags["latest"] != "1.0.0" {
-		t.Errorf("npm metadata in cooldown: versions %v, dist-tags %v; want 1.1.0 hidden", doc.Versions, doc.Tags)
+	if !strings.Contains(fetchBody(t, "/go/fixtures.airlock.test/hello/@latest", "e2e/policy"), `"v1.0.0"`) {
+		t.Error("go @latest in cooldown: want v1.0.0")
 	}
 	if r, err := cpClient(t).DeletePolicyWithResponse(t.Context(), name); err != nil || r.StatusCode() >= 300 {
 		t.Fatalf("delete: %v", err)
 	}
-	waitCode(t, newer, 200, time.Now())
+	for _, f := range fs {
+		waitCode(t, f.newer, 200, time.Now())
+	}
 }
 
 // TestFailClosed is ROADMAP M4's outage criterion: with the control plane
@@ -326,4 +335,66 @@ func checkWhy(t *testing.T, purl, advisory string) {
 		}
 	}
 	t.Errorf("why %s names no enforce match on %s: %s", purl, advisory, r.Body)
+}
+
+// TestAdmissionIsRecorded: a version refused at admission, which no
+// client has fetched before, gets a decision on the control plane from
+// the edge's admission notice, so airlockctl why explains it.
+func TestAdmissionIsRecorded(t *testing.T) {
+	if mode() != "fixtures" {
+		t.Skip("uses the fixture registry's unseen package")
+	}
+	// Its own package: fetched with the rule in force, it is never cached
+	// (a first fetch without the rule would cache it for good).
+	const path = "/npm/airlock-fixture-unseen/-/airlock-fixture-unseen-1.0.0.tgz"
+	const purl = "pkg:npm/airlock-fixture-unseen@1.0.0"
+	const revision = "airlock_edge_snapshot_revision"
+	before := edgeMetric(t, revision)
+	applyPolicy(t, fmt.Sprintf("e2e-admission-%d", time.Now().UnixNano()), `  rules:
+    - name: deny-unseen
+      when: 'pkg.name == "airlock-fixture-unseen"'
+      effect: deny
+      mode: enforce
+`)
+	waitFor(t, "the edge to hold the policy", func() bool {
+		return edgeMetric(t, revision) > before && edgeMetric(t, "airlock_edge_policy_rules") >= 1
+	})
+	code, body := fetchWith(t, path, "e2e/policy~adm")
+	if code != 403 || !strings.Contains(body, "deny-unseen") {
+		t.Fatalf("%s: %d %q; want refused at admission by the rule", path, code, body)
+	}
+	c := cpClient(t)
+	waitFor(t, "the control plane to decide "+purl, func() bool {
+		r, err := c.GetPackageWhyWithResponse(t.Context(), purl)
+		return err == nil && r.JSON200 != nil && r.JSON200.Decision != nil && string(r.JSON200.Decision.State) == "denied"
+	})
+	// From then on the engine's denylist refuses it, naming the decision.
+	waitRefused(t, path, "deny-unseen", time.Now())
+}
+
+// waitNot polls path until it answers other than code.
+func waitNot(t *testing.T, path string, code int, start time.Time) {
+	t.Helper()
+	for {
+		got, body := fetchWith(t, path, "e2e/policy~b2")
+		if got != code {
+			return
+		}
+		if time.Since(start) > policyDeadline {
+			t.Fatalf("%s: still %d %q after %s", path, got, body, time.Since(start).Round(time.Second))
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+// waitMetadata polls path until it no longer lists 1.1.0, returning it.
+func waitMetadata(t *testing.T, path string, start time.Time) string {
+	t.Helper()
+	for {
+		body := fetchBody(t, path, "e2e/policy")
+		if !strings.Contains(body, "1.1.0") || time.Since(start) > policyDeadline {
+			return body
+		}
+		time.Sleep(time.Second)
+	}
 }

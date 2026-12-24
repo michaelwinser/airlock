@@ -69,7 +69,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(s.status)
 		return
 	}
-	etag := `"` + strconv.FormatInt(s.revision, 10) + `"`
+	etag := `"` + strconv.FormatInt(s.revision, 10) + `-v2"` // As the control plane tags v2.
 	w.Header().Set("ETag", etag)
 	if r.Header.Get("If-None-Match") == etag && !s.always {
 		w.WriteHeader(http.StatusNotModified)
@@ -138,7 +138,7 @@ func TestSyncer(t *testing.T) {
 	if s.Unregistered("team-b/web") || !s.Unregistered("team-b/wbe") {
 		t.Error("Unregistered does not follow revision 2")
 	}
-	if got := srv.inm[:3]; got[0] != "" || got[1] != `"1"` || got[2] != `"1"` {
+	if got := srv.inm[:3]; got[0] != "" || got[1] != `"1-v2"` || got[2] != `"1-v2"` {
 		t.Errorf("If-None-Match sent %q", got)
 	}
 	if srv.auth[0] != "Bearer alk_edge_t" {

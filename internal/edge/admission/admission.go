@@ -39,7 +39,19 @@ type State interface {
 	Fresh(maxAge time.Duration) bool
 }
 
-// Options configures the handler. All fields are required.
+// Notice is a verdict on a version the snapshot has no decision on, for
+// the control plane to record (admission.notice): the engine fetched the
+// version from upstream, so it exists.
+type Notice struct {
+	Ecosystem string
+	Package   string // versionless package URL
+	Version   string
+	Filename  string
+	Size      int64
+	Allowed   bool
+}
+
+// Options configures the handler. All fields are required but Notify.
 type Options struct {
 	State      State
 	Token      string        // the bearer token the engine sends
@@ -47,6 +59,9 @@ type Options struct {
 	Clock      clock.Clock
 	Log        *slog.Logger
 	Metrics    prometheus.Registerer
+	// Notify gets every verdict on a version without a decision; it must
+	// not block. Nil sends none.
+	Notify func(Notice)
 }
 
 // Request is the engine's scan request; only what admission uses.
@@ -55,6 +70,8 @@ type Request struct {
 	Name      string `json:"name"`
 	Version   string `json:"version"`
 	PURL      string `json:"purl"`
+	Filename  string `json:"filename"`
+	Size      int64  `json:"size"`
 }
 
 // Verdict is the scanner contract's answer.
@@ -115,11 +132,25 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		result = "denied"
 	}
 	h.verdict.WithLabelValues(result, why).Inc()
+	h.notify(req, v, why)
 	if !v.Allowed || why == whyStaleOpen {
 		h.opts.Log.InfoContext(r.Context(), "admission", "purl", req.PURL, "allowed", v.Allowed, "why", why, "reason", v.Reason)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(v) // The engine treats a broken answer as a refusal.
+}
+
+// notify sends a notice for a verdict on a version without a decision.
+func (h *handler) notify(req Request, v Verdict, why string) {
+	if h.opts.Notify == nil || why == whyDecision || why == whyNoPolicy || why == whyInvalid {
+		return
+	}
+	pkg, version, err := parse(req)
+	if err != nil {
+		return
+	}
+	eco, _, _ := strings.Cut(strings.TrimPrefix(pkg, "pkg:"), "/")
+	h.opts.Notify(Notice{Ecosystem: eco, Package: pkg, Version: version, Filename: req.Filename, Size: max(req.Size, 0), Allowed: v.Allowed})
 }
 
 // Decide returns the verdict for req, and why.

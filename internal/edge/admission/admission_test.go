@@ -53,11 +53,15 @@ func state(t *testing.T, failMode string) snapsync.State {
 	}
 }
 
-func newHandler(t *testing.T, f *fake) http.Handler {
+func newHandler(t *testing.T, f *fake, notices ...*[]Notice) http.Handler {
 	t.Helper()
+	var notify func(Notice)
+	if len(notices) > 0 {
+		notify = func(n Notice) { *notices[0] = append(*notices[0], n) }
+	}
 	h, err := New(Options{
 		State: f, Token: "tok", StaleAfter: time.Minute, Clock: clocktest.New(time.Unix(0, 0)),
-		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Metrics: prometheus.NewRegistry(),
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Metrics: prometheus.NewRegistry(), Notify: notify,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -84,7 +88,8 @@ func ask(t *testing.T, h http.Handler, token, purl string) (int, Verdict) {
 func TestAdmission(t *testing.T) {
 	t.Parallel()
 	f := &fake{st: state(t, "closed"), ok: true, fresh: true}
-	h := newHandler(t, f)
+	var notices []Notice
+	h := newHandler(t, f, &notices)
 	for _, c := range []struct {
 		name, purl string
 		allowed    bool
@@ -104,6 +109,11 @@ func TestAdmission(t *testing.T) {
 	}
 	if code, _ := ask(t, h, "wrong", "pkg:npm/evil@1.0.0"); code != http.StatusUnauthorized {
 		t.Errorf("wrong token: %d", code)
+	}
+	// Notices for every verdict but the decided and the unreadable ones.
+	if len(notices) != 4 || notices[0] != (Notice{Ecosystem: "npm", Package: "pkg:npm/evil", Version: "1.0.0"}) || !notices[1].Allowed ||
+		notices[2].Package != "pkg:pypi/crit-pkg" {
+		t.Errorf("notices %+v", notices)
 	}
 }
 

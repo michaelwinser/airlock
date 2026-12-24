@@ -1033,7 +1033,7 @@ type Usage struct {
 	Version string `json:"version"`
 }
 
-// UsageEvent One request the edge served (type usage.artifact).
+// UsageEvent One request the edge served (type usage.artifact), or admission's verdict on a version the engine fetched for the first time (type admission.notice, M4: status 200 admitted or 403 refused, cache miss, no identity). A notice puts its version in the catalog, which decides it; it is not usage, so the ledger does not count it. A control plane before M4 rejects notices per event, and the edge drops them.
 type UsageEvent struct {
 	// At When the edge served the request.
 	At    time.Time `json:"at"`
@@ -1066,7 +1066,7 @@ type UsageEvent struct {
 	// Status The HTTP status the client got.
 	Status int `json:"status"`
 
-	// Type usage.artifact. Other types are rejected per event.
+	// Type usage.artifact or admission.notice. Other types are rejected per event.
 	Type      string  `json:"type"`
 	UserAgent *string `json:"user_agent,omitempty"`
 	Version   *string `json:"version,omitempty"`

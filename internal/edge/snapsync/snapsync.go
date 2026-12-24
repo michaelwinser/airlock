@@ -308,11 +308,11 @@ func denied(snap snapshot.Snapshot) int {
 }
 
 // etag is the ETag the control plane gives a snapshot: its revision, with
-// "-v1" for the v1 form.
+// "-v2" for the v2 form. An edge holding v1 thus never matches v2.
 func etag(snap snapshot.Snapshot) string {
 	tag := strconv.FormatInt(snap.Revision, 10)
-	if snap.Schema == snapshot.SchemaV1 {
-		tag += "-v1"
+	if snap.Schema == snapshot.SchemaV2 {
+		tag += "-v2"
 	}
 	return `"` + tag + `"`
 }

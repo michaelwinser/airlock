@@ -13,7 +13,7 @@ All new code is Go. Airlock is MIT-licensed. The engine is GPL-3.0 and is used o
 
 ## Current state
 
-**M0, M1 (edge gateway with asserted identity), M2 (control plane and usage ledger, accepted 2026-12-23) and M3 (native vulnerability reporting, accepted 2026-12-24) are done and accepted. M4 (policy v1) is in progress.** See [docs/ROADMAP.md](docs/ROADMAP.md). Everything in "Commands" works. The stack runs the engine behind `airlock-edge` (`https://localhost:8443`, development CA in `deploy/compose/.certs/`) and `airlock-cp` (`https://localhost:8444`, API in [docs/api.md](docs/api.md); `airlockctl status`, `project`, `edge`, `package users`, `usage`, `build`, `anomaly`, `settings`, `vulns`, `advisory`). The edge ships usage events to the control plane (`internal/edge/shipper`) and decides from a signed snapshot it pulls from it (`internal/edge/snapsync`). The control plane syncs OSV advisories, matches them to catalog versions as findings (`internal/cp/vuln`), runs that work on a Postgres job queue (`internal/cp/jobs`) and sends finding webhooks (`internal/cp/connectors/webhook`, docs/webhooks.md).
+**M0, M1 (edge gateway with asserted identity), M2 (control plane and usage ledger, accepted 2026-12-23) and M3 (native vulnerability reporting, accepted 2026-12-24) are done and accepted. M4 (policy v1) is in progress.** See [docs/ROADMAP.md](docs/ROADMAP.md). Everything in "Commands" works. The stack runs the engine behind `airlock-edge` (`https://localhost:8443`, development CA in `deploy/compose/.certs/`) and `airlock-cp` (`https://localhost:8444`, API in [docs/api.md](docs/api.md); `airlockctl status`, `project`, `edge`, `package users`, `usage`, `build`, `anomaly`, `settings`, `vulns`, `advisory`, `policy` (`apply`, `list`, `get`, `diff`, `delete`, `dry-run`), `decision show`, `why`). The edge ships usage events to the control plane (`internal/edge/shipper`) and decides from a signed snapshot it pulls from it (`internal/edge/snapsync`). The control plane syncs OSV advisories, matches them to catalog versions as findings (`internal/cp/vuln`), runs that work on a Postgres job queue (`internal/cp/jobs`) and sends finding webhooks (`internal/cp/connectors/webhook`, docs/webhooks.md). Policies (`internal/cp/policy`, DESIGN §7.4) decide every catalog version; the edge renders the decisions into the engine's denylist and cooldown (`internal/edge/engineconf`) and decides cache misses at admission (`internal/edge/admission`).
 
 ## Read before you change anything
 
@@ -37,6 +37,7 @@ make check             # everything CI runs: fmt, lint, archtest, vet, unit test
 make test              # unit tests only
 make test-integration  # tests tagged `integration`, against a throwaway PostgreSQL (needs Docker)
 make e2e               # end-to-end scenarios against `make up`
+make compat            # the previous milestone's e2e suite with either plane upgraded (N-1, ARCH-TEST-5; test/compat/PREVIOUS)
 make bench             # cache-hit latency the edge adds (M1 budget: p99 under 5 ms)
 make demo M=0          # milestone acceptance demo (starts its own clean stack)
 make generate          # regenerate code from api/ and sqlc queries

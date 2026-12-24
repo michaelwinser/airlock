@@ -1,0 +1,12 @@
+apiVersion: airlock/v1
+kind: Policy
+metadata:
+  name: cooldown
+spec:
+  rules:
+    # npm versions are hidden until they are two days old.
+    - name: npm-two-days
+      when: 'pkg.ecosystem == "npm"'
+      effect: require
+      require: { age: 48h }
+      mode: enforce

@@ -45,7 +45,7 @@ export PATH := $(GOROOT_BIN):$(PATH)
 
 .PHONY: all build test test-integration lint fmt fmt-check vet archtest webhooks \
         generate generate-check vuln licenses check tools clean help \
-        up certs ctl-linux down reset ps logs requests logs-dump e2e bench demo demo-lint
+        up certs ctl-linux down reset ps logs requests logs-dump e2e compat bench demo demo-lint
 
 all: check build
 
@@ -164,6 +164,9 @@ logs-dump: ## Print stack logs and exit (CI)
 e2e: ## End-to-end scenarios against a running stack (make up first)
 	E2E_UPSTREAM=$(UPSTREAM) $(GO) test -tags e2e -count=1 -v ./test/e2e/
 
+compat: ## The previous milestone's e2e suite with either plane upgraded (ARCH-TEST-5; test/compat/compat.sh)
+	./test/compat/compat.sh
+
 bench: ## Cache-hit latency the edge adds (M1 exit criterion; make up first)
 	E2E_UPSTREAM=$(UPSTREAM) $(GO) test -tags e2e -count=1 -v -run TestCacheHitAddedLatency ./test/e2e/
 
@@ -173,7 +176,7 @@ demo: ## Milestone acceptance demo, e.g. make demo M=0 (see demo/README.md)
 
 SHELLCHECK_IMAGE := koalaman/shellcheck:v0.11.0
 demo-lint: ## shellcheck the demo and e2e client scripts (needs Docker)
-	docker run --rm -v "$(CURDIR)":/mnt -w /mnt $(SHELLCHECK_IMAGE) -x demo/lib.sh demo/stack.sh demo/m[0-9]*.sh test/e2e/clients/*.sh
+	docker run --rm -v "$(CURDIR)":/mnt -w /mnt $(SHELLCHECK_IMAGE) -x demo/lib.sh demo/stack.sh demo/m[0-9]*.sh test/e2e/clients/*.sh test/compat/compat.sh
 
 clean: ## Remove build output and installed tools
 	rm -rf ./bin

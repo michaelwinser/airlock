@@ -44,10 +44,10 @@ func TestGetSnapshot(t *testing.T) {
 	}
 	edge := tok.Secret.Reveal()
 	w := get(edge, "")
-	if w.Code != 200 || w.Body.String() != string(envelope) || w.Header().Get("ETag") != `"12"` || w.Header().Get("Cache-Control") != "no-store" {
+	if w.Code != 200 || w.Body.String() != string(envelope) || w.Header().Get("ETag") != `"12-v2"` || w.Header().Get("Cache-Control") != "no-store" {
 		t.Errorf("GET: %d %q ETag %q Cache-Control %q", w.Code, w.Body, w.Header().Get("ETag"), w.Header().Get("Cache-Control"))
 	}
-	for inm, code := range map[string]int{`"12"`: 304, `W/"12"`: 304, `"11", "12"`: 304, `*`: 304, `"11"`: 200} {
+	for inm, code := range map[string]int{`"12-v2"`: 304, `W/"12-v2"`: 304, `"11-v2", "12-v2"`: 304, `*`: 304, `"11-v2"`: 200, `"12"`: 200} {
 		if w := get(edge, inm); w.Code != code || (code == 304 && w.Body.Len() != 0) {
 			t.Errorf("If-None-Match %s: %d with %d bytes, want %d", inm, w.Code, w.Body.Len(), code)
 		}
@@ -58,10 +58,14 @@ func TestGetSnapshot(t *testing.T) {
 	if fake.LastSchema != snapshot.SchemaV2 {
 		t.Errorf("asked the policy module for %q", fake.LastSchema)
 	}
-	// The v1 form of the same revision has its own ETag.
+	// The v1 form of the same revision has its own ETag: the bare
+	// revision, which edges from before M4 send back.
 	fake.Signed.Schema = snapshot.SchemaV1
-	if w := get(edge, `"12"`); w.Code != 200 || w.Header().Get("ETag") != `"12-v1"` {
+	if w := get(edge, `"12-v2"`); w.Code != 200 || w.Header().Get("ETag") != `"12"` {
 		t.Errorf("v1: %d ETag %q", w.Code, w.Header().Get("ETag"))
+	}
+	if w := get(edge, `"12"`); w.Code != 304 {
+		t.Errorf("v1 If-None-Match \"12\": %d, want 304", w.Code)
 	}
 }
 

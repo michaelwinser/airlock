@@ -14,11 +14,15 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	gen "github.com/michaelwinser/airlock/api"
+
 	"github.com/michaelwinser/airlock/internal/edge/admission"
 	"github.com/michaelwinser/airlock/internal/edge/edgeconfig"
 	"github.com/michaelwinser/airlock/internal/edge/engineconf"
+	"github.com/michaelwinser/airlock/internal/edge/shipper"
 	"github.com/michaelwinser/airlock/internal/edge/snapsync"
 	"github.com/michaelwinser/airlock/internal/shared/clock"
+	"github.com/michaelwinser/airlock/internal/shared/id"
 	"github.com/michaelwinser/airlock/internal/shared/obs"
 	"github.com/michaelwinser/airlock/internal/shared/snapshot"
 )
@@ -105,13 +109,14 @@ type enforcer struct {
 	changed   chan struct{}
 }
 
-func newEnforcer(cfg edgeconfig.Config, syncer *snapsync.Syncer, clk clock.Clock, log *slog.Logger, reg prometheus.Registerer) (*enforcer, error) {
+func newEnforcer(cfg edgeconfig.Config, syncer *snapsync.Syncer, ship *shipper.Shipper, clk clock.Clock, log *slog.Logger, reg prometheus.Registerer) (*enforcer, error) {
 	a, sec, err := newApplier(cfg, log, reg)
 	if err != nil {
 		return nil, err
 	}
 	h, err := admission.New(admission.Options{
 		State: syncer, Token: sec.AdmissionToken, StaleAfter: cfg.Snapshot.StaleAfter.D(), Clock: clk, Log: log, Metrics: reg,
+		Notify: notifier(ship, clk),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("build admission: %w", err)
@@ -140,11 +145,34 @@ func (e *enforcer) start(ctx context.Context) (stop func()) {
 
 // maybeEnforce returns the enforcer when there is a control plane, and
 // nil otherwise.
-func maybeEnforce(cfg edgeconfig.Config, syncer *snapsync.Syncer, opts Options, reg prometheus.Registerer) (*enforcer, error) {
+func maybeEnforce(cfg edgeconfig.Config, syncer *snapsync.Syncer, ship *shipper.Shipper, opts Options, reg prometheus.Registerer) (*enforcer, error) {
 	if syncer == nil {
 		return nil, nil
 	}
-	return newEnforcer(cfg, syncer, opts.Clock, opts.Log, reg)
+	return newEnforcer(cfg, syncer, ship, opts.Clock, opts.Log, reg)
+}
+
+// notifier ships admission's notices as admission.notice events, so the
+// control plane records the version and decides it.
+func notifier(ship *shipper.Shipper, clk clock.Clock) func(admission.Notice) {
+	if ship == nil {
+		return nil
+	}
+	ids := id.NewULID(clk)
+	return func(n admission.Notice) {
+		status := http.StatusOK
+		if !n.Allowed {
+			status = http.StatusForbidden
+		}
+		var filename *string
+		if n.Filename != "" {
+			filename = &n.Filename
+		}
+		ship.Notice(gen.UsageEvent{
+			Id: ids.New(), Type: shipper.TypeAdmissionNotice, At: clk.Now().UTC(), Ecosystem: n.Ecosystem, Kind: "artifact",
+			Purl: &n.Package, Version: &n.Version, Filename: filename, Status: status, Cache: "miss", Bytes: n.Size,
+		})
+	}
 }
 
 // closeAll closes listeners on a failure already being reported.

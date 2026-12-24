@@ -20,9 +20,12 @@ func (s *server) GetSnapshot(ctx context.Context, req gen.GetSnapshotRequestObje
 	if err != nil {
 		return nil, err //nolint:wrapcheck // Mapped to a problem by classify.
 	}
+	// The forms of one revision differ, so their ETags must. v1 keeps the
+	// bare revision it had before M4: edges from then build If-None-Match
+	// from the revision, not from the ETag.
 	tag := strconv.FormatInt(signed.Revision, 10)
-	if signed.Schema != snapshot.SchemaV2 {
-		tag += "-v1" // The forms of one revision differ, so their ETags must.
+	if signed.Schema == snapshot.SchemaV2 {
+		tag += "-v2"
 	}
 	etag := `"` + tag + `"`
 	if req.Params.IfNoneMatch != nil && matches(*req.Params.IfNoneMatch, etag) {
