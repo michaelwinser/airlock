@@ -119,6 +119,12 @@ func rulesText(rs []gen.Rule) string {
 				effect += " age " + shortDuration(d)
 			}
 		}
+		if r.Approval != nil {
+			effect += " approval"
+			if r.Approval.Group != nil {
+				effect += " (" + *r.Approval.Group + ")"
+			}
+		}
 		stages := make([]string, 0, len(r.Stages))
 		for _, s := range r.Stages {
 			stages = append(stages, string(s))

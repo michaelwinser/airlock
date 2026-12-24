@@ -21,7 +21,7 @@ func Compiled(ps []Policy) (*snapshot.Policy, *snapshot.Cooldown, error) {
 			pol.FailMode = FailClosed
 		}
 		for _, r := range p.Rules {
-			pol.Rules = append(pol.Rules, r)
+			pol.Rules = append(pol.Rules, forSnapshot(r))
 			if r.Effect != rules.EffectRequire || r.Mode != rules.ModeEnforce || r.Age <= 0 {
 				continue
 			}
@@ -31,6 +31,17 @@ func Compiled(ps []Policy) (*snapshot.Policy, *snapshot.Cooldown, error) {
 		}
 	}
 	return pol, cool, nil
+}
+
+// forSnapshot is a rule as snapshots carry it: an approval rule has
+// effect deny, so an edge from before M6, which ignores require rules
+// other than age, refuses what it matches rather than admitting it
+// (ARCH-FAIL-2). Edges from M6 on see the approval and make it pending.
+func forSnapshot(r rules.Rule) rules.Rule {
+	if r.Requires() {
+		r.Effect = rules.EffectDeny
+	}
+	return r
 }
 
 // cooldown adds an enforce age rule to the cooldown of each ecosystem it
@@ -53,11 +64,12 @@ func cooldown(cool *snapshot.Cooldown, r rules.Rule) error {
 }
 
 // DenialReason is the one line a package client sees when a version is
-// refused (ARCH-API-9): which rules denied it and on what evidence, the
-// decision ID, and where to find out more. The engine prefixes it with
-// the version.
+// refused (ARCH-API-9): which rules denied it and on what evidence, or
+// which want approval, the decision ID, and what to do next. The engine
+// prefixes it with the version.
 func DenialReason(d Decision) string {
-	return rules.Outcome{Matches: d.Matches}.Reason() + "; decision " + d.ID + "; details: airlockctl why " + d.PURL
+	o := rules.Outcome{State: d.State, Matches: d.Matches}
+	return o.Reason() + "; decision " + d.ID + "; " + o.NextStep(d.PURL)
 }
 
 // SortDenied sorts denials as snapshots carry them.

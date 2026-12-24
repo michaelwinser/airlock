@@ -4,7 +4,9 @@
 [`api/openapi.yaml`](../api/openapi.yaml), OpenAPI 3.1; the Go types, the
 server interface and the client `airlockctl` uses are generated from it
 (`make generate`, ARCH-API-1). Within `/v1`, changes are additive only
-(ARCH-API-3).
+(ARCH-API-3). Additive includes new values of an enum in a response, such
+as `pending` among decision states in M6: clients must tolerate values they
+do not know.
 
 ## Authentication
 
@@ -46,9 +48,11 @@ applies: their rules are combined.
 
 ## Decisions
 
-The policy module decides every catalog version (DESIGN §7.3, §7.4):
-`allowed` or `denied` by enforce rules, plus a shadow state with monitor
-rules enforced too. It decides again when a policy is applied or deleted
+The policy module decides every catalog version (DESIGN §7.3, §7.4, §7.5):
+`allowed`, `pending` (an approval rule matched and the version is not
+approved) or `denied` by enforce rules, plus a shadow state with monitor
+rules enforced too. A match an approval or a waiver satisfies is kept, with
+`satisfied` saying which, and does not count. It decides again when a policy is applied or deleted
 (every version), when a version is first seen, when matching changes a
 version's advisories, and once each time the control plane starts.
 `GET /v1/decisions/{id}` returns a decision by the ID a refusal names, and

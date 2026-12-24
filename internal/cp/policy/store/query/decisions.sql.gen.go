@@ -152,36 +152,6 @@ func (q *Queries) DecisionsOf(ctx context.Context, versionIds []int64) ([]Policy
 	return items, nil
 }
 
-const deniedDecisions = `-- name: DeniedDecisions :many
-SELECT id, purl, matches FROM policy.decisions WHERE state = 'denied' ORDER BY purl
-`
-
-type DeniedDecisionsRow struct {
-	ID      pgtype.UUID
-	Purl    string
-	Matches []byte
-}
-
-func (q *Queries) DeniedDecisions(ctx context.Context) ([]DeniedDecisionsRow, error) {
-	rows, err := q.db.Query(ctx, deniedDecisions)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []DeniedDecisionsRow
-	for rows.Next() {
-		var i DeniedDecisionsRow
-		if err := rows.Scan(&i.ID, &i.Purl, &i.Matches); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const firstSnapshotWith = `-- name: FirstSnapshotWith :one
 SELECT revision, issued_at FROM policy.snapshots WHERE decision_seq >= $1::bigint ORDER BY revision LIMIT 1
 `
@@ -266,6 +236,42 @@ func (q *Queries) LastDecisionSeq(ctx context.Context) (int64, error) {
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const refusedDecisions = `-- name: RefusedDecisions :many
+SELECT id, purl, state, matches FROM policy.decisions WHERE state IN ('pending', 'denied') ORDER BY purl
+`
+
+type RefusedDecisionsRow struct {
+	ID      pgtype.UUID
+	Purl    string
+	State   string
+	Matches []byte
+}
+
+func (q *Queries) RefusedDecisions(ctx context.Context) ([]RefusedDecisionsRow, error) {
+	rows, err := q.db.Query(ctx, refusedDecisions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RefusedDecisionsRow
+	for rows.Next() {
+		var i RefusedDecisionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Purl,
+			&i.State,
+			&i.Matches,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const updateDecision = `-- name: UpdateDecision :exec

@@ -108,7 +108,7 @@ func TestDecisionShow(t *testing.T) {
 	vars := map[string]string{"AIRLOCK_SERVER": srv.URL, "AIRLOCK_TOKEN": testToken}
 	want := "pkg:npm/evil@1.0.0  ALLOWED  (monitor rules would make it denied)\n" +
 		"decision d_01JG, last changed 2026-12-24T12:05:00Z\n\n" +
-		"RULE                   MODE     EVIDENCE\nstarter/deny-critical  monitor  GHSA-c\n\n" +
+		"RULE                   MODE     EFFECT  EVIDENCE\nstarter/deny-critical  monitor  deny    GHSA-c\n\n" +
 		"HISTORY\n2026-12-24T12:00:00Z  created allowed" + strings.Repeat(" ", len("allowed, rules changed; monitor allowed -> denied")-len("created allowed")+2) + "(new version)\n" +
 		"2026-12-24T12:05:00Z  allowed, rules changed; monitor allowed -> denied  (advisories changed)\n"
 	for _, arg := range []string{"d_01JG", "pkg:npm/evil@1.0.0"} {
@@ -142,7 +142,7 @@ func TestWhy(t *testing.T) {
 	got := airlockctl(t, vars, "why", "pkg:npm/evil@1.0.0")
 	for _, want := range []string{
 		"pkg:npm/evil@1.0.0  DENIED\ndecision d_01JG",
-		"starter/deny-malware  enforce  MAL-1",
+		"starter/deny-malware  enforce  deny    MAL-1",
 		"Edges enforce this from snapshot revision 31 (issued 2026-12-24T12:00:02Z).",
 		"COOLDOWN\nRULE              MODE     AGE\nstarter/cooldown  enforce  72h0m0s\n",
 	} {

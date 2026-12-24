@@ -34,6 +34,8 @@ func state(t *testing.T, failMode string) snapsync.State {
 	rs := []rules.Rule{
 		{ID: "p/mal", When: `advisories.exists(a, a.id.startsWith("MAL-"))`, Effect: rules.EffectDeny, Mode: rules.ModeEnforce, Stages: []string{rules.StageAdmission}},
 		{ID: "p/crit", When: `advisories.exists(a, a.severity == "critical")`, Effect: rules.EffectDeny, Mode: rules.ModeMonitor, Stages: []string{rules.StageAdmission}},
+		// An approval rule, as snapshots carry it (effect deny).
+		{ID: "p/approve", When: `pkg.name == "fresh"`, Effect: rules.EffectDeny, Mode: rules.ModeEnforce, Stages: []string{rules.StageAdmission}, Approval: &rules.Approval{}},
 	}
 	compiled, errs := rules.CompileAll(rs)
 	if len(errs) > 0 {
@@ -101,6 +103,7 @@ func TestAdmission(t *testing.T) {
 		{"monitor never refuses", "pkg:pypi/Crit_Pkg@2.0", true, ""},
 		{"no advisories", "pkg:cargo/serde@1.0.0", true, ""},
 		{"unreadable", "npm/evil", false, "cannot read"},
+		{"approval rule", "pkg:npm/fresh@2.0.0", false, "pending approval: rule p/approve; approval has been requested: an approver runs airlockctl approve pkg:npm/fresh@2.0.0"},
 	} {
 		code, v := ask(t, h, "tok", c.purl)
 		if code != http.StatusOK || v.Allowed != c.allowed || !strings.Contains(v.Reason, c.reason) {
@@ -111,7 +114,7 @@ func TestAdmission(t *testing.T) {
 		t.Errorf("wrong token: %d", code)
 	}
 	// Notices for every verdict but the decided and the unreadable ones.
-	if len(notices) != 4 || notices[0] != (Notice{Ecosystem: "npm", Package: "pkg:npm/evil", Version: "1.0.0"}) || !notices[1].Allowed ||
+	if len(notices) != 5 || notices[4].Allowed || notices[0] != (Notice{Ecosystem: "npm", Package: "pkg:npm/evil", Version: "1.0.0"}) || !notices[1].Allowed ||
 		notices[2].Package != "pkg:pypi/crit-pkg" {
 		t.Errorf("notices %+v", notices)
 	}

@@ -168,50 +168,106 @@ func rule(policy string, i int, yr yamlRule) (rules.Rule, []error) {
 			bad("require is only for effect: require")
 		}
 	case rules.EffectRequire:
-		r.Age, errs = age(yr.Require, label, errs)
+		r.Age, r.Approval, errs = require(yr.Require, label, errs)
 	default:
 		bad("effect is %q; want deny or require", r.Effect)
 	}
-	c, err := rules.Compile(r)
-	if err != nil {
-		return r, append(errs, err)
-	}
-	if r.Effect == rules.EffectRequire {
-		for _, eco := range Ecosystems {
-			if _, err := c.ForEcosystem(eco); err != nil {
-				return r, append(errs, err)
-			}
-		}
+	if err := compiles(r); err != nil {
+		errs = append(errs, err)
 	}
 	return r, errs
 }
 
-// age reads a require block, which in M4 can hold only age.
-func age(req map[string]any, label string, errs []error) (rules.Duration, []error) {
-	var d rules.Duration
+// compiles checks that a rule compiles and, for an age rule, that it
+// depends on nothing but the ecosystem.
+func compiles(r rules.Rule) error {
+	c, err := rules.Compile(r)
+	if err != nil {
+		return err //nolint:wrapcheck // Names the rule.
+	}
+	if r.Effect != rules.EffectRequire || r.Age <= 0 {
+		return nil
+	}
+	for _, eco := range Ecosystems {
+		if _, err := c.ForEcosystem(eco); err != nil {
+			return err //nolint:wrapcheck // Names the rule.
+		}
+	}
+	return nil
+}
+
+// require reads a require block: age (cooldown) or approval, not both.
+func require(req map[string]any, label string, errs []error) (rules.Duration, *rules.Approval, []error) {
+	bad := func(format string, args ...any) {
+		errs = append(errs, fmt.Errorf("rule %s: "+format, append([]any{label}, args...)...))
+	}
 	keys := make([]string, 0, len(req))
 	for k := range req {
 		keys = append(keys, k)
 	}
 	slices.Sort(keys)
 	for _, k := range keys {
-		if k == "age" {
-			continue
+		switch k {
+		case "age", "approval":
+		case "scan":
+			bad("require.scan comes with scanner integration in M7 (ADR-0017)")
+		case "provenance":
+			bad("require.provenance comes with first-party packages in M8")
+		default:
+			bad("require.%s is not a requirement; want age or approval", k)
 		}
-		errs = append(errs, fmt.Errorf("rule %s: require.%s comes with approvals and evaluators in M6; M4 supports require.age", label, k))
+	}
+	_, hasAge := req["age"]
+	a, hasApproval := req["approval"]
+	switch {
+	case hasAge && hasApproval:
+		bad("require has age and approval; put each in its own rule")
+	case hasApproval:
+		ap, err := approval(a)
+		if err != nil {
+			bad("require.approval: %v", err)
+		}
+		return 0, ap, errs
+	case !hasAge:
+		bad("effect require needs require.age, such as 72h or 3d, or require.approval")
+		return 0, nil, errs
 	}
 	s, ok := req["age"].(string)
 	if !ok {
-		return d, append(errs, fmt.Errorf("rule %s: effect require needs require.age, such as 72h or 3d", label))
+		bad("require.age: want a duration such as 72h or 3d")
+		return 0, nil, errs
 	}
 	v, err := rules.ParseDuration(s)
 	switch {
 	case err != nil:
-		errs = append(errs, fmt.Errorf("rule %s: require.age: %w", label, err))
+		bad("require.age: %v", err)
 	case v <= 0 || v > 365*24*time.Hour:
-		errs = append(errs, fmt.Errorf("rule %s: require.age is %s; want more than 0 and at most 365d", label, s))
+		bad("require.age is %s; want more than 0 and at most 365d", s)
 	}
-	return rules.Duration(v), errs
+	return rules.Duration(v), nil, errs
+}
+
+// approval reads require.approval: {} or {group: <name>}.
+func approval(v any) (*rules.Approval, error) {
+	if v == nil {
+		return &rules.Approval{}, nil
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, errors.New("want {} or {group: <name>}")
+	}
+	ap := &rules.Approval{}
+	for k, x := range m {
+		if k != "group" {
+			return nil, fmt.Errorf("%s: want only group", k)
+		}
+		g, ok := x.(string)
+		if !ok || !ValidName(g) {
+			return nil, errors.New("group: use lower-case letters, digits and dashes")
+		}
+		ap.Group = g
+	}
+	return ap, nil
 }
 
 // InvalidError is a policy document's problems. It is ErrInvalid.

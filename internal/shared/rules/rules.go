@@ -94,7 +94,25 @@ type Rule struct {
 	Stages []string `json:"stages"`
 	// Age is a require rule's minimum age (cooldown); zero for a deny.
 	Age Duration `json:"age,omitempty"`
+	// Approval is set for a rule that requires approval: a version it
+	// matches is pending until approved (DESIGN §7.5). Snapshots carry
+	// such a rule with effect deny, so an edge from before M6, which does
+	// not know approvals, refuses what it matches (ARCH-FAIL-2).
+	Approval *Approval `json:"approval,omitempty"`
 }
+
+// Approval is what an approval rule asks for.
+type Approval struct {
+	// Group names who should approve. It is shown, not enforced: until
+	// M9 any admin-token holder can approve.
+	Group string `json:"group,omitempty"`
+}
+
+// Requires reports whether the rule makes what it matches pending.
+func (r Rule) Requires() bool { return r.Approval != nil }
+
+// Refuses reports whether the rule makes what it matches denied.
+func (r Rule) Refuses() bool { return r.Effect == EffectDeny && r.Approval == nil }
 
 // In reports whether the rule applies at stage.
 func (r Rule) In(stage string) bool { return slices.Contains(r.Stages, stage) }

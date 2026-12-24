@@ -58,7 +58,12 @@ func TestParseDocumentRefuses(t *testing.T) {
 		head + "    - {name: a, effect: allow}\n":                                                  {"rule a: effect"},
 		head + "    - {name: a, effect: deny, stage: build}\n":                                     {"stage \"build\""},
 		head + "    - {name: a, effect: deny, when: 'pkg.nme == \"x\"'}\n":                         {"p/a", "nme"},
-		head + "    - {name: a, effect: require, require: {approval: {group: s}}}\n":               {"require.approval comes", "require.age"},
+		head + "    - {name: a, effect: require, require: {scan: {analyzer: x}}}\n":                {"M7"},
+		head + "    - {name: a, effect: require, require: {provenance: {}}}\n":                     {"M8"},
+		head + "    - {name: a, effect: require, require: {age: 3d, approval: {}}}\n":              {"own rule"},
+		head + "    - {name: a, effect: require, require: {approval: {group: Bad_G}}}\n":           {"group"},
+		head + "    - {name: a, effect: require, require: {approval: {team: x}}}\n":                {"want only group"},
+		head + "    - {name: a, effect: require, require: {}}\n":                                   {"require.approval"},
 		head + "    - {name: a, effect: require, require: {age: 1w}}\n":                            {"require.age"},
 		head + "    - {name: a, effect: require, require: {age: 0}}\n":                             {"require.age"},
 		head + "    - {name: a, effect: require, when: 'pkg.name == \"x\"', require: {age: 3d}}\n": {"only pkg.ecosystem"},
@@ -84,10 +89,27 @@ func TestParseDocumentRefuses(t *testing.T) {
 	}
 }
 
+func TestApprovalRule(t *testing.T) {
+	src := "apiVersion: airlock/v1\nkind: Policy\nspec:\n  rules:\n" +
+		"    - {name: new-pkg, when: 'pkg.name.startsWith(\"x\")', effect: require, require: {approval: {group: security}}, mode: enforce}\n" +
+		"    - {name: any, effect: require, require: {approval: {}}}\n"
+	doc, err := ParseDocument("p", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := doc.Rules[0]; !r.Requires() || r.Refuses() || r.Approval.Group != "security" || r.Age != 0 {
+		t.Errorf("rule 0 = %+v", r)
+	}
+	if r := doc.Rules[1]; !r.Requires() || r.Approval.Group != "" || r.Mode != rules.ModeMonitor {
+		t.Errorf("rule 1 = %+v", r)
+	}
+}
+
 func FuzzParseDocument(f *testing.F) {
 	src, _ := os.ReadFile("../../../deploy/examples/policy/starter.yaml")
 	f.Add(string(src))
 	f.Add("apiVersion: airlock/v1\nkind: Policy\nspec:\n  rules:\n    - {name: a, effect: require, require: {age: 3d}}\n")
+	f.Add("apiVersion: airlock/v1\nkind: Policy\nspec:\n  rules:\n    - {name: a, effect: require, require: {approval: {group: g}}}\n")
 	f.Fuzz(func(t *testing.T, s string) {
 		doc, err := ParseDocument("p", s)
 		if err != nil && !errors.Is(err, ErrInvalid) {

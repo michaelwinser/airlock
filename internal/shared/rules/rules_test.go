@@ -133,6 +133,52 @@ func TestDecide(t *testing.T) {
 	}
 }
 
+func TestDecideApproval(t *testing.T) {
+	both := []string{StageAdmission, StageContinuous}
+	mk := func(r Rule) *Compiled {
+		t.Helper()
+		r.Stages = both
+		c, err := Compile(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	rs := []*Compiled{
+		mk(Rule{ID: "p/malware", When: `advisories.exists(a, a.id.startsWith("MAL-"))`, Effect: EffectDeny, Mode: ModeEnforce}),
+		// As a snapshot carries it: effect deny, with approval.
+		mk(Rule{ID: "p/approve", When: `pkg.name == "new"`, Effect: EffectDeny, Mode: ModeEnforce, Approval: &Approval{Group: "sec"}}),
+		mk(Rule{ID: "p/watch", When: `pkg.name == "watched"`, Effect: EffectRequire, Mode: ModeMonitor, Approval: &Approval{}}),
+	}
+	of := func(name string, as ...Advisory) Facts {
+		p, v := FactsOf("pkg:npm/"+name, "1.0.0")
+		return Facts{Package: p, Version: v, Advisories: as}
+	}
+	got := Decide(rs, StageAdmission, of("new"))
+	want := Outcome{State: Pending, Shadow: Pending, Matches: []Match{{Rule: "p/approve", Mode: ModeEnforce, Effect: EffectRequire, Evidence: []string{}}}}
+	if d := cmp.Diff(want, got); d != "" {
+		t.Errorf("approval rule (-want +got):\n%s", d)
+	}
+	if r := got.Reason(); r != "pending approval: rule p/approve" {
+		t.Errorf("Reason() = %q", r)
+	}
+	if got := DecideWith(rs, StageAdmission, of("new"), Exemption{Approved: true}); got.State != Allowed || got.Matches[0].Satisfied != SatisfiedApproved {
+		t.Errorf("approved: %+v; want allowed, the match satisfied", got)
+	}
+	if got := Decide(rs, StageAdmission, of("new", Advisory{ID: "MAL-9"})); got.State != Denied || got.Reason() != "denied by policy: rule p/malware (MAL-9)" {
+		t.Errorf("deny beats pending: %+v %q", got, got.Reason())
+	}
+	if got := DecideWith(rs, StageAdmission, of("new", Advisory{ID: "MAL-9"}), Exemption{Approved: true}); got.State != Denied {
+		t.Errorf("an approval does not lift a deny: %+v", got)
+	}
+	if got := DecideWith(rs, StageAdmission, of("new", Advisory{ID: "MAL-9"}), Exemption{Waived: []string{"p/malware"}}); got.State != Pending || got.Matches[0].Satisfied != SatisfiedWaived {
+		t.Errorf("waived deny, approval still wanted: %+v", got)
+	}
+	if got := Decide(rs, StageAdmission, of("watched")); got.State != Allowed || got.Shadow != Pending {
+		t.Errorf("monitor approval rule: %+v; want allowed, shadow pending", got)
+	}
+}
+
 func TestDecideFailsClosed(t *testing.T) {
 	c := compile(t, `advisories[0].id == "x"`) // index out of range without advisories
 	got := Decide([]*Compiled{c}, StageAdmission, facts())
