@@ -159,7 +159,10 @@ func finding(r vuln.Report) gen.Finding {
 	g := gen.Finding{
 		Id: findingPrefix + r.ID, Advisory: advisorySummary(r.Advisory), Purl: r.Package, Version: r.Version,
 		FixedIn: optionalString(r.FixedIn), State: gen.FindingState(r.State), FirstSeenAt: r.FirstSeen,
-		ResolvedAt: optionalTime(r.ResolvedAt),
+		ResolvedAt: optionalTime(r.ResolvedAt), AlsoKnownAs: r.AlsoKnownAs,
+	}
+	if g.AlsoKnownAs == nil {
+		g.AlsoKnownAs = []string{}
 	}
 	if r.Reason != "" {
 		reason := gen.FindingResolvedReason(r.Reason)

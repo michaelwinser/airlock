@@ -6,10 +6,13 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/michaelwinser/airlock/internal/cp/catalog"
 	catalogstore "github.com/michaelwinser/airlock/internal/cp/catalog/store"
@@ -29,6 +32,7 @@ type env struct {
 	vulns   *store.Store
 	m       *match.Matcher
 	clk     *clocktest.Fake
+	pool    *pgxpool.Pool
 	changes []vuln.FindingChange
 }
 
@@ -36,7 +40,7 @@ func newEnv(t *testing.T) *env {
 	t.Helper()
 	pool, _ := pgtest.New(t)
 	clk := clocktest.New(t0)
-	e := &env{t: t, cat: catalogstore.New(pool, nil), vulns: store.New(pool, clk), clk: clk}
+	e := &env{t: t, cat: catalogstore.New(pool, nil), vulns: store.New(pool, clk), clk: clk, pool: pool}
 	e.m = match.New(match.Options{
 		Store: e.vulns, Catalog: e.cat, IDs: id.NewULID(clk), Log: slog.New(slog.DiscardHandler),
 		Changed: func(_ context.Context, _ *store.Matching, cs []vuln.FindingChange) error {
@@ -68,13 +72,24 @@ func (e *env) seen(versions ...string) []catalog.Version {
 // publish stores a version of advisory T-1 affecting left-pad before fixed.
 func (e *env) publish(fixed string, withdrawn bool) {
 	e.t.Helper()
+	e.publishAs("T-1", nil, fixed, withdrawn)
+}
+
+// publishAs stores a version of an advisory with these aliases affecting
+// left-pad before fixed.
+func (e *env) publishAs(id string, aliases []string, fixed string, withdrawn bool) {
+	e.t.Helper()
 	e.clk.Advance(time.Minute)
 	w := ""
 	if withdrawn {
 		w = fmt.Sprintf(`,"withdrawn":%q`, e.clk.Now().Format(time.RFC3339))
 	}
-	a, err := vuln.ParseOSV(fmt.Appendf(nil, `{"id":"T-1","modified":%q%s,"affected":[{"package":{"ecosystem":"npm","name":"left-pad"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":%q}]}]}]}`,
-		e.clk.Now().Format(time.RFC3339), w, fixed))
+	as := "[]"
+	if len(aliases) > 0 {
+		as = `["` + strings.Join(aliases, `","`) + `"]`
+	}
+	a, err := vuln.ParseOSV(fmt.Appendf(nil, `{"id":%q,"aliases":%s,"modified":%q%s,"affected":[{"package":{"ecosystem":"npm","name":"left-pad"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":%q}]}]}]}`,
+		id, as, e.clk.Now().Format(time.RFC3339), w, fixed))
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -123,8 +138,8 @@ func TestAdvisoryLifecycle(t *testing.T) {
 	if err := e.m.Advisory(ctx, "T-1"); err != nil {
 		t.Fatal(err)
 	}
-	e.took("reopened 1.0.0 ;")
-	e.publish("1.1.0", true) // Withdrawn.
+	e.took("created 1.0.0 ;") // Reopened: to a receiver, new again.
+	e.publish("1.1.0", true)  // Withdrawn.
 	if err := e.m.Advisory(ctx, "T-1"); err != nil {
 		t.Fatal(err)
 	}
@@ -195,4 +210,89 @@ func TestReports(t *testing.T) {
 	if _, _, ok, err := e.vulns.Advisory(ctx, "NOPE"); ok || err != nil {
 		t.Errorf("unknown advisory: %v %v", ok, err)
 	}
+}
+
+func TestAliasesGroup(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	vs := e.seen("1.0.0", "2.0.0")
+	e.publishAs("T-1", []string{"CVE-9"}, "2.0.0", false)
+	if err := e.m.Advisory(ctx, "T-1"); err != nil {
+		t.Fatal(err)
+	}
+	e.took("created 1.0.0 ;")
+	// A second advisory of the same vulnerability joins the open group:
+	// nothing new to tell.
+	e.publishAs("T-2", []string{"CVE-9"}, "2.0.0", false)
+	if err := e.m.Advisory(ctx, "T-2"); err != nil {
+		t.Fatal(err)
+	}
+	e.took("")
+	open := e.findings(vuln.Filter{})
+	if len(open) != 1 || open[0].Advisory.ID != "T-1" || !slices.Equal(open[0].AlsoKnownAs, []string{"CVE-9", "T-2"}) {
+		t.Fatalf("grouped: %+v", open)
+	}
+	group := open[0].ID
+	for name, want := range map[string]string{"CVE-9": "T-1", "T-2": "T-2"} {
+		a, fs, ok, err := e.vulns.Advisory(ctx, name)
+		if err != nil || !ok || a.ID != want || len(fs) != 1 || fs[0].ID != group {
+			t.Errorf("advisory %s: %+v %+v %v %v", name, a, fs, ok, err)
+		}
+	}
+
+	// One withdrawn: still open, shown by the other.
+	e.publishAs("T-1", []string{"CVE-9"}, "2.0.0", true)
+	if err := e.m.Advisory(ctx, "T-1"); err != nil {
+		t.Fatal(err)
+	}
+	e.took("")
+	if open := e.findings(vuln.Filter{}); len(open) != 1 || open[0].ID != group || open[0].Advisory.ID != "T-2" {
+		t.Errorf("one withdrawn: %+v", open)
+	}
+	// Both: resolved, once.
+	e.publishAs("T-2", []string{"CVE-9"}, "2.0.0", true)
+	if err := e.m.Advisory(ctx, "T-2"); err != nil {
+		t.Fatal(err)
+	}
+	e.took("resolved 1.0.0 withdrawn;")
+	all := e.findings(vuln.Filter{States: []string{vuln.StateOpen, vuln.StateResolved}})
+	if len(all) != 1 || all[0].ID != group || all[0].State != vuln.StateResolved || all[0].Reason != vuln.ReasonWithdrawn {
+		t.Errorf("both withdrawn: %+v", all)
+	}
+
+	e.regroupsLegacy(vs, group)
+}
+
+// regroupsLegacy checks that findings from before grouping (group_id
+// NULL) are grouped by matching again, which tells nothing new.
+func (e *env) regroupsLegacy(vs []catalog.Version, group string) {
+	t, ctx := e.t, e.t.Context()
+	if _, err := e.pool.Exec(ctx, "UPDATE vuln.findings SET group_id = NULL"); err != nil {
+		t.Fatal(err)
+	}
+	if ungrouped, err := e.vulns.Ungrouped(ctx); err != nil || !ungrouped {
+		t.Fatalf("Ungrouped = %v, %v", ungrouped, err)
+	}
+	if n := len(e.findings(vuln.Filter{States: []string{vuln.StateResolved}})); n != 2 {
+		t.Errorf("ungrouped: %d findings, want 2", n)
+	}
+	if err := e.m.Versions(ctx, vs); err != nil {
+		t.Fatal(err)
+	}
+	e.took("")
+	if ungrouped, err := e.vulns.Ungrouped(ctx); err != nil || ungrouped {
+		t.Errorf("after matching: Ungrouped = %v, %v", ungrouped, err)
+	}
+	if got := e.findings(vuln.Filter{States: []string{vuln.StateResolved}}); len(got) != 1 || got[0].ID != group {
+		t.Errorf("regrouped: %+v", got)
+	}
+}
+
+func (e *env) findings(f vuln.Filter) []vuln.Report {
+	e.t.Helper()
+	got, _, err := e.vulns.Findings(e.t.Context(), f, vuln.Page{})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return got
 }

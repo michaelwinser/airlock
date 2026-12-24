@@ -5,6 +5,7 @@ package e2e
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -57,7 +58,9 @@ func webhookFor(t *testing.T, typ, advisory string) (gen.WebhookEvent, bool) {
 // syncCycle is one fixture sync interval (10 s) plus matching and delivery.
 const syncCycle = 25 * time.Second
 
-func within(t *testing.T, d time.Duration, what string, cond func() bool) {
+// within waits up to one sync cycle for cond.
+func within(t *testing.T, what string, cond func() bool) {
+	const d = syncCycle
 	t.Helper()
 	deadline := time.Now().Add(d)
 	for !cond() {
@@ -166,7 +169,7 @@ func TestFindings(t *testing.T) {
 	// ROADMAP M3's second exit criterion: a fixture advisory gives a
 	// finding and a webhook within one sync cycle.
 	publishAdvisory(t, fmt.Sprintf(rec, ""))
-	within(t, syncCycle, "a finding and a finding.created webhook for the new advisory", func() bool {
+	within(t, "a finding and a finding.created webhook for the new advisory", func() bool {
 		_, sent := webhookFor(t, "finding.created", id)
 		return openFindings(id) == "1" && sent
 	})
@@ -176,7 +179,7 @@ func TestFindings(t *testing.T) {
 	}
 	// The third: withdrawing it resolves the finding, and says so.
 	publishAdvisory(t, fmt.Sprintf(rec, `,"withdrawn":"2026-12-23T00:00:00Z"`))
-	within(t, syncCycle, "the withdrawal to resolve it, with a finding.resolved webhook", func() bool {
+	within(t, "the withdrawal to resolve it, with a finding.resolved webhook", func() bool {
 		_, sent := webhookFor(t, "finding.resolved", id)
 		return sent && psql(t, "SELECT count(*) FROM vuln.findings WHERE advisory_id = '"+id+"' AND state = 'resolved' AND resolved_reason = 'withdrawn'") == "1"
 	})
@@ -184,4 +187,76 @@ func TestFindings(t *testing.T) {
 	if f := resolved.Finding; f.Id != created.Finding.Id || f.ResolvedReason == nil || *f.ResolvedReason != "withdrawn" || f.Advisory.WithdrawnAt == nil {
 		t.Errorf("finding.resolved says %+v", f)
 	}
+}
+
+// TestAliasedAdvisories: two advisories of one vulnerability (they share
+// a CVE alias) are one finding, sent once, found by the CVE, and resolved
+// once when both are withdrawn.
+func TestAliasedAdvisories(t *testing.T) {
+	if mode() != "fixtures" {
+		t.Skip("publishes advisories in the fixture OSV export")
+	}
+	npm := cases()[0]
+	npm.version = "1.0.0"
+	n := time.Now().UnixNano()
+	project := fmt.Sprintf("e2e-alias-%d", n)
+	if _, err := install(t, npm, project+"~b1"); err != nil {
+		t.Fatal(err)
+	}
+	a, b, cve := fmt.Sprintf("AIRLOCK-E2E-A-%d", n), fmt.Sprintf("AIRLOCK-E2E-B-%d", n), fmt.Sprintf("CVE-2099-%d", n%1_000_000)
+	rec := func(id, withdrawn string) string {
+		return `{"id":"` + id + `","summary":"e2e alias","aliases":["` + cve + `"],"affected":[{"package":{"ecosystem":"npm","name":"airlock-fixture-hello"},` +
+			`"ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"1.1.0"}]}]}]` + withdrawn + `}`
+	}
+	publishAdvisory(t, rec(a, ""))
+	publishAdvisory(t, rec(b, ""))
+	c := cpClient(t)
+	var found gen.Finding
+	within(t, "one finding for both advisories", func() bool {
+		resp, err := c.ListFindingsWithResponse(t.Context(), &gen.ListFindingsParams{Project: &project})
+		if err != nil || resp.JSON200 == nil {
+			return false
+		}
+		n := 0
+		for _, f := range resp.JSON200.Items {
+			if f.Advisory.Id == a || f.Advisory.Id == b {
+				found, n = f, n+1
+			}
+		}
+		return n == 1 && strings.Contains(strings.Join(found.AlsoKnownAs, " "), cve) &&
+			(slices.Contains(found.AlsoKnownAs, a) || slices.Contains(found.AlsoKnownAs, b))
+	})
+	if found.Advisory.Id != a { // Equally severe: the lower ID.
+		t.Errorf("finding shows %s, want %s", found.Advisory.Id, a)
+	}
+	if got := sentFor(t, "finding.created", a, b); got != 1 {
+		t.Errorf("%d finding.created webhooks, want 1", got)
+	}
+	adv, err := c.GetAdvisoryWithResponse(t.Context(), cve)
+	if err != nil || adv.JSON200 == nil || len(adv.JSON200.Affected) != 1 || adv.JSON200.Affected[0].Finding.Id != found.Id {
+		t.Fatalf("advisory %s: %v %s", cve, err, adv.Body)
+	}
+
+	publishAdvisory(t, rec(a, `,"withdrawn":"2026-12-23T00:00:00Z"`))
+	publishAdvisory(t, rec(b, `,"withdrawn":"2026-12-23T00:00:00Z"`))
+	within(t, "one finding.resolved once both are withdrawn", func() bool { return sentFor(t, "finding.resolved", a, b) == 1 })
+	if got := sentFor(t, "finding.created", a, b); got != 1 {
+		t.Errorf("after withdrawal: %d finding.created webhooks, want 1", got)
+	}
+}
+
+// sentFor counts the receiver's events of type typ about any of advisories.
+func sentFor(t *testing.T, typ string, advisories ...string) int {
+	t.Helper()
+	n := 0
+	for _, r := range webhooks(t) {
+		var e gen.WebhookEvent
+		if err := json.Unmarshal(r.Body, &e); err != nil {
+			t.Fatalf("webhook body %s: %v", r.Body, err)
+		}
+		if string(e.Type) == typ && slices.Contains(advisories, e.Finding.Advisory.Id) {
+			n++
+		}
+	}
+	return n
 }

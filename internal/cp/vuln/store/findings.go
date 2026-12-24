@@ -201,35 +201,142 @@ func (m *Matching) resolve(ctx context.Context, gone []vuln.Finding, reason func
 	return out, nil
 }
 
-// Reports reads findings in full, as they stand in this transaction, with
-// their advisories: what a webhook says about them.
-func (m *Matching) Reports(ctx context.Context, findingIDs []string) ([]vuln.Report, error) {
-	ids := make([]pgtype.UUID, 0, len(findingIDs))
-	for _, f := range findingIDs {
-		u, err := postgres.UUID(f)
+// Reports reads finding groups in full, merged (vuln.Merge), as they
+// stand in this transaction: what a webhook says about them.
+func (m *Matching) Reports(ctx context.Context, groupIDs []string) ([]vuln.Report, error) {
+	ids := make([]pgtype.UUID, 0, len(groupIDs))
+	for _, g := range groupIDs {
+		u, err := postgres.UUID(g)
 		if err != nil {
-			return nil, fmt.Errorf("finding ID %q: %w", f, err)
+			return nil, fmt.Errorf("finding ID %q: %w", g, err)
 		}
 		ids = append(ids, u)
 	}
-	rows, err := m.q.FindingsByIDs(ctx, ids)
+	merged, err := groupReports(ctx, m.q, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]vuln.Report, 0, len(groupIDs))
+	for _, g := range groupIDs {
+		r, ok := merged[g]
+		if !ok {
+			return nil, fmt.Errorf("finding group %s is missing", g)
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+// Regroup brings the groups of versions' findings up to date (vuln.Group)
+// and says how changes, matching's changes to those findings, changed
+// the groups: a group that was not open and now is was created, and one
+// that was open and now is not was resolved. A change keys its group, and
+// names one changed member's advisory. Groups whose openness did not
+// change, such as one a second advisory joined, are not reported.
+func (m *Matching) Regroup(ctx context.Context, versionIDs []int64, changes []vuln.FindingChange) ([]vuln.FindingChange, error) {
+	rows, err := m.q.VersionFindings(ctx, query.VersionFindingsParams{VersionIds: versionIDs, Source: vuln.SourceOSV})
 	if err != nil {
 		return nil, fmt.Errorf("read findings: %w", err)
 	}
-	advisories := map[string]vuln.Advisory{}
-	out := make([]vuln.Report, 0, len(rows))
-	for _, r := range rows {
-		a, ok := advisories[r.AdvisoryID]
-		if !ok {
-			if a, ok, err = m.Advisory(ctx, r.AdvisoryID); err != nil {
-				return nil, err
-			}
-			if !ok {
-				return nil, fmt.Errorf("finding %s: advisory %s is missing", postgres.ULID(r.ID), r.AdvisoryID)
-			}
-			advisories[r.AdvisoryID] = a
+	keys := map[string]string{} // finding → group
+	for start := 0; start < len(rows); {
+		end := start
+		var members []vuln.Member
+		for ; end < len(rows) && rows[end].VersionID == rows[start].VersionID; end++ {
+			r := rows[end]
+			members = append(members, vuln.Member{FindingID: postgres.ULID(r.ID), IDs: append([]string{r.AdvisoryID}, r.Aliases...)})
 		}
-		out = append(out, report(r.ID, r.VersionID, r.PackagePurl, r.Version, r.State, r.FirstSeenAt, r.ResolvedAt, r.ResolvedReason, a))
+		for f, g := range vuln.Group(members) {
+			keys[f] = g
+		}
+		start = end
 	}
-	return out, nil
+	if err := m.setGroups(ctx, rows, keys); err != nil {
+		return nil, err
+	}
+	return groupChanges(rows, keys, changes), nil
+}
+
+func (m *Matching) setGroups(ctx context.Context, rows []query.VersionFindingsRow, keys map[string]string) error {
+	var args []query.SetFindingGroupParams
+	for _, r := range rows {
+		f, g := postgres.ULID(r.ID), keys[postgres.ULID(r.ID)]
+		if r.GroupID.Valid && postgres.ULID(r.GroupID) == g {
+			continue
+		}
+		gid, err := postgres.UUID(g)
+		if err != nil {
+			return fmt.Errorf("group of %s: %w", f, err)
+		}
+		args = append(args, query.SetFindingGroupParams{ID: r.ID, GroupID: gid})
+	}
+	if len(args) == 0 {
+		return nil
+	}
+	var firstErr error
+	res := m.q.SetFindingGroup(ctx, args)
+	res.Exec(func(_ int, err error) { firstErr = cmp.Or(firstErr, err) })
+	if err := cmp.Or(firstErr, res.Close()); err != nil {
+		return fmt.Errorf("group findings: %w", err)
+	}
+	return nil
+}
+
+func groupChanges(rows []query.VersionFindingsRow, keys map[string]string, changes []vuln.FindingChange) []vuln.FindingChange {
+	byFinding := make(map[string]vuln.FindingChange, len(changes))
+	for _, c := range changes {
+		byFinding[c.ID] = c
+	}
+	type state struct {
+		before, after bool
+		changed       *vuln.FindingChange
+	}
+	groups := map[string]*state{}
+	var order []string
+	for _, r := range rows {
+		f := postgres.ULID(r.ID)
+		g := keys[f]
+		st, ok := groups[g]
+		if !ok {
+			st = &state{}
+			groups[g] = st
+			order = append(order, g)
+		}
+		open := r.State == vuln.StateOpen
+		st.after = st.after || open
+		c, changed := byFinding[f]
+		if !changed {
+			st.before = st.before || open
+			continue
+		}
+		st.before = st.before || c.Change == vuln.ChangeResolved // It was open before matching resolved it.
+		if st.changed == nil {
+			st.changed = &c
+		}
+	}
+	var out []vuln.FindingChange
+	for _, g := range order {
+		st := groups[g]
+		if st.changed == nil || st.before == st.after {
+			continue
+		}
+		c := *st.changed
+		c.ID = g
+		c.Change = vuln.ChangeCreated
+		if !st.after {
+			c.Change = vuln.ChangeResolved
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// Ungrouped reports whether any finding is not grouped yet: one from
+// before migration 0012, which matching every version again groups.
+func (s *Store) Ungrouped(ctx context.Context) (bool, error) {
+	ok, err := query.New(s.pool).Ungrouped(ctx)
+	if err != nil {
+		return false, fmt.Errorf("read findings: %w", err)
+	}
+	return ok, nil
 }

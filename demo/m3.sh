@@ -37,6 +37,10 @@ DEMO_UPSTREAM=${DEMO_UPSTREAM:-public}
 # The advisory the demo publishes in the fixture OSV export, and the
 # fixture sync interval it must arrive within (plus matching and delivery).
 ADVISORY=AIRLOCK-DEMO-$(date +%s)
+# A second advisory of the same vulnerability (another database's), and
+# the CVE both name.
+TWIN=AIRLOCK-DEMO-TWIN-$(date +%s)
+CVE="CVE-2026-99999"
 SYNC_CYCLE=25
 # ──────────────────────────────────────────────────────────────────────────
 
@@ -93,6 +97,10 @@ json_get() { sed -n -E "s/.*$1([^\"]*)\".*/\1/p"; }
 not_lists() { ! lists "$@"; }
 # (grep reads everything: with pipefail, grep -q stopping early fails the writer.)
 webhook_sent() { webhooks | grep "^$1 $2 " >/dev/null; }
+# twin_joined: the critical finding lists $TWIN as another of its IDs.
+twin_joined() { ctl vulns --project "$PROJECT" --severity critical -o csv | grep "$TWIN" >/dev/null; }
+# sent TYPE: how many TYPE webhooks the receiver got for either demo advisory.
+sent() { webhooks | grep -c "^$1 AIRLOCK-DEMO-" || true; }
 publish() {
   "${compose[@]}" exec -T fixtureregistry wget -q -O - --header "Content-Type: application/json" \
     --post-data "$1" http://127.0.0.1:8081/osv/-/advisories >/dev/null
@@ -104,6 +112,7 @@ say "  • the advisories sync for all five ecosystems, and status shows how fre
 say "  • after builds install vulnerable versions, airlockctl vulns lists them for the project, a build, or the whole org, with the version that fixes each"
 say "  • for any advisory, you can see which projects used an affected version"
 say "  • a newly published advisory becomes a finding, and a webhook, within one sync cycle"
+say "  • a vulnerability that several databases report is one finding, found by any of its IDs, such as its CVE"
 say "  • when an advisory is withdrawn, its finding is resolved, and a webhook says so"
 note "M3 reports only. Blocking vulnerable versions is policy, which arrives in M4."
 
@@ -151,6 +160,13 @@ first=$(ctl vulns --project "$PROJECT" -o csv | sed -n '2p' | cut -d, -f2)
 say "And the question the other way round: who is affected by $first?"
 show ctl advisory affected "$first"
 check "advisory affected $first lists $PROJECT" grep -q "^$PROJECT " <<<"$(ctl advisory affected "$first")"
+if [[ "$DEMO_UPSTREAM" == public ]]; then
+  say "OSV often has one vulnerability under several IDs. The smallvec bug is RUSTSEC-2021-0003 in the Rust database and GHSA-43w2-9j62-hq99 in GitHub's, and both name CVE-2021-25900. Airlock shows it once, and finds it by any of its IDs:"
+  show ctl advisory affected CVE-2021-25900
+  check "advisory affected CVE-2021-25900 lists $PROJECT" grep -q "^$PROJECT " <<<"$(ctl advisory affected CVE-2021-25900)"
+  rows=$(ctl vulns --project "$PROJECT" -o csv | grep -c "CVE-2021-25900" || true)
+  check "vulns --project lists CVE-2021-25900 once (got $rows)" test "$rows" = 1
+fi
 
 if [[ "$DEMO_UPSTREAM" == public ]]; then
   step "Switch to fixtures for an advisory the demo controls"
@@ -171,28 +187,41 @@ say "The fixtures stack sends webhooks to a receiver in the fixture registry (ma
 wait_until 30 webhook_sent finding.created AIRLOCK-FIXTURE-NPM-1 && sent=yes || sent=no
 show make -s webhooks
 check "the receiver got finding.created for $pkg $version (after ${waited}s)" test "$sent" = yes
-say "Now a new, critical advisory is published for $pkg before 1.1.0, as $ADVISORY. The control plane reads what changed every 10 seconds:"
-record='{"id":"'$ADVISORY'","summary":"Demo: remote code execution in '$pkg' before 1.1.0","aliases":["CVE-2026-99999"],
+say "Now a new, critical vulnerability is published for $pkg before 1.1.0, as $CVE, by two databases: as $ADVISORY and as $TWIN. The control plane reads what changed every 10 seconds:"
+record='{"id":"%s","summary":"Demo: remote code execution in '$pkg' before 1.1.0","aliases":["'$CVE'"],
 "severity":[{"type":"CVSS_V3","score":"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}],
 "affected":[{"package":{"ecosystem":"npm","name":"'$pkg'"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"1.1.0"}]}]}]%s}'
 # shellcheck disable=SC2059 # The record is the format.
-publish "$(printf "$record" "")"
-arrived() { lists "$affected" --severity critical && webhook_sent finding.created "$ADVISORY"; }
+publish "$(printf "$record" "$ADVISORY" "")"
+# shellcheck disable=SC2059
+publish "$(printf "$record" "$TWIN" "")"
+arrived() { lists "$affected" --severity critical && webhook_sent finding.created "$ADVISORY" && twin_joined; }
 wait_until "$SYNC_CYCLE" arrived && got=yes || got=no
 show ctl vulns --project "$PROJECT" --severity critical
 check "within one sync cycle, vulns --project lists it as critical (after ${waited}s)" lists "$affected" --severity critical
 check "and the webhook receiver got finding.created for $ADVISORY (after ${waited}s, limit ${SYNC_CYCLE}s)" test "$got" = yes
+critical=$(ctl vulns --project "$PROJECT" --severity critical -o csv)
+check "two advisories, one finding: $affected is listed once" test "$(grep -c ",$affected," <<<"$critical")" = 1
+check "and it is also known as $TWIN" twin_joined
+check "and one finding.created webhook for the two, not two (got $(sent finding.created))" test "$(sent finding.created)" = 1
+say "It can be looked up by the CVE, or by either advisory:"
+show ctl advisory affected "$CVE"
+check "advisory affected $CVE lists $PROJECT" grep -q "^$PROJECT " <<<"$(ctl advisory affected "$CVE")"
 
 step "The advisory is withdrawn: the finding resolves"
-say "Advisories are sometimes withdrawn, for example when the report was wrong. Withdrawing $ADVISORY:"
+say "Advisories are sometimes withdrawn, for example when the report was wrong. Both databases withdraw it:"
+withdrawn=',"withdrawn":"'"$(date -u +%Y-%m-%dT%H:%M:%SZ)"'"'
 # shellcheck disable=SC2059
-publish "$(printf "$record" ',"withdrawn":"'"$(date -u +%Y-%m-%dT%H:%M:%SZ)"'"')"
+publish "$(printf "$record" "$ADVISORY" "$withdrawn")"
+# shellcheck disable=SC2059
+publish "$(printf "$record" "$TWIN" "$withdrawn")"
 resolved() { not_lists "$affected" --severity critical && webhook_sent finding.resolved "$ADVISORY"; }
 wait_until "$SYNC_CYCLE" resolved && gone=yes || gone=no
 show ctl vulns --project "$PROJECT" --state all
 check "within one sync cycle, the finding is no longer open (after ${waited}s)" not_lists "$affected" --severity critical
 check "it is listed as resolved because it was withdrawn" grep -q "$ADVISORY.*resolved (withdrawn)" <<<"$(ctl vulns --project "$PROJECT" --state all)"
 check "and the webhook receiver got finding.resolved for $ADVISORY" test "$gone" = yes
+check "once, though two advisories were withdrawn (got $(sent finding.resolved))" test "$(sent finding.resolved)" = 1
 say "Every webhook the receiver got, as type, advisory and the finding's state:"
 webhooks | _dim
 
@@ -203,4 +232,5 @@ cmd "export AIRLOCK_SERVER=$AIRLOCK_SERVER AIRLOCK_CA_FILE=$CA AIRLOCK_TOKEN=$AI
 cmd "bin/airlockctl vulns                       # the whole org"
 cmd "bin/airlockctl vulns --project $PROJECT -o json"
 cmd "bin/airlockctl advisory affected AIRLOCK-FIXTURE-NPM-1"
+cmd "bin/airlockctl advisory affected $CVE      # by any ID, such as a CVE"
 cmd "make webhooks                              # what the webhook receiver got"

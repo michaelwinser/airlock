@@ -58,8 +58,12 @@ IP can raise. In M2 edges ship package downloads only.
 ## Vulnerabilities
 
 Findings are versions OSV advisories affect (DESIGN §6.8), kept current as
-advisories change and the catalog grows. With `vuln.enabled` off, these
-endpoints answer `bad-request`.
+advisories change and the catalog grows. OSV often reports one
+vulnerability under several IDs (a GHSA and a RUSTSEC advisory that alias
+each other and a CVE, say): those are one finding. Its `advisory` is the
+most severe of them still open, `also_known_as` lists every other ID, and
+it is open while any of them affects the version. With `vuln.enabled` off,
+these endpoints answer `bad-request`.
 
 - `GET /v1/findings`: findings, most severe first, then newest. Scope with
   at most one of `?project=` (versions the project used), `?build=`
@@ -70,9 +74,11 @@ endpoints answer `bad-request`.
   aliases, and `fixed_in`, the lowest version the advisory says fixes it.
   A resolved finding says why: `withdrawn`, or `not_affected` when the
   advisory no longer names the version.
-- `GET /v1/advisories/{advisory}`: one advisory by OSV ID, every version it
-  affects or affected, open first, and for each the projects that used it
-  (at most 100 each): "affected projects for advisory X".
+- `GET /v1/advisories/{advisory}`: one advisory by OSV ID or by any alias,
+  such as `CVE-2021-25900` (where several advisories have the alias, the
+  most severe), with every version the vulnerability affects or affected,
+  open first, and for each the projects that used it (at most 100 each):
+  "affected projects for advisory X".
 
 ## Data plane
 

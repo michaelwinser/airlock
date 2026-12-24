@@ -168,7 +168,8 @@ const (
 	ChangeResolved    = "resolved"
 )
 
-// Finding is one advisory affecting one catalog version.
+// Finding is one advisory affecting one catalog version. Reports show
+// findings grouped (Group, Merge): there, ID is the group's.
 type Finding struct {
 	ID         string
 	AdvisoryID string
@@ -209,6 +210,9 @@ type Report struct {
 	Reason     string    // why it was resolved
 	Advisory   AdvisorySummary
 	FixedIn    string // the lowest version that fixes it, if the advisory says
+	// AlsoKnownAs are the other IDs of the vulnerability: the other
+	// advisories reporting it for this version, and every alias (Merge).
+	AlsoKnownAs []string
 }
 
 // AdvisorySummary is what reports show of an advisory.
@@ -244,9 +248,11 @@ var ErrBadCursor = errors.New("cursor is not one this API returned")
 
 // Reports reads findings for people.
 type Reports interface {
-	// Findings returns findings, most severe first, then newest.
+	// Findings returns findings, grouped, most severe first, then newest.
 	Findings(ctx context.Context, f Filter, p Page) (reports []Report, next string, err error)
-	// Advisory returns an advisory and all its findings, open first; ok
-	// is false if it is not stored.
+	// Advisory looks an advisory up by its ID or any alias, such as a
+	// CVE, and returns it with every finding of the vulnerability, open
+	// first. Where several advisories have the alias, it returns the best
+	// (CompareAdvisories). ok is false if none is stored.
 	Advisory(ctx context.Context, id string) (a AdvisorySummary, findings []Report, ok bool, err error)
 }
