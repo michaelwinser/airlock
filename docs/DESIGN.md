@@ -338,10 +338,10 @@ The choice per ecosystem is made and documented in M8 (`docs/ecosystems.md`).
 ### 6.7 Build SBOM
 
 - **Observed set:** distinct (package URL, version, digest) from `usage_events` where `build_id = B`.
-- **Declared set:** an SBOM or lockfile uploaded via `PUT /v1/builds/{id}/declared`.
+- **Declared set:** a lockfile or SBOM the CI job uploads to the edge (`airlockctl ci end`, `PUT /airlock/v1/build/declared`), which parses it and ships its components as `build.declared` events (ADR-0016). Build metadata (commit, branch, pipeline URL, start and end) arrives the same way, as `build.metadata`.
 - **Merged SBOM:** components from both sets, each annotated with `airlock:observed`, `airlock:declared`, `airlock:decision`, `airlock:first-party` and `airlock:digest`.
 - **Reconciliation report:**
-  - **declared ∖ observed:** satisfied from a client cache, or fetched around Airlock (possible bypass).
+  - **declared ∖ observed:** satisfied from a client cache, or fetched around Airlock (possible bypass). For Go, also modules `go.sum` lists whose packages this build did not import: Go downloads a module only when a build needs one of its packages.
   - **observed ∖ declared:** tooling fetched but not part of the product, or an incomplete lockfile.
 
   Reconciliation results surface in `airlockctl build show` and are exportable.
@@ -743,6 +743,7 @@ Full records are in [docs/adr/](adr/README.md). ADR-N here is `docs/adr/000N-*.m
 | ADR-12 | Org-wide policy only until verified identity exists. | Per-project from the start. | Per-project policy on spoofable identity would let a project claim a laxer policy. |
 | ADR-13 | Airlock is MIT-licensed; the engine stays a separate GPL-3.0 process. | GPL-3.0 for Airlock. | Matches the git-pkgs libraries' licence and keeps adoption simple. |
 | ADR-14 | Tiered ledger: short hot raw window, Parquet archive, and indefinitely retained compact build manifests and usage summary. Retention is a per-tier setting. | Keep all raw events in Postgres. A fixed retention limit. A columnar store (ClickHouse). | Raw volume scales with builds × dependencies (hundreds of millions of rows per year). The questions people ask only need the compact tiers. Archiving keeps everything without operating a second database. |
+| ADR-16 | CI sends build metadata and declared lockfiles to the edge, which parses them and ships them as events (ADR-0016). | CI calls the control plane with a shared token. The edge forwards raw files. | CI already reaches only the edge with asserted identity; no new credential or route, and the event channel stays one kind of small message. |
 
 ---
 
