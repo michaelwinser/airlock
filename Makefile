@@ -176,7 +176,7 @@ demo: ## Milestone acceptance demo, e.g. make demo M=0 (see demo/README.md)
 
 SHELLCHECK_IMAGE := koalaman/shellcheck:v0.11.0
 demo-lint: ## shellcheck the demo and e2e client scripts (needs Docker)
-	docker run --rm -v "$(CURDIR)":/mnt -w /mnt $(SHELLCHECK_IMAGE) -x demo/lib.sh demo/stack.sh demo/m[0-9]*.sh test/e2e/clients/*.sh test/compat/compat.sh
+	docker run --rm -v "$(CURDIR)":/mnt -w /mnt $(SHELLCHECK_IMAGE) -x demo/lib.sh demo/stack.sh demo/m[0-9]*.sh demo/m5/*.sh test/e2e/clients/*.sh test/compat/compat.sh
 
 clean: ## Remove build output and installed tools
 	rm -rf ./bin
