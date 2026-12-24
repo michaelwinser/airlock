@@ -347,6 +347,13 @@ paths:
           in: query
           description: The last day, YYYY-MM-DD; default today.
           schema: { type: string, format: date }
+        - name: branch
+          in: query
+          description: >-
+            Instead of a window, the SBOM of the project's newest build on this
+            branch (as airlockctl ci begin reported it): what the branch is
+            built from now. Not with since or until.
+          schema: { type: string, maxLength: 255 }
       responses:
         "200":
           description: The SBOM.

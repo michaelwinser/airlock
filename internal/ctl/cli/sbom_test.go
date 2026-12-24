@@ -34,14 +34,19 @@ func TestSBOM(t *testing.T) {
 	if b, err := os.ReadFile(out); got.code != 0 || err != nil || string(b) != `{"bomFormat":"CycloneDX"}` || !strings.Contains(got.stdout, "wrote "+out) {
 		t.Errorf("sbom project --out: %d %q %s %v", got.code, got.stdout, got.stderr, err)
 	}
+	if got := airlockctl(t, vars, "sbom", "project", "team-a/api", "--branch", "main"); got.code != 0 {
+		t.Errorf("sbom project --branch: %d %s", got.code, got.stderr)
+	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(asked) != 2 || asked[0] != "/v1/builds/team-a%2Fapi~b1/sbom?format=cyclonedx" || asked[1] != "/v1/projects/team-a%2Fapi/sbom?format=spdx&since=2026-12-01" {
+	if len(asked) != 3 || asked[0] != "/v1/builds/team-a%2Fapi~b1/sbom?format=cyclonedx" || asked[1] != "/v1/projects/team-a%2Fapi/sbom?format=spdx&since=2026-12-01" ||
+		asked[2] != "/v1/projects/team-a%2Fapi/sbom?format=cyclonedx&branch=main" {
 		t.Errorf("asked %q", asked)
 	}
 	for _, args := range [][]string{
 		{"sbom", "build", "x~y", "--format", "xml"},
 		{"sbom", "project", "p", "--since", "yesterday"},
+		{"sbom", "project", "p", "--since", "2026-12-01", "--branch", "main"},
 	} {
 		if got := airlockctl(t, vars, args...); got.code == 0 {
 			t.Errorf("%v: exit 0", args)
