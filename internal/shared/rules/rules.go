@@ -14,6 +14,7 @@ package rules
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"reflect"
 	"slices"
 	"strings"
@@ -213,4 +214,20 @@ func ParseDuration(s string) (time.Duration, error) {
 		return 0, fmt.Errorf("duration %q: want a number of days such as 3d, or a duration such as 72h", s)
 	}
 	return v, nil
+}
+
+// FactsOf returns the package and version facts of a version, from its
+// versionless package URL (pkg:<type>/<name>) and version.
+func FactsOf(pkg, version string) (Package, Version) {
+	p := Package{PURL: pkg}
+	if rest, ok := strings.CutPrefix(pkg, "pkg:"); ok {
+		eco, name, _ := strings.Cut(rest, "/")
+		p.Ecosystem = eco
+		if n, err := url.PathUnescape(name); err == nil {
+			p.Name = n
+		} else {
+			p.Name = name
+		}
+	}
+	return p, Version{Version: version, PURL: pkg + "@" + version}
 }

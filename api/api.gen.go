@@ -61,6 +61,114 @@ func (e AnomalyKind) Valid() bool {
 	}
 }
 
+// Defines values for DecisionShadowState.
+const (
+	DecisionShadowStateAllowed DecisionShadowState = "allowed"
+	DecisionShadowStateDenied  DecisionShadowState = "denied"
+)
+
+// Valid indicates whether the value is a known member of the DecisionShadowState enum.
+func (e DecisionShadowState) Valid() bool {
+	switch e {
+	case DecisionShadowStateAllowed:
+		return true
+	case DecisionShadowStateDenied:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionState.
+const (
+	DecisionStateAllowed DecisionState = "allowed"
+	DecisionStateDenied  DecisionState = "denied"
+)
+
+// Valid indicates whether the value is a known member of the DecisionState enum.
+func (e DecisionState) Valid() bool {
+	switch e {
+	case DecisionStateAllowed:
+		return true
+	case DecisionStateDenied:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionEventFromShadowState.
+const (
+	DecisionEventFromShadowStateAllowed DecisionEventFromShadowState = "allowed"
+	DecisionEventFromShadowStateDenied  DecisionEventFromShadowState = "denied"
+)
+
+// Valid indicates whether the value is a known member of the DecisionEventFromShadowState enum.
+func (e DecisionEventFromShadowState) Valid() bool {
+	switch e {
+	case DecisionEventFromShadowStateAllowed:
+		return true
+	case DecisionEventFromShadowStateDenied:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionEventFromState.
+const (
+	DecisionEventFromStateAllowed DecisionEventFromState = "allowed"
+	DecisionEventFromStateDenied  DecisionEventFromState = "denied"
+)
+
+// Valid indicates whether the value is a known member of the DecisionEventFromState enum.
+func (e DecisionEventFromState) Valid() bool {
+	switch e {
+	case DecisionEventFromStateAllowed:
+		return true
+	case DecisionEventFromStateDenied:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionEventToShadowState.
+const (
+	DecisionEventToShadowStateAllowed DecisionEventToShadowState = "allowed"
+	DecisionEventToShadowStateDenied  DecisionEventToShadowState = "denied"
+)
+
+// Valid indicates whether the value is a known member of the DecisionEventToShadowState enum.
+func (e DecisionEventToShadowState) Valid() bool {
+	switch e {
+	case DecisionEventToShadowStateAllowed:
+		return true
+	case DecisionEventToShadowStateDenied:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionEventToState.
+const (
+	DecisionEventToStateAllowed DecisionEventToState = "allowed"
+	DecisionEventToStateDenied  DecisionEventToState = "denied"
+)
+
+// Valid indicates whether the value is a known member of the DecisionEventToState enum.
+func (e DecisionEventToState) Valid() bool {
+	switch e {
+	case DecisionEventToStateAllowed:
+		return true
+	case DecisionEventToStateDenied:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for FindingResolvedReason.
 const (
 	NotAffected FindingResolvedReason = "not_affected"
@@ -117,16 +225,16 @@ func (e PolicyFailMode) Valid() bool {
 
 // Defines values for RuleEffect.
 const (
-	Deny    RuleEffect = "deny"
-	Require RuleEffect = "require"
+	RuleEffectDeny    RuleEffect = "deny"
+	RuleEffectRequire RuleEffect = "require"
 )
 
 // Valid indicates whether the value is a known member of the RuleEffect enum.
 func (e RuleEffect) Valid() bool {
 	switch e {
-	case Deny:
+	case RuleEffectDeny:
 		return true
-	case Require:
+	case RuleEffectRequire:
 		return true
 	default:
 		return false
@@ -135,16 +243,16 @@ func (e RuleEffect) Valid() bool {
 
 // Defines values for RuleMode.
 const (
-	Enforce RuleMode = "enforce"
-	Monitor RuleMode = "monitor"
+	RuleModeEnforce RuleMode = "enforce"
+	RuleModeMonitor RuleMode = "monitor"
 )
 
 // Valid indicates whether the value is a known member of the RuleMode enum.
 func (e RuleMode) Valid() bool {
 	switch e {
-	case Enforce:
+	case RuleModeEnforce:
 		return true
-	case Monitor:
+	case RuleModeMonitor:
 		return true
 	default:
 		return false
@@ -163,6 +271,42 @@ func (e RuleStages) Valid() bool {
 	case Admission:
 		return true
 	case Continuous:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RuleMatchEffect.
+const (
+	RuleMatchEffectDeny    RuleMatchEffect = "deny"
+	RuleMatchEffectRequire RuleMatchEffect = "require"
+)
+
+// Valid indicates whether the value is a known member of the RuleMatchEffect enum.
+func (e RuleMatchEffect) Valid() bool {
+	switch e {
+	case RuleMatchEffectDeny:
+		return true
+	case RuleMatchEffectRequire:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RuleMatchMode.
+const (
+	RuleMatchModeEnforce RuleMatchMode = "enforce"
+	RuleMatchModeMonitor RuleMatchMode = "monitor"
+)
+
+// Valid indicates whether the value is a known member of the RuleMatchMode enum.
+func (e RuleMatchMode) Valid() bool {
+	switch e {
+	case RuleMatchModeEnforce:
+		return true
+	case RuleMatchModeMonitor:
 		return true
 	default:
 		return false
@@ -372,6 +516,68 @@ type DatabaseStatus struct {
 	// SchemaVersion The newest migration applied.
 	SchemaVersion int64 `json:"schema_version"`
 }
+
+// Decision defines model for Decision.
+type Decision struct {
+	CreatedAt time.Time `json:"created_at"`
+
+	// Id d_ and a ULID.
+	Id string `json:"id"`
+
+	// Matches The rules that matched, in enforce or monitor mode.
+	Matches []RuleMatch `json:"matches"`
+
+	// Purl The versioned package URL.
+	Purl string `json:"purl"`
+
+	// ShadowState The state if monitor rules were enforced too.
+	ShadowState DecisionShadowState `json:"shadow_state"`
+
+	// State What enforce rules say: what edges enforce.
+	State     DecisionState `json:"state"`
+	UpdatedAt time.Time     `json:"updated_at"`
+}
+
+// DecisionShadowState The state if monitor rules were enforced too.
+type DecisionShadowState string
+
+// DecisionState What enforce rules say: what edges enforce.
+type DecisionState string
+
+// DecisionDetail defines model for DecisionDetail.
+type DecisionDetail struct {
+	Decision Decision `json:"decision"`
+
+	// History Every change, oldest first.
+	History []DecisionEvent `json:"history"`
+}
+
+// DecisionEvent defines model for DecisionEvent.
+type DecisionEvent struct {
+	At time.Time `json:"at"`
+
+	// Cause What made the policy module decide again, such as policy changed or advisories changed.
+	Cause           string                        `json:"cause"`
+	FromShadowState *DecisionEventFromShadowState `json:"from_shadow_state,omitempty"`
+
+	// FromState Absent when the decision was created.
+	FromState     *DecisionEventFromState    `json:"from_state,omitempty"`
+	Matches       []RuleMatch                `json:"matches"`
+	ToShadowState DecisionEventToShadowState `json:"to_shadow_state"`
+	ToState       DecisionEventToState       `json:"to_state"`
+}
+
+// DecisionEventFromShadowState defines model for DecisionEvent.FromShadowState.
+type DecisionEventFromShadowState string
+
+// DecisionEventFromState Absent when the decision was created.
+type DecisionEventFromState string
+
+// DecisionEventToShadowState defines model for DecisionEvent.ToShadowState.
+type DecisionEventToShadowState string
+
+// DecisionEventToState defines model for DecisionEvent.ToState.
+type DecisionEventToState string
 
 // Edge defines model for Edge.
 type Edge struct {
@@ -628,6 +834,27 @@ type RuleMode string
 
 // RuleStages defines model for Rule.Stages.
 type RuleStages string
+
+// RuleMatch defines model for RuleMatch.
+type RuleMatch struct {
+	Effect RuleMatchEffect `json:"effect"`
+
+	// Error Set if the rule could not be evaluated; it then counts as matched.
+	Error *string `json:"error,omitempty"`
+
+	// Evidence The IDs of the version's advisories when the rule matched.
+	Evidence []string      `json:"evidence"`
+	Mode     RuleMatchMode `json:"mode"`
+
+	// Rule The rule's ID: policy/rule.
+	Rule string `json:"rule"`
+}
+
+// RuleMatchEffect defines model for RuleMatch.Effect.
+type RuleMatchEffect string
+
+// RuleMatchMode defines model for RuleMatch.Mode.
+type RuleMatchMode string
 
 // Settings defines model for Settings.
 type Settings struct {
@@ -1004,6 +1231,13 @@ type ClientInterface interface {
 	// Corresponds with GET /v1/dataplane/snapshot (the `GetSnapshot` operationId).
 	GetSnapshot(ctx context.Context, params *GetSnapshotParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetDecision A decision and its history
+	//
+	// The policy module's decision on one package version (DESIGN §7.3, §7.4), by the ID a refusal names, with every change to it.
+	//
+	// Corresponds with GET /v1/decisions/{decision} (the `GetDecision` operationId).
+	GetDecision(ctx context.Context, decision string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListEdges List edges
 	//
 	// Edges in name order, one page at a time.
@@ -1042,6 +1276,13 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /v1/findings (the `ListFindings` operationId).
 	ListFindings(ctx context.Context, params *ListFindingsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetPackageDecision The decision on a package version
+	//
+	// The decision on one version, named by a package URL with a version (pkg:npm/lodash@4.17.21), with every change to it. A version the control plane has never seen has no decision: not-found.
+	//
+	// Corresponds with GET /v1/packages/{purl}/decision (the `GetPackageDecision` operationId).
+	GetPackageDecision(ctx context.Context, purl string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListPackageUsers Who used a package
 	//
@@ -1266,6 +1507,23 @@ func (c *Client) GetSnapshot(ctx context.Context, params *GetSnapshotParams, req
 	return c.Client.Do(req)
 }
 
+// GetDecision A decision and its history
+//
+// The policy module's decision on one package version (DESIGN §7.3, §7.4), by the ID a refusal names, with every change to it.
+//
+// Corresponds with GET /v1/decisions/{decision} (the `GetDecision` operationId).
+func (c *Client) GetDecision(ctx context.Context, decision string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetDecisionRequest(c.Server, decision)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListEdges List edges
 //
 // Edges in name order, one page at a time.
@@ -1345,6 +1603,23 @@ func (c *Client) IssueEdgeToken(ctx context.Context, edge string, reqEditors ...
 // Corresponds with GET /v1/findings (the `ListFindings` operationId).
 func (c *Client) ListFindings(ctx context.Context, params *ListFindingsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListFindingsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetPackageDecision The decision on a package version
+//
+// The decision on one version, named by a package URL with a version (pkg:npm/lodash@4.17.21), with every change to it. A version the control plane has never seen has no decision: not-found.
+//
+// Corresponds with GET /v1/packages/{purl}/decision (the `GetPackageDecision` operationId).
+func (c *Client) GetPackageDecision(ctx context.Context, purl string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetPackageDecisionRequest(c.Server, purl)
 	if err != nil {
 		return nil, err
 	}
@@ -1861,6 +2136,40 @@ func NewGetSnapshotRequest(server string, params *GetSnapshotParams) (*http.Requ
 	return req, nil
 }
 
+// NewGetDecisionRequest constructs an http.Request for the GetDecision method
+func NewGetDecisionRequest(server string, decision string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "decision", decision, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/decisions/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewListEdgesRequest constructs an http.Request for the ListEdges method
 func NewListEdgesRequest(server string, params *ListEdgesParams) (*http.Request, error) {
 	var err error
@@ -2117,6 +2426,40 @@ func NewListFindingsRequest(server string, params *ListFindingsParams) (*http.Re
 			rawQueryFragments = append(rawQueryFragments, encoded)
 		}
 		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetPackageDecisionRequest constructs an http.Request for the GetPackageDecision method
+func NewGetPackageDecisionRequest(server string, purl string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "purl", purl, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/packages/" + pathParam0 + "/decision"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
@@ -2818,6 +3161,15 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /v1/dataplane/snapshot (the `GetSnapshot` operationId).
 	GetSnapshotWithResponse(ctx context.Context, params *GetSnapshotParams, reqEditors ...RequestEditorFn) (*GetSnapshotResponse, error)
 
+	// GetDecisionWithResponse A decision and its history
+	//
+	// The policy module's decision on one package version (DESIGN §7.3, §7.4), by the ID a refusal names, with every change to it.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/decisions/{decision} (the `GetDecision` operationId).
+	GetDecisionWithResponse(ctx context.Context, decision string, reqEditors ...RequestEditorFn) (*GetDecisionResponse, error)
+
 	// ListEdgesWithResponse List edges
 	//
 	// Edges in name order, one page at a time.
@@ -2862,6 +3214,15 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /v1/findings (the `ListFindings` operationId).
 	ListFindingsWithResponse(ctx context.Context, params *ListFindingsParams, reqEditors ...RequestEditorFn) (*ListFindingsResponse, error)
+
+	// GetPackageDecisionWithResponse The decision on a package version
+	//
+	// The decision on one version, named by a package URL with a version (pkg:npm/lodash@4.17.21), with every change to it. A version the control plane has never seen has no decision: not-found.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/packages/{purl}/decision (the `GetPackageDecision` operationId).
+	GetPackageDecisionWithResponse(ctx context.Context, purl string, reqEditors ...RequestEditorFn) (*GetPackageDecisionResponse, error)
 
 	// ListPackageUsersWithResponse Who used a package
 	//
@@ -3256,6 +3617,54 @@ func (r GetSnapshotResponse) ContentType() string {
 	return ""
 }
 
+type GetDecisionResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *DecisionDetail
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetDecisionResponse) GetJSON200() *DecisionDetail {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetDecisionResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetDecisionResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetDecisionResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetDecisionResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetDecisionResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListEdgesResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -3442,6 +3851,54 @@ func (r ListFindingsResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ListFindingsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetPackageDecisionResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *DecisionDetail
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetPackageDecisionResponse) GetJSON200() *DecisionDetail {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetPackageDecisionResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetPackageDecisionResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetPackageDecisionResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetPackageDecisionResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetPackageDecisionResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -4153,6 +4610,21 @@ func (c *ClientWithResponses) GetSnapshotWithResponse(ctx context.Context, param
 	return ParseGetSnapshotResponse(rsp)
 }
 
+// GetDecisionWithResponse A decision and its history
+//
+// The policy module's decision on one package version (DESIGN §7.3, §7.4), by the ID a refusal names, with every change to it.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/decisions/{decision} (the `GetDecision` operationId).
+func (c *ClientWithResponses) GetDecisionWithResponse(ctx context.Context, decision string, reqEditors ...RequestEditorFn) (*GetDecisionResponse, error) {
+	rsp, err := c.GetDecision(ctx, decision, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetDecisionResponse(rsp)
+}
+
 // ListEdgesWithResponse List edges
 //
 // Edges in name order, one page at a time.
@@ -4226,6 +4698,21 @@ func (c *ClientWithResponses) ListFindingsWithResponse(ctx context.Context, para
 		return nil, err
 	}
 	return ParseListFindingsResponse(rsp)
+}
+
+// GetPackageDecisionWithResponse The decision on a package version
+//
+// The decision on one version, named by a package URL with a version (pkg:npm/lodash@4.17.21), with every change to it. A version the control plane has never seen has no decision: not-found.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/packages/{purl}/decision (the `GetPackageDecision` operationId).
+func (c *ClientWithResponses) GetPackageDecisionWithResponse(ctx context.Context, purl string, reqEditors ...RequestEditorFn) (*GetPackageDecisionResponse, error) {
+	rsp, err := c.GetPackageDecision(ctx, purl, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetPackageDecisionResponse(rsp)
 }
 
 // ListPackageUsersWithResponse Who used a package
@@ -4653,6 +5140,39 @@ func ParseGetSnapshotResponse(rsp *http.Response) (*GetSnapshotResponse, error) 
 	return response, nil
 }
 
+// ParseGetDecisionResponse parses an HTTP response from a GetDecisionWithResponse call
+func ParseGetDecisionResponse(rsp *http.Response) (*GetDecisionResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetDecisionResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest DecisionDetail
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListEdgesResponse parses an HTTP response from a ListEdgesWithResponse call
 func ParseListEdgesResponse(rsp *http.Response) (*ListEdgesResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -4768,6 +5288,39 @@ func ParseListFindingsResponse(rsp *http.Response) (*ListFindingsResponse, error
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest FindingList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetPackageDecisionResponse parses an HTTP response from a GetPackageDecisionWithResponse call
+func ParseGetPackageDecisionResponse(rsp *http.Response) (*GetPackageDecisionResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetPackageDecisionResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest DecisionDetail
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -5227,6 +5780,9 @@ type ServerInterface interface {
 	// GetSnapshot The signed snapshot (edges only)
 	// (GET /v1/dataplane/snapshot)
 	GetSnapshot(w http.ResponseWriter, r *http.Request, params GetSnapshotParams)
+	// GetDecision A decision and its history
+	// (GET /v1/decisions/{decision})
+	GetDecision(w http.ResponseWriter, r *http.Request, decision string)
 	// ListEdges List edges
 	// (GET /v1/edges)
 	ListEdges(w http.ResponseWriter, r *http.Request, params ListEdgesParams)
@@ -5239,6 +5795,9 @@ type ServerInterface interface {
 	// ListFindings Vulnerability findings
 	// (GET /v1/findings)
 	ListFindings(w http.ResponseWriter, r *http.Request, params ListFindingsParams)
+	// GetPackageDecision The decision on a package version
+	// (GET /v1/packages/{purl}/decision)
+	GetPackageDecision(w http.ResponseWriter, r *http.Request, purl string)
 	// ListPackageUsers Who used a package
 	// (GET /v1/packages/{purl}/users)
 	ListPackageUsers(w http.ResponseWriter, r *http.Request, purl string, params ListPackageUsersParams)
@@ -5455,6 +6014,32 @@ func (siw *ServerInterfaceWrapper) GetSnapshot(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// GetDecision operation middleware
+func (siw *ServerInterfaceWrapper) GetDecision(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "decision" -------------
+	var decision string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "decision", r.PathValue("decision"), &decision, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "decision", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetDecision(w, r, decision)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListEdges operation middleware
 func (siw *ServerInterfaceWrapper) ListEdges(w http.ResponseWriter, r *http.Request) {
 
@@ -5643,6 +6228,32 @@ func (siw *ServerInterfaceWrapper) ListFindings(w http.ResponseWriter, r *http.R
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListFindings(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetPackageDecision operation middleware
+func (siw *ServerInterfaceWrapper) GetPackageDecision(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "purl" -------------
+	var purl string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "purl", r.PathValue("purl"), &purl, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "purl", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetPackageDecision(w, r, purl)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -6164,6 +6775,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/policies/{name}", wrapper.DeletePolicy)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/policies/{name}", wrapper.GetPolicy)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/policies/{name}", wrapper.ApplyPolicy)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/decisions/{decision}", wrapper.GetDecision)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/packages/{purl}/decision", wrapper.GetPackageDecision)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects", wrapper.ListProjects)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/projects", wrapper.CreateProject)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects/{project}", wrapper.GetProject)
@@ -6418,6 +7031,45 @@ func (response GetSnapshotdefaultApplicationProblemPlusJSONResponse) VisitGetSna
 	return err
 }
 
+type GetDecisionRequestObject struct {
+	Decision string `json:"decision"`
+}
+
+type GetDecisionResponseObject interface {
+	VisitGetDecisionResponse(w http.ResponseWriter) error
+}
+
+type GetDecision200JSONResponse DecisionDetail
+
+func (response GetDecision200JSONResponse) VisitGetDecisionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetDecisiondefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetDecisiondefaultApplicationProblemPlusJSONResponse) VisitGetDecisionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListEdgesRequestObject struct {
 	Params ListEdgesParams
 }
@@ -6563,6 +7215,45 @@ type ListFindingsdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response ListFindingsdefaultApplicationProblemPlusJSONResponse) VisitListFindingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPackageDecisionRequestObject struct {
+	Purl string `json:"purl"`
+}
+
+type GetPackageDecisionResponseObject interface {
+	VisitGetPackageDecisionResponse(w http.ResponseWriter) error
+}
+
+type GetPackageDecision200JSONResponse DecisionDetail
+
+func (response GetPackageDecision200JSONResponse) VisitGetPackageDecisionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPackageDecisiondefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetPackageDecisiondefaultApplicationProblemPlusJSONResponse) VisitGetPackageDecisionResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -7093,6 +7784,9 @@ type StrictServerInterface interface {
 	// GetSnapshot The signed snapshot (edges only)
 	// (GET /v1/dataplane/snapshot)
 	GetSnapshot(ctx context.Context, request GetSnapshotRequestObject) (GetSnapshotResponseObject, error)
+	// GetDecision A decision and its history
+	// (GET /v1/decisions/{decision})
+	GetDecision(ctx context.Context, request GetDecisionRequestObject) (GetDecisionResponseObject, error)
 	// ListEdges List edges
 	// (GET /v1/edges)
 	ListEdges(ctx context.Context, request ListEdgesRequestObject) (ListEdgesResponseObject, error)
@@ -7105,6 +7799,9 @@ type StrictServerInterface interface {
 	// ListFindings Vulnerability findings
 	// (GET /v1/findings)
 	ListFindings(ctx context.Context, request ListFindingsRequestObject) (ListFindingsResponseObject, error)
+	// GetPackageDecision The decision on a package version
+	// (GET /v1/packages/{purl}/decision)
+	GetPackageDecision(ctx context.Context, request GetPackageDecisionRequestObject) (GetPackageDecisionResponseObject, error)
 	// ListPackageUsers Who used a package
 	// (GET /v1/packages/{purl}/users)
 	ListPackageUsers(ctx context.Context, request ListPackageUsersRequestObject) (ListPackageUsersResponseObject, error)
@@ -7323,6 +8020,32 @@ func (sh *strictHandler) GetSnapshot(w http.ResponseWriter, r *http.Request, par
 	}
 }
 
+// GetDecision operation middleware
+func (sh *strictHandler) GetDecision(w http.ResponseWriter, r *http.Request, decision string) {
+	var request GetDecisionRequestObject
+
+	request.Decision = decision
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetDecision(ctx, request.(GetDecisionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetDecision")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetDecisionResponseObject); ok {
+		if err := validResponse.VisitGetDecisionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListEdges operation middleware
 func (sh *strictHandler) ListEdges(w http.ResponseWriter, r *http.Request, params ListEdgesParams) {
 	var request ListEdgesRequestObject
@@ -7425,6 +8148,32 @@ func (sh *strictHandler) ListFindings(w http.ResponseWriter, r *http.Request, pa
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListFindingsResponseObject); ok {
 		if err := validResponse.VisitListFindingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetPackageDecision operation middleware
+func (sh *strictHandler) GetPackageDecision(w http.ResponseWriter, r *http.Request, purl string) {
+	var request GetPackageDecisionRequestObject
+
+	request.Purl = purl
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetPackageDecision(ctx, request.(GetPackageDecisionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetPackageDecision")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetPackageDecisionResponseObject); ok {
+		if err := validResponse.VisitGetPackageDecisionResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

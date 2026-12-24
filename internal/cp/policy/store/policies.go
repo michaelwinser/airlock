@@ -53,6 +53,9 @@ func (s *Store) Apply(ctx context.Context, actor string, doc policy.Document) (p
 			return err
 		}
 		changed = true
+		if err := s.policyChanged(ctx, tx); err != nil {
+			return err
+		}
 		var before any
 		if latest != nil && latest.Source.Valid {
 			before = auditPolicy{Revision: latest.Revision, Source: latest.Source.String}
@@ -77,13 +80,16 @@ func (s *Store) Delete(ctx context.Context, actor, name string) error {
 			return err
 		}
 		if latest == nil || !latest.Source.Valid {
-			return fmt.Errorf("%w: %s", policy.ErrNotFound, name)
+			return fmt.Errorf("%w: no policy %s is in force", policy.ErrNotFound, name)
 		}
 		now := s.clk.Now().UTC()
 		if err := q.InsertPolicy(ctx, query.InsertPolicyParams{
 			Name: name, Revision: rev + 1, AppliedBy: actor, AppliedAt: pgtype.Timestamptz{Time: now, Valid: true},
 		}); err != nil {
 			return fmt.Errorf("delete policy %s: %w", name, err)
+		}
+		if err := s.policyChanged(ctx, tx); err != nil {
+			return err
 		}
 		return audit.Write(ctx, tx, audit.Entry{
 			ID: s.ids.New(), At: now, Actor: actor, Action: "policy.delete", Target: "policy:" + name,
@@ -113,7 +119,7 @@ func (s *Store) Policy(ctx context.Context, name string) (policy.Policy, error) 
 	row, err := query.New(s.pool).LatestPolicy(ctx, name)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows) || (err == nil && !row.Source.Valid):
-		return policy.Policy{}, fmt.Errorf("%w: %s", policy.ErrNotFound, name)
+		return policy.Policy{}, fmt.Errorf("%w: no policy %s is in force", policy.ErrNotFound, name)
 	case err != nil:
 		return policy.Policy{}, fmt.Errorf("read policy %s: %w", name, err)
 	}

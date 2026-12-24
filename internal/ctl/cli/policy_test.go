@@ -90,3 +90,33 @@ func TestPolicyCommands(t *testing.T) {
 		t.Errorf("no name: exit %d %q", got.code, got.stderr)
 	}
 }
+
+func TestDecisionShow(t *testing.T) {
+	t.Parallel()
+	const detail = `{"decision":{"id":"d_01JG","purl":"pkg:npm/evil@1.0.0","state":"allowed","shadow_state":"denied",
+	  "matches":[{"rule":"starter/deny-critical","mode":"monitor","effect":"deny","evidence":["GHSA-c"]}],
+	  "created_at":"2026-12-24T12:00:00Z","updated_at":"2026-12-24T12:05:00Z"},
+	 "history":[{"to_state":"allowed","to_shadow_state":"allowed","matches":[],"cause":"new version","at":"2026-12-24T12:00:00Z"},
+	            {"from_state":"allowed","to_state":"allowed","from_shadow_state":"allowed","to_shadow_state":"denied","matches":[],"cause":"advisories changed","at":"2026-12-24T12:05:00Z"}]}`
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.EscapedPath())
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, detail)
+	}))
+	t.Cleanup(srv.Close)
+	vars := map[string]string{"AIRLOCK_SERVER": srv.URL, "AIRLOCK_TOKEN": testToken}
+	want := "pkg:npm/evil@1.0.0  ALLOWED  (monitor rules would make it denied)\n" +
+		"decision d_01JG, last changed 2026-12-24T12:05:00Z\n\n" +
+		"RULE                   MODE     EVIDENCE\nstarter/deny-critical  monitor  GHSA-c\n\n" +
+		"HISTORY\n2026-12-24T12:00:00Z  created allowed" + strings.Repeat(" ", len("allowed, rules changed; monitor allowed -> denied")-len("created allowed")+2) + "(new version)\n" +
+		"2026-12-24T12:05:00Z  allowed, rules changed; monitor allowed -> denied  (advisories changed)\n"
+	for _, arg := range []string{"d_01JG", "pkg:npm/evil@1.0.0"} {
+		if got := airlockctl(t, vars, "decision", "show", arg); got.code != 0 || got.stdout != want {
+			t.Errorf("show %s: exit %d\n%s\nwant\n%s", arg, got.code, got.stdout, want)
+		}
+	}
+	if paths[0] != "/v1/decisions/d_01JG" || paths[1] != "/v1/packages/pkg:npm%2Fevil@1.0.0/decision" {
+		t.Errorf("paths %v", paths)
+	}
+}

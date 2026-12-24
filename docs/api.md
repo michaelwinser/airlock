@@ -44,6 +44,18 @@ its source as applied, and `DELETE /v1/policies/{name}` takes one out of
 force (`policy.delete`); every revision is kept. Every policy in force
 applies: their rules are combined.
 
+## Decisions
+
+The policy module decides every catalog version (DESIGN §7.3, §7.4):
+`allowed` or `denied` by enforce rules, plus a shadow state with monitor
+rules enforced too. It decides again when a policy is applied or deleted
+(every version), when a version is first seen, when matching changes a
+version's advisories, and once each time the control plane starts.
+`GET /v1/decisions/{id}` returns a decision by the ID a refusal names, and
+`GET /v1/packages/{purl}/decision` the decision on a versioned package URL;
+both include the rules that matched, with the version's advisory IDs as
+evidence, and every change with its cause.
+
 ## Ledger
 
 - `GET /v1/packages/{purl}/users`: the projects that fetched a package, one

@@ -120,6 +120,49 @@ paths:
         "204":
           description: Deleted.
         default: { $ref: "#/components/responses/Problem" }
+  /v1/decisions/{decision}:
+    get:
+      operationId: getDecision
+      summary: A decision and its history
+      description: >-
+        The policy module's decision on one package version (DESIGN §7.3,
+        §7.4), by the ID a refusal names, with every change to it.
+      tags: [policy]
+      parameters:
+        - name: decision
+          in: path
+          required: true
+          description: The decision ID, such as d_01JG….
+          schema: { type: string }
+      responses:
+        "200":
+          description: The decision.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DecisionDetail" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/packages/{purl}/decision:
+    get:
+      operationId: getPackageDecision
+      summary: The decision on a package version
+      description: >-
+        The decision on one version, named by a package URL with a version
+        (pkg:npm/lodash@4.17.21), with every change to it. A version the
+        control plane has never seen has no decision: not-found.
+      tags: [policy]
+      parameters:
+        - name: purl
+          in: path
+          required: true
+          description: The package URL with its version, URL-escaped as one path segment.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The decision.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DecisionDetail" }
+        default: { $ref: "#/components/responses/Problem" }
   /v1/projects:
     post:
       operationId: createProject
@@ -540,6 +583,54 @@ components:
           type: array
           items: { type: string, enum: [admission, continuous] }
         age: { type: string, description: "For require: the minimum age, as a Go duration such as 72h0m0s." }
+    DecisionDetail:
+      type: object
+      required: [decision, history]
+      properties:
+        decision: { $ref: "#/components/schemas/Decision" }
+        history:
+          type: array
+          description: Every change, oldest first.
+          items: { $ref: "#/components/schemas/DecisionEvent" }
+    Decision:
+      type: object
+      required: [id, purl, state, shadow_state, matches, created_at, updated_at]
+      properties:
+        id: { type: string, description: "d_ and a ULID." }
+        purl: { type: string, description: "The versioned package URL." }
+        state: { type: string, enum: [allowed, denied], description: "What enforce rules say: what edges enforce." }
+        shadow_state: { type: string, enum: [allowed, denied], description: "The state if monitor rules were enforced too." }
+        matches:
+          type: array
+          description: The rules that matched, in enforce or monitor mode.
+          items: { $ref: "#/components/schemas/RuleMatch" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    DecisionEvent:
+      type: object
+      required: [to_state, to_shadow_state, matches, cause, at]
+      properties:
+        from_state: { type: string, enum: [allowed, denied], description: "Absent when the decision was created." }
+        to_state: { type: string, enum: [allowed, denied] }
+        from_shadow_state: { type: string, enum: [allowed, denied] }
+        to_shadow_state: { type: string, enum: [allowed, denied] }
+        matches:
+          type: array
+          items: { $ref: "#/components/schemas/RuleMatch" }
+        cause: { type: string, description: "What made the policy module decide again, such as policy changed or advisories changed." }
+        at: { type: string, format: date-time }
+    RuleMatch:
+      type: object
+      required: [rule, mode, effect, evidence]
+      properties:
+        rule: { type: string, description: "The rule's ID: policy/rule." }
+        mode: { type: string, enum: [enforce, monitor] }
+        effect: { type: string, enum: [deny, require] }
+        evidence:
+          type: array
+          description: The IDs of the version's advisories when the rule matched.
+          items: { type: string }
+        error: { type: string, description: "Set if the rule could not be evaluated; it then counts as matched." }
     ProjectCreate:
       type: object
       additionalProperties: false

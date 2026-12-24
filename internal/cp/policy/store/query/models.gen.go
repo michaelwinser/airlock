@@ -8,6 +8,29 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type PolicyDecision struct {
+	ID          pgtype.UUID
+	VersionID   int64
+	Purl        string
+	State       string
+	ShadowState string
+	Matches     []byte
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+}
+
+type PolicyDecisionEvent struct {
+	Seq        int64
+	DecisionID pgtype.UUID
+	FromState  pgtype.Text
+	ToState    string
+	FromShadow pgtype.Text
+	ToShadow   string
+	Matches    []byte
+	Cause      string
+	At         pgtype.Timestamptz
+}
+
 type PolicyPolicy struct {
 	Name      string
 	Revision  int64

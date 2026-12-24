@@ -91,3 +91,11 @@ UPDATE vuln.findings SET group_id = @group_id WHERE id = @id;
 
 -- name: Ungrouped :one
 SELECT EXISTS (SELECT 1 FROM vuln.findings WHERE group_id IS NULL)::boolean;
+
+-- name: OpenAdvisoriesOf :many
+-- The advisories of the versions' open findings: the facts policy rules
+-- test (internal/shared/rules).
+SELECT f.version_id, a.id, a.aliases, a.severity, a.cvss_score, (a.withdrawn IS NOT NULL)::bool AS withdrawn
+FROM vuln.findings f JOIN vuln.advisories a ON a.id = f.advisory_id
+WHERE f.version_id = ANY(@version_ids::bigint[]) AND f.state = 'open'
+ORDER BY f.version_id, a.id;
