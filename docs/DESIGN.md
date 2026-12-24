@@ -304,13 +304,13 @@ decision changed? → bump snapshot revision → edges converge (≤ 60 s) → a
 
 | Kind | Mechanism | Example |
 |---|---|---|
-| `time` | Scheduler: satisfied once `published_at + duration ≤ now`. | Cooldown beyond the engine's metadata-time cooldown, or applied to ecosystems the engine cannot filter. |
-| `scan` | HTTP call to an external analyzer with a signed artifact URL (same contract as the engine's scanner, async variant with callback). | Static analysis, malware sandbox, Trivy, Socket API, an in-house LLM reviewer. |
+| `time` | *Not built (ADR-0017):* age is the engine's cooldown. Approvals and waivers lift it for what they cover. | |
+| `scan` (M7) | HTTP call to an external analyzer with a signed artifact URL (same contract as the engine's scanner, async variant with callback). | Static analysis, malware sandbox, Trivy, Socket API, an in-house LLM reviewer. |
 | `approval` | Creates an `ApprovalRequest`. Approvers act through the CLI, API or UI. Webhook notification. Deduplicated per (version, scope). | "New package never used before in org" requires a tech-lead approval. |
 | `advisory` | Re-run on vuln module events. | "No critical CVE without a fix", "no `MAL-` match". |
 | `provenance` | First-party: verifies the Forgejo webhook record matches the artifact digest. | First-party policy set. |
 
-**Pre-evaluation (FR-4.11):** when the catalog learns of a new upstream version of a package already in the ledger, it creates the decision immediately. Async evaluators then run during the engine's cooldown window. By the time the version becomes visible, it is usually already `allowed` or `denied`.
+**Pre-evaluation (FR-4.11):** when the catalog learns of a new upstream version of a package already in the ledger, it creates the decision immediately, during the engine's cooldown window. By the time the version becomes visible, it is usually already `allowed` or `denied`, or its approval request is open (§7.5).
 
 ### 6.5 Revocation
 
@@ -393,7 +393,7 @@ spec:
     - name: cooldown
       when: '!pkg.firstParty'
       effect: require
-      require: { age: 72h }            # rendered into engine cooldown + time evaluator
+      require: { age: 72h }            # rendered into engine cooldown (ADR-0017)
     - name: license-allowlist
       when: 'pkg.license != "" && !(pkg.license in ["MIT","Apache-2.0","BSD-3-Clause","ISC"])'
       effect: require
@@ -487,6 +487,24 @@ There is no `principal` until project-scoped rules (M11): admission has no clien
 **CLI and API.** `airlockctl policy apply|get|list|delete|diff|dry-run`, `decision show <id>` and `why <purl@version>`. `why` reconstructs a refusal (ARCH-POL-4): the decision and its history, the rules that matched in each mode, their evidence, the snapshot revision that first carried the decision, and any cooldown that applies. `POST /v1/policies:dryRun` takes a candidate document and returns, for every catalog version whose state or shadow state would change, the before and after, and the projects that used it in the last 30 days.
 
 **Left for later:** `pending`, approvals, waivers and the other requirements (M6); per-project rules (M11); `published_at` facts (the catalog does not record publish times yet); pinned digests; `decision.revoked` webhooks listing the projects that used a revoked version.
+
+---
+
+### 7.5 Policy v2 in M6 (the plan, corrected as it is built)
+
+M6 adds `pending`: a version waits for a person (ADR-0017). The engine's cooldown stays the only notion of age; `scan` is M7.
+
+**Documents.** `effect: require` takes `require: {approval: {group: <name>}}` as well as `age`. `group` is recorded and shown, but until M9 any admin-token holder can approve. `scan` and `provenance` are refused, naming M7 and M8.
+
+**Decisions.** States are `allowed`, `pending` and `denied`. Enforce rules combine as deny > unsatisfied approval > allow, and monitor rules give the shadow state the same way. An approval requirement is satisfied by an approval of the version. A waiver satisfies the rules it names, deny rules included, for the versions it covers, until it expires. A decision that becomes `pending` opens an **approval request** for the version, one per version whatever the number of rules, and fires `approval.requested`. Every change is a `decision_events` row with its cause: `approved by <name>`, `waiver w_… added` or `waiver w_… expired`.
+
+**Approvals.** `airlockctl pending` lists open requests. `airlockctl approve|deny <purl@version> --as <name> [--reason …]` decides one: approve satisfies the version's approval requirements and lifts its cooldown; deny makes the decision `denied`, with the approver and reason as evidence. `airlockctl request <purl@version> --as <name> --reason …` asks for a version before any build needs it, for example to lift its cooldown for an urgent fix; the version is put in the catalog and decided. Until M9 the approver is whoever holds an admin token, and the audit log records the name they give (`--as`). Webhooks: `approval.requested`, `approval.decided`.
+
+**Waivers.** `airlockctl waiver add <purl[@version]> --rule <id>… --expires <duration or date> --reason … --as <name>`, `waiver list` and `waiver revoke <id>`. A waiver names a version, or a package (every version), and the rules it waives; it must have a reason and expires at most 365 days ahead. Waiving an age rule lifts cooldown: a version waiver adds the version to `cooldown.exempt`, and a package waiver sets the package's cooldown to `0`. A job (`policy.waivers`) runs hourly and when a waiver's expiry is due: 7 days before expiry it fires `waiver.expiring` once; at expiry it decides the waiver's versions again, which restores the state the policy gives them, and fires `waiver.expired`. IDs are `w_` and a ULID; requests are `apr_`.
+
+**Snapshot v2, additive.** `decisions.denied` entries gain `state` (`denied`, or `pending`, with a reason that says how to ask for approval). An edge from before M6 reads the entry as denied and refuses the version: it fails closed. `cooldown` gains `exempt` (versioned package URLs, with a reason) and `packages` (package URL → duration), which the edge renders as the engine's `cooldown.exempt` and `cooldown.packages`; an edge from before M6 ignores them and lifts no cooldown. Admission evaluates enforce approval rules for a version it has no decision for: if one matches, it refuses with "pending approval" and the notice opens the request. An edge from before M6 does not evaluate them, so during a rolling upgrade it can admit such a version once, until the control plane's decision reaches it as `pending`.
+
+**Release data and pre-evaluation.** The catalog reads publish times and version lists through `catalog.Upstream` (`internal/cp/catalog/upstream`, with `git-pkgs/enrichment`): each registry's API by default, at base URLs that can be configured; ecosyste.ms if `upstream.source: ecosystems`. A job (`catalog.releases`) runs hourly (`upstream.poll_every`) over the packages used in the last 30 days (`upstream.window`). It records each version's publish time, and puts new versions in the catalog (source `upstream`), which decides them. So an approval request for a new release is open before a build asks for it, often while cooldown still hides the release. `version.published` is a fact (the zero timestamp when it is unknown), and `airlockctl why` says when a version leaves cooldown.
 
 ---
 
@@ -749,6 +767,7 @@ Full records are in [docs/adr/](adr/README.md). ADR-N here is `docs/adr/000N-*.m
 | ADR-13 | Airlock is MIT-licensed; the engine stays a separate GPL-3.0 process. | GPL-3.0 for Airlock. | Matches the git-pkgs libraries' licence and keeps adoption simple. |
 | ADR-14 | Tiered ledger: short hot raw window, Parquet archive, and indefinitely retained compact build manifests and usage summary. Retention is a per-tier setting. | Keep all raw events in Postgres. A fixed retention limit. A columnar store (ClickHouse). | Raw volume scales with builds × dependencies (hundreds of millions of rows per year). The questions people ask only need the compact tiers. Archiving keeps everything without operating a second database. |
 | ADR-16 | CI sends build metadata and declared lockfiles to the edge, which parses them and ships them as events (ADR-0016). | CI calls the control plane with a shared token. The edge forwards raw files. | CI already reaches only the edge with asserted identity; no new credential or route, and the event channel stays one kind of small message. |
+| ADR-17 | No Airlock time evaluator: approvals and waivers lift the engine's cooldown for what they cover; `scan` moves to M7; release data comes from a swappable source, registries by default and ecosyste.ms opt-in (ADR-0017). | A control-plane time evaluator; age from Airlock's first sighting; ecosyste.ms by default. | One notion of age, the engine's; no third party learns what is used unless the operator chooses it. |
 
 ---
 

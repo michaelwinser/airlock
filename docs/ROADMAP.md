@@ -204,25 +204,26 @@ Sizes are relative: S ≈ 1 week, M ≈ 2–3 weeks, L ≈ 4+ weeks. They assume
 
 ---
 
-## M6: Policy v2: asynchronous requirements, approvals and waivers (L)
+## M6: Policy v2: approvals, waivers and pre-evaluation (L)
 
-**Goal:** policy that depends on time, offline analysis or humans. This completes G2.
+**Goal:** policy that waits for a person. This completes G2. The engine's cooldown stays the only notion of age, and `scan` is M7 (ADR-0017).
 
 **Scope**
-- The `pending` state and the `require` effect.
-- Evaluators: `time`, `approval`, `advisory` and `scan` (asynchronous HTTP with a callback).
-- Pending versions are rendered to the denylist with "pending approval …; request at <url>". npm, PyPI and Cargo hide them; Go and RubyGems answer with a 403.
-- Approval requests, deduplicated per version, with webhook notifications.
-- Waivers: scoped, expiring and justified, with an expiry warning.
-- Re-evaluation triggers and the `next_check_at` scheduler.
-- **Pre-evaluation:** new upstream versions of packages in use are evaluated during the cooldown window.
-- CLI: `airlockctl pending`, `approve|deny`, `waiver add|list|revoke` and `request <purl@v>`.
+- The `pending` state, and the `require` effect with `approval`.
+- Pending versions are rendered to the denylist with "pending approval …; ask with …". npm, PyPI and Cargo hide them; Go and RubyGems answer with a 403.
+- Approval requests, deduplicated per version, with webhook notifications. An approval also lifts the version's cooldown.
+- Waivers: scoped, expiring and justified, with an expiry warning. Waiving an age rule lifts cooldown for what the waiver covers.
+- Re-evaluation when waivers expire.
+- **Release data:** publish times and new versions of packages in use, through a swappable source (registries by default, ecosyste.ms opt-in).
+- **Pre-evaluation:** new upstream versions of packages in use are decided during the cooldown window, so their approval requests open before a build asks.
+- CLI: `airlockctl pending`, `approve|deny`, `waiver add|list|revoke` and `request <purl@v>`; `why` says when cooldown ends.
 - Approver identity: an approver is an admin-token holder until M9, and in the meantime the audit log records the name the approver supplies.
 
 **Exit criteria**
 - e2e: an approval-required package goes pending → `approve` → the install succeeds within 60 s.
-- e2e: a time requirement (fixture clock) moves a version from pending to allowed automatically.
+- e2e: an approval lifts one version's cooldown, and `why` shows when the cooldown would have ended.
 - e2e: when a waiver expires, the previous effective state is restored and an event fires.
+- e2e: a new upstream release of a package in use is decided, with its approval request open, before any build fetches it.
 
 **Value:** FR-4.3, FR-4.7, FR-4.8, FR-4.10, FR-4.11.
 
@@ -239,7 +240,7 @@ Sizes are relative: S ≈ 1 week, M ≈ 2–3 weeks, L ≈ 4+ weeks. They assume
 - Artifact scanners:
   - a reference Trivy or ClamAV adapter
   - the admission fan-out mode, which records scanner verdicts as evidence
-  - the `scan` evaluator wired to an external analyzer
+  - the `scan` evaluator wired to an external analyzer, with the signed artifact links it needs (moved from M6, ADR-0017)
 - Outbound webhooks are generalized: all event types, retries and signing.
 
 **Exit criteria**
