@@ -85,6 +85,39 @@ func (q *Queries) DecisionEvents(ctx context.Context, decisionID pgtype.UUID) ([
 	return items, nil
 }
 
+const decisionsByVersions = `-- name: DecisionsByVersions :many
+SELECT id, version_id, purl, state, shadow_state, matches, created_at, updated_at FROM policy.decisions WHERE version_id = ANY($1::bigint[]) ORDER BY version_id
+`
+
+func (q *Queries) DecisionsByVersions(ctx context.Context, versionIds []int64) ([]PolicyDecision, error) {
+	rows, err := q.db.Query(ctx, decisionsByVersions, versionIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PolicyDecision
+	for rows.Next() {
+		var i PolicyDecision
+		if err := rows.Scan(
+			&i.ID,
+			&i.VersionID,
+			&i.Purl,
+			&i.State,
+			&i.ShadowState,
+			&i.Matches,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const decisionsOf = `-- name: DecisionsOf :many
 SELECT id, version_id, purl, state, shadow_state, matches, created_at, updated_at FROM policy.decisions WHERE version_id = ANY($1::bigint[]) ORDER BY version_id FOR UPDATE
 `

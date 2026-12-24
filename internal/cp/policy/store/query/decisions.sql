@@ -31,3 +31,6 @@ SELECT id, purl, matches FROM policy.decisions WHERE state = 'denied' ORDER BY p
 -- name: FirstSnapshotWith :one
 -- The first revision whose compile saw decision event @seq.
 SELECT revision, issued_at FROM policy.snapshots WHERE decision_seq >= @seq::bigint ORDER BY revision LIMIT 1;
+
+-- name: DecisionsByVersions :many
+SELECT * FROM policy.decisions WHERE version_id = ANY(@version_ids::bigint[]) ORDER BY version_id;
