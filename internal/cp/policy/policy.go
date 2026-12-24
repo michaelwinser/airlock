@@ -186,6 +186,22 @@ type WaiverChange struct {
 	Event  string // a waiver event type
 }
 
+// EventDecisionChanged is the webhook for a decision whose state changed.
+const EventDecisionChanged = "decision.changed"
+
+// DecisionChange is a version's effective state changing: a decision's
+// state differing from before, or a first decision that is not allowed
+// (a first allowed decision is the usual case, and not news).
+type DecisionChange struct {
+	PURL  string // versioned
+	From  string // empty for a first decision
+	To    string
+	Cause string
+	// Rules are the enforce rules that made the new state, in rule order.
+	Rules []string
+	At    time.Time
+}
+
 // ErrInvalidWaiver is a waiver without what it needs, naming a rule that
 // is not in force, or expiring in the past or too far ahead.
 var ErrInvalidWaiver = errors.New("invalid waiver")

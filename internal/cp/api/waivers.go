@@ -100,3 +100,20 @@ func WaiverWebhookEvent(id, eventType string, at time.Time, w policy.Waiver) ([]
 	}
 	return b, nil
 }
+
+// DecisionWebhookEvent encodes a decision.changed webhook body.
+func DecisionWebhookEvent(id string, c policy.DecisionChange) ([]byte, error) {
+	d := gen.DecisionChange{Purl: c.PURL, State: gen.DecisionChangeState(c.To), Cause: c.Cause, Rules: c.Rules}
+	if d.Rules == nil {
+		d.Rules = []string{}
+	}
+	if c.From != "" {
+		from := gen.DecisionChangePreviousState(c.From)
+		d.PreviousState = &from
+	}
+	b, err := json.Marshal(gen.WebhookEvent{Id: id, Type: gen.DecisionChanged, OccurredAt: c.At.UTC(), Decision: &d})
+	if err != nil {
+		return nil, fmt.Errorf("encode webhook event: %w", err)
+	}
+	return b, nil
+}

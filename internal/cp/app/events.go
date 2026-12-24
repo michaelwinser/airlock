@@ -30,15 +30,24 @@ const (
 	eventPrefix          = "evt_"
 )
 
-// webhooks returns the webhook sender, or nil when webhooks.url is unset.
-func webhooks(cfg cpconfig.Webhooks, queue jobs.Enqueuer) *webhook.Sender {
-	if cfg.URL.Empty() {
+// webhooks returns the webhook sender, or nil when no endpoint is
+// configured. The configuration was validated, so the secrets parse.
+func webhooks(cfg cpconfig.Webhooks, queue jobs.Enqueuer, clk clock.Clock) *webhook.Sender {
+	all := cfg.All()
+	if len(all) == 0 {
 		return nil
+	}
+	eps := make([]webhook.Endpoint, len(all))
+	for i, e := range all {
+		eps[i] = webhook.Endpoint{Name: e.Name, URL: e.URL.Reveal(), Events: e.Events}
+		if !e.Secret.Empty() {
+			eps[i].Key, _ = connectors.ParseWebhookSecret(e.Secret.Reveal()) // Validated with the configuration.
+		}
 	}
 	// No redirects: a receiver that moved says so with an error, which
 	// retries, rather than taking the event somewhere unconfigured.
 	hc := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return webhook.New(cfg.URL.Reveal(), hc, queue, "airlock-cp/"+buildinfo.Get().Version)
+	return webhook.New(eps, hc, queue, "airlock-cp/"+buildinfo.Get().Version, clk)
 }
 
 // findingEvents tells n about the findings matching changed, in the
@@ -118,6 +127,23 @@ func waiverEvents(n connectors.Notifier, clk clock.Clock, ids id.Generator) func
 				return err //nolint:wrapcheck // Says what failed.
 			}
 			events = append(events, connectors.Event{ID: evid, Type: c.Event, Body: body})
+		}
+		return n.Notify(ctx, tx, events)
+	}
+}
+
+// decisionEvents tells n about decisions whose state changed, in the
+// transaction that recorded them.
+func decisionEvents(n connectors.Notifier, ids id.Generator) func(ctx context.Context, tx pgx.Tx, changes []policy.DecisionChange) error {
+	return func(ctx context.Context, tx pgx.Tx, changes []policy.DecisionChange) error {
+		events := make([]connectors.Event, 0, len(changes))
+		for _, c := range changes {
+			evid := eventPrefix + ids.New()
+			body, err := api.DecisionWebhookEvent(evid, c)
+			if err != nil {
+				return err //nolint:wrapcheck // Says what failed.
+			}
+			events = append(events, connectors.Event{ID: evid, Type: policy.EventDecisionChanged, Body: body})
 		}
 		return n.Notify(ctx, tx, events)
 	}

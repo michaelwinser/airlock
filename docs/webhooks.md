@@ -1,11 +1,32 @@
-# Outbound webhooks (v1)
+# Outbound webhooks
 
-Airlock POSTs an event to `webhooks.url` (docs/configuration.md) when a
-vulnerability finding changes, when an approval request is opened or
-decided, and when a waiver is added, revoked, about to expire or expired.
-v1 is ROADMAP M3's: one endpoint and no signing; M6 adds the approval and
-waiver events. M7 generalizes it to every event type, with signatures.
+Airlock POSTs an event to each configured endpoint (docs/configuration.md,
+`webhooks.*`) when a vulnerability finding changes, when an approval
+request is opened or decided, when a waiver is added, revoked, about to
+expire or expired, and when a version's decision changes state. Each
+endpoint can choose the events it wants, and deliveries to an endpoint
+with a secret are signed per [Standard Webhooks](https://www.standardwebhooks.com/).
 Receivers must ignore event types they do not know.
+
+## Endpoints
+
+`webhooks.url` is one endpoint, named `default`, that wants every event;
+`webhooks.secret` signs it. `webhooks.endpoints` (YAML only) adds more:
+
+```yaml
+webhooks:
+  url: https://hooks.example/airlock?token=…
+  secret: whsec_…               # echo whsec_$(openssl rand -base64 32)
+  endpoints:
+    - name: security
+      url: https://sec.example/hooks/airlock
+      secret: whsec_…
+      events: [finding.*, approval.requested, waiver.expiring]
+```
+
+`events` takes exact types, prefixes such as `finding.*`, or `*`; without
+it the endpoint wants everything. An event goes to every endpoint that
+wants it, as a delivery of its own with its own retries.
 
 ## Events
 
@@ -19,6 +40,7 @@ Receivers must ignore event types they do not know.
 | `waiver.revoked` | It was taken out of force (`airlockctl waiver revoke`). |
 | `waiver.expiring` | It expires within 7 days. Once per waiver. |
 | `waiver.expired` | It expired: the versions it covered are decided again, as the policy says. |
+| `decision.changed` | A version's effective state changed (`allowed`, `pending`, `denied`): a policy was applied or deleted, an advisory changed, an approval or waiver took effect or ended. Also sent for a first decision that is not `allowed`. Not sent for a first `allowed` decision, or when only the monitor-mode (shadow) state changed. Applying a policy can send one per version it changes. |
 
 A finding is one vulnerability, however many advisories report it (docs/api.md,
 "Vulnerabilities"): a second advisory with the same CVE adds to the finding's
@@ -73,12 +95,35 @@ of `finding`:
 
 Approve or deny it with `airlockctl approve|deny <purl> --as <name>`, or
 `POST /v1/approvals:decide`. A waiver event carries `waiver`, the API's
-`Waiver`.
+`Waiver`. A decision event carries `decision`, the API's `DecisionChange`:
+
+```json
+{
+  "id": "evt_01KD…",
+  "type": "decision.changed",
+  "occurred_at": "2026-12-24T12:00:10Z",
+  "decision": {
+    "purl": "pkg:npm/left-pad@1.3.1",
+    "previous_state": "allowed",
+    "state": "denied",
+    "cause": "policy changed",
+    "rules": ["org/deny-flagged"]
+  }
+}
+```
+
+`airlockctl why <purl>` says the rest: the evidence, and the history.
 
 ## Delivery
 
-- **Headers:** `Content-Type: application/json`, `Airlock-Event` (the type)
-  and `Airlock-Delivery` (the event ID).
+- **Headers:** `Content-Type: application/json`, `Airlock-Event` (the type),
+  and `Airlock-Delivery` and `webhook-id` (the event ID).
+- **Signature:** to an endpoint with a secret, `webhook-timestamp` (Unix
+  seconds, when the attempt was made) and `webhook-signature`: `v1,` and the
+  base64 HMAC-SHA256, keyed with the secret's base64-decoded part, of
+  `<webhook-id>.<webhook-timestamp>.<body>`. The Standard Webhooks libraries
+  verify it; refuse a timestamp more than five minutes old. Without a
+  secret, deliveries are unsigned.
 - **Success:** any 2xx answer. Redirects are not followed, so a 3xx counts
   as a failure.
 - **Retries:** failures are tried again, from 30 seconds apart doubling to
@@ -92,11 +137,14 @@ Approve or deny it with `airlockctl approve|deny <purl> --as <name>`, or
 - **When:** in the transaction that changes the finding. An event goes out
   if and only if the change is committed.
 
-With `webhooks.url` unset, nothing is queued. Deliveries already queued
-when it is unset stay queued until it is set again.
+With no endpoint configured, nothing is queued. A delivery to an endpoint
+that is no longer configured fails, and is retried, until the endpoint is
+configured again or the delivery runs out of attempts. Deliveries queued
+before M7 go to `default`.
 
 ## Trying it
 
 The fixtures stack (`make up`) points `webhooks.url` at a receiver in
-`test/fixtureregistry`. `make webhooks` prints what it got, as a JSON
-array of `{event, delivery, body}`, oldest first.
+`test/fixtureregistry`, signed with the development secret in
+`compose.fixtures.yaml`. `make webhooks` prints what it got, oldest first:
+each event's headers, its body, and `raw`, the body as sent.
