@@ -3,6 +3,8 @@
 package e2e
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,7 +16,8 @@ const ledgerDeadline = 30 * time.Second
 
 // checkLedger: for each client, the control plane lists project
 // e2e-<client> as a user of the installed version, with both builds of
-// this run, within ledgerDeadline of the installs.
+// this run, within ledgerDeadline of the installs; and it recorded the
+// second build's download as a cache hit, from the engine's access log.
 func checkLedger(t *testing.T, recs []record, run string) {
 	t.Helper()
 	c := cpClient(t)
@@ -45,7 +48,21 @@ func checkLedger(t *testing.T, recs []record, run string) {
 			}
 			time.Sleep(500 * time.Millisecond)
 		}
+		if hits := psql(t, fmt.Sprintf("SELECT count(*) FROM ledger.usage_events WHERE identity = '%s~%s-2' AND kind = 'artifact' AND cache = 'hit'",
+			project, run)); hits == "0" {
+			t.Errorf("%s: build %s-2's download is not recorded as a cache hit", tc.client, run)
+		}
 	}
+}
+
+// psql runs one query in the stack's database and returns its output.
+func psql(t *testing.T, query string) string {
+	t.Helper()
+	out, stderr, err := docker(t, time.Minute, compose("exec", "-T", "postgres", "psql", "-U", "airlock", "-d", "airlock", "-tAc", query)...)
+	if err != nil {
+		t.Fatalf("psql: %v: %s", err, stderr)
+	}
+	return strings.TrimSpace(out)
 }
 
 func userOf(t *testing.T, c *gen.ClientWithResponses, purl, project string) (gen.Usage, bool) {
