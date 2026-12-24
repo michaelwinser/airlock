@@ -56,7 +56,11 @@ SELECT kind, state, count(*)::bigint AS jobs FROM jobs.queue GROUP BY kind, stat
 SELECT pg_try_advisory_xact_lock(hashtextextended('jobs.schedules', 0));
 
 -- name: EnsureSchedule :exec
-INSERT INTO jobs.schedules (name, next_at) VALUES (@name, @next_at) ON CONFLICT (name) DO NOTHING;
+-- Adds a schedule, due now. One already there is brought forward to
+-- latest if it is due later, so shortening an interval takes effect at
+-- once rather than after the old interval.
+INSERT INTO jobs.schedules (name, next_at) VALUES (@name, @next_at)
+ON CONFLICT (name) DO UPDATE SET next_at = LEAST(jobs.schedules.next_at, @latest::timestamptz);
 
 -- name: DueSchedules :many
 SELECT name FROM jobs.schedules WHERE next_at <= @now AND name = ANY(@names::text[]) ORDER BY name FOR UPDATE;

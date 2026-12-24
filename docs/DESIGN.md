@@ -354,6 +354,8 @@ The choice per ecosystem is made and documented in M8 (`docs/ecosystems.md`).
 4. **External findings:** VEX/VDR/SARIF/OSV JSON from scanners and Dependency-Track. Stored as `findings` with `source`. They never overwrite native findings; reports merge them by (advisory alias set, version).
 5. **VEX:** statements per (advisory, package version range, scope), applied at report time and, optionally, in policy.
 
+*As built in M3 (ingest):* `internal/cp/vuln` (migration 0010). The `vuln.sync` job runs every `vuln.sync_interval` (15 minutes) and syncs each ecosystem in turn: the first time from `all.zip`, then by `modified_id.csv` from the newest modification already read (the feed's watermark); more than 5000 changes behind, it bootstraps again. Advisories are parsed with `git-pkgs/vulns`; each stores its severity (CVSS where there is a vector, else the database's rating), aliases, the OSV record, and the package URLs it names, spelled as the edge's classifiers spell them. A newer version replaces the row, and the previous one moves to `vuln.advisory_history`; a withdrawal is such a version. A record that cannot be parsed is skipped and logged; one ecosystem failing does not stop the rest, and its error shows in `airlockctl status` with each feed's last sync. Status shows feed age as the last successful sync per ecosystem.
+
 ---
 
 ## 7. Policy model

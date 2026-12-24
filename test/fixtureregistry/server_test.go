@@ -339,3 +339,39 @@ func untarGz(t *testing.T, b []byte) map[string]string {
 	}
 	return untar(t, raw)
 }
+
+func TestOSV(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	o, err := NewOSV(func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(path string) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		o.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s: %d", path, w.Code)
+		}
+		return w.Body.String()
+	}
+	if idx := get("/osv/npm/modified_id.csv"); !strings.HasSuffix(idx, ",AIRLOCK-FIXTURE-NPM-1\n") {
+		t.Errorf("npm index %q", idx)
+	}
+	if rec := get("/osv/crates.io/AIRLOCK-FIXTURE-CRATES-IO-1.json"); !strings.Contains(rec, `"fixed":"1.1.0"`) {
+		t.Errorf("cargo record %s", rec)
+	}
+	if z := get("/osv/Go/all.zip"); !strings.HasPrefix(z, "PK") {
+		t.Error("all.zip is not a zip")
+	}
+	post := httptest.NewRecorder()
+	o.ServeHTTP(post, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/osv/-/advisories",
+		strings.NewReader(`{"id":"AIRLOCK-FIXTURE-NPM-1","withdrawn":"2026-12-23T12:00:00Z","affected":[{"package":{"ecosystem":"npm","name":"x"}}]}`)))
+	if post.Code != http.StatusOK || !strings.Contains(post.Body.String(), `"modified":"2026-12-23T12:00:00Z"`) {
+		t.Errorf("publish: %d %s", post.Code, post.Body)
+	}
+	if idx := get("/osv/npm/modified_id.csv"); !strings.HasPrefix(idx, "2026-12-23T12:00:00Z,AIRLOCK-FIXTURE-NPM-1\n") {
+		t.Errorf("index after publish %q", idx)
+	}
+}

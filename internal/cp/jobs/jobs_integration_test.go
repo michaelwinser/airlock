@@ -217,3 +217,27 @@ func TestScheduleEnqueuesOncePerInterval(t *testing.T) {
 		t.Errorf("%d runs, want one per interval", len(h.runs))
 	}
 }
+
+func TestShorterIntervalTakesEffect(t *testing.T) {
+	h := newHarness(t)
+	k := h.kind("tick", nil)
+	k.Every = 15 * time.Minute
+	if err := h.runner(t, k).ScheduleOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for runOnce(t, h.runner(t, k)) {
+	}
+	k.Every = 10 * time.Second // Restarted with a shorter interval.
+	r := h.runner(t, k)
+	h.clk.Advance(10 * time.Second)
+	if err := r.ScheduleOnce(t.Context()); err != nil { // Brings the schedule forward.
+		t.Fatal(err)
+	}
+	h.clk.Advance(10 * time.Second)
+	if err := r.ScheduleOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !runOnce(t, r) {
+		t.Error("the shorter interval did not take effect")
+	}
+}

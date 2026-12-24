@@ -329,6 +329,9 @@ type Status struct {
 
 	// Version airlock-cp build version.
 	Version string `json:"version"`
+
+	// Vuln Vulnerability data from OSV (DESIGN §6.8). Absent when vuln.enabled is off.
+	Vuln *VulnStatus `json:"vuln,omitempty"`
 }
 
 // Usage One project's use of one version.
@@ -390,6 +393,30 @@ type UsageList struct {
 
 	// NextCursor Pass as cursor for the next page; absent on the last page.
 	NextCursor *string `json:"next_cursor,omitempty"`
+}
+
+// VulnFeed defines model for VulnFeed.
+type VulnFeed struct {
+	// Ecosystem OSV's name for it, such as crates.io.
+	Ecosystem string `json:"ecosystem"`
+
+	// LastError Why the last attempt failed; absent if it succeeded.
+	LastError *string `json:"last_error,omitempty"`
+
+	// SyncedAt The last successful sync; absent if none yet. Findings are as current as this.
+	SyncedAt *time.Time `json:"synced_at,omitempty"`
+
+	// Watermark The newest advisory change read from the feed.
+	Watermark *time.Time `json:"watermark,omitempty"`
+}
+
+// VulnStatus Vulnerability data from OSV (DESIGN §6.8). Absent when vuln.enabled is off.
+type VulnStatus struct {
+	// Advisories Advisories stored, across ecosystems.
+	Advisories int64 `json:"advisories"`
+
+	// Feeds One per configured ecosystem, including those never synced.
+	Feeds []VulnFeed `json:"feeds"`
 }
 
 // Cursor defines model for Cursor.

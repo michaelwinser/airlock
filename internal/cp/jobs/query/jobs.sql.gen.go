@@ -201,16 +201,21 @@ func (q *Queries) Enqueue(ctx context.Context, arg EnqueueParams) error {
 }
 
 const ensureSchedule = `-- name: EnsureSchedule :exec
-INSERT INTO jobs.schedules (name, next_at) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING
+INSERT INTO jobs.schedules (name, next_at) VALUES ($1, $2)
+ON CONFLICT (name) DO UPDATE SET next_at = LEAST(jobs.schedules.next_at, $3::timestamptz)
 `
 
 type EnsureScheduleParams struct {
 	Name   string
 	NextAt pgtype.Timestamptz
+	Latest pgtype.Timestamptz
 }
 
+// Adds a schedule, due now. One already there is brought forward to
+// latest if it is due later, so shortening an interval takes effect at
+// once rather than after the old interval.
 func (q *Queries) EnsureSchedule(ctx context.Context, arg EnsureScheduleParams) error {
-	_, err := q.db.Exec(ctx, ensureSchedule, arg.Name, arg.NextAt)
+	_, err := q.db.Exec(ctx, ensureSchedule, arg.Name, arg.NextAt, arg.Latest)
 	return err
 }
 

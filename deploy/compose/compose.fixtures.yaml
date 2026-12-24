@@ -25,3 +25,11 @@ services:
       PROXY_UPSTREAM_CARGO: http://fixtureregistry:8081/cargo/index
       PROXY_UPSTREAM_CARGO_DOWNLOAD: http://fixtureregistry:8081/cargo/dl
       PROXY_UPSTREAM_GEM: http://fixtureregistry:8081/gem
+
+  cp:
+    depends_on:
+      fixtureregistry:
+        condition: service_healthy
+    environment:
+      AIRLOCK_VULN_OSV_URL: http://fixtureregistry:8081/osv
+      AIRLOCK_VULN_SYNC_INTERVAL: 10s
