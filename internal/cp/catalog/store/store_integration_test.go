@@ -3,10 +3,13 @@
 package store_test
 
 import (
+	"context"
 	"fmt"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/michaelwinser/airlock/internal/cp/catalog"
 	"github.com/michaelwinser/airlock/internal/cp/catalog/store"
@@ -17,7 +20,8 @@ var t0 = time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 
 func TestRecord(t *testing.T) {
 	pool, _ := pgtest.New(t)
-	s := store.New(pool)
+	var news [][]int64
+	s := store.New(pool, func(_ context.Context, _ pgx.Tx, ids []int64) error { news = append(news, ids); return nil })
 	ctx := t.Context()
 
 	lodash := catalog.VersionKey{Package: "pkg:npm/lodash", Version: "4.17.21"}
@@ -34,10 +38,23 @@ func TestRecord(t *testing.T) {
 	if len(ids) != 3 || ids[lodash] == 0 {
 		t.Fatalf("ids %v, want 3", ids)
 	}
+	if len(news) != 1 || len(news[0]) != 3 {
+		t.Errorf("new versions reported %v, want all 3", news)
+	}
 	// Recording again, later and earlier, keeps the IDs and the earliest time.
 	again, err := s.Record(ctx, []catalog.Seen{{Ecosystem: "npm", Package: lodash.Package, Version: lodash.Version, Filename: "lodash-4.17.21.tgz", At: t0.Add(-time.Hour)}})
 	if err != nil || again[lodash] != ids[lodash] {
 		t.Errorf("again %v (%v), want ID %d", again, err, ids[lodash])
+	}
+	if len(news) != 1 {
+		t.Errorf("a version seen again was reported new: %v", news)
+	}
+	page, err := s.VersionsAfter(ctx, 0, 2)
+	if err != nil || len(page) != 2 || page[0].ID >= page[1].ID {
+		t.Errorf("VersionsAfter page %+v, %v", page, err)
+	}
+	if rest, err := s.VersionsAfter(ctx, page[1].ID, 2); err != nil || len(rest) != 1 {
+		t.Errorf("VersionsAfter rest %+v, %v", rest, err)
 	}
 	var pkg, ver, art time.Time
 	if err := pool.QueryRow(ctx, `SELECT p.first_seen_at, v.first_seen_at, a.first_seen_at
@@ -64,7 +81,7 @@ func TestRecord(t *testing.T) {
 // neither deadlock nor disagree on IDs.
 func TestRecordConcurrent(t *testing.T) {
 	pool, _ := pgtest.New(t)
-	s := store.New(pool)
+	s := store.New(pool, nil)
 	var (
 		wg   sync.WaitGroup
 		mu   sync.Mutex

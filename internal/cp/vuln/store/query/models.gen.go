@@ -42,3 +42,17 @@ type VulnFeed struct {
 	AttemptedAt    pgtype.Timestamptz
 	LastError      pgtype.Text
 }
+
+type VulnFinding struct {
+	ID             pgtype.UUID
+	AdvisoryID     string
+	VersionID      int64
+	PackagePurl    string
+	Version        string
+	Source         string
+	State          string
+	FirstSeenAt    pgtype.Timestamptz
+	ResolvedAt     pgtype.Timestamptz
+	ResolvedReason pgtype.Text
+	UpdatedAt      pgtype.Timestamptz
+}

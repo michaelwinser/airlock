@@ -59,3 +59,31 @@ func TestAdvisoriesSync(t *testing.T) {
 		t.Errorf("history rows %q, want the version before the withdrawal", got)
 	}
 }
+
+// TestFindings is matching end to end: installing a version a fixture
+// advisory affects opens a finding; a new advisory for an installed
+// package opens findings within a sync; withdrawing it resolves them.
+func TestFindings(t *testing.T) {
+	if mode() != "fixtures" {
+		t.Skip("publishes advisories in the fixture OSV export")
+	}
+	npm := cases()[0]
+	npm.version = "1.0.0" // AIRLOCK-FIXTURE-NPM-1 affects it; 1.1.0 fixes it.
+	if _, err := install(t, npm, "e2e-vuln~"+fmt.Sprint(time.Now().UnixNano())); err != nil {
+		t.Fatal(err)
+	}
+	openFindings := func(advisory string) string {
+		return psql(t, "SELECT count(*) FROM vuln.findings WHERE advisory_id = '"+advisory+"' AND package_purl = 'pkg:npm/airlock-fixture-hello' AND version = '1.0.0' AND state = 'open'")
+	}
+	waitFor(t, "a finding for the installed vulnerable version", func() bool { return openFindings("AIRLOCK-FIXTURE-NPM-1") == "1" })
+
+	id := fmt.Sprintf("AIRLOCK-E2E-%d", time.Now().UnixNano())
+	rec := `{"id":"` + id + `","summary":"e2e","affected":[{"package":{"ecosystem":"npm","name":"airlock-fixture-hello"},` +
+		`"ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"1.1.0"}]}]}]%s}`
+	publishAdvisory(t, fmt.Sprintf(rec, ""))
+	waitFor(t, "a finding for the new advisory", func() bool { return openFindings(id) == "1" })
+	publishAdvisory(t, fmt.Sprintf(rec, `,"withdrawn":"2026-12-23T00:00:00Z"`))
+	waitFor(t, "the withdrawal to resolve it", func() bool {
+		return psql(t, "SELECT count(*) FROM vuln.findings WHERE advisory_id = '"+id+"' AND state = 'resolved' AND resolved_reason = 'withdrawn'") == "1"
+	})
+}

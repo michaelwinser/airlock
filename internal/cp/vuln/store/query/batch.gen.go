@@ -116,6 +116,135 @@ func (b *ClearAdvisoryPackagesBatchResults) Close() error {
 	return b.br.Close()
 }
 
+const openFinding = `-- name: OpenFinding :batchone
+INSERT INTO vuln.findings (id, advisory_id, version_id, package_purl, version, source, state, first_seen_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, 'open', $7, $7)
+ON CONFLICT (advisory_id, version_id, source) DO UPDATE
+SET state = 'open', resolved_at = NULL, resolved_reason = NULL, updated_at = EXCLUDED.updated_at
+WHERE vuln.findings.state = 'resolved'
+RETURNING id, first_seen_at, (xmax = 0)::boolean AS created
+`
+
+type OpenFindingBatchResults struct {
+	br     pgx.BatchResults
+	tot    int
+	closed bool
+}
+
+type OpenFindingParams struct {
+	ID          pgtype.UUID
+	AdvisoryID  string
+	VersionID   int64
+	PackagePurl string
+	Version     string
+	Source      string
+	Now         pgtype.Timestamptz
+}
+
+type OpenFindingRow struct {
+	ID          pgtype.UUID
+	FirstSeenAt pgtype.Timestamptz
+	Created     bool
+}
+
+// Opens a finding, or reopens a resolved one. Returns a row only if it
+// was not already open: created is true for a new one.
+func (q *Queries) OpenFinding(ctx context.Context, arg []OpenFindingParams) *OpenFindingBatchResults {
+	batch := &pgx.Batch{}
+	for _, a := range arg {
+		vals := []any{
+			a.ID,
+			a.AdvisoryID,
+			a.VersionID,
+			a.PackagePurl,
+			a.Version,
+			a.Source,
+			a.Now,
+		}
+		batch.Queue(openFinding, vals...)
+	}
+	br := q.db.SendBatch(ctx, batch)
+	return &OpenFindingBatchResults{br, len(arg), false}
+}
+
+func (b *OpenFindingBatchResults) QueryRow(f func(int, OpenFindingRow, error)) {
+	defer b.br.Close()
+	for t := 0; t < b.tot; t++ {
+		var i OpenFindingRow
+		if b.closed {
+			if f != nil {
+				f(t, i, ErrBatchAlreadyClosed)
+			}
+			continue
+		}
+		row := b.br.QueryRow()
+		err := row.Scan(&i.ID, &i.FirstSeenAt, &i.Created)
+		if f != nil {
+			f(t, i, err)
+		}
+	}
+}
+
+func (b *OpenFindingBatchResults) Close() error {
+	b.closed = true
+	return b.br.Close()
+}
+
+const resolveFinding = `-- name: ResolveFinding :batchone
+UPDATE vuln.findings SET state = 'resolved', resolved_at = $1, resolved_reason = $2, updated_at = $1
+WHERE id = $3 AND state = 'open'
+RETURNING id
+`
+
+type ResolveFindingBatchResults struct {
+	br     pgx.BatchResults
+	tot    int
+	closed bool
+}
+
+type ResolveFindingParams struct {
+	Now    pgtype.Timestamptz
+	Reason pgtype.Text
+	ID     pgtype.UUID
+}
+
+func (q *Queries) ResolveFinding(ctx context.Context, arg []ResolveFindingParams) *ResolveFindingBatchResults {
+	batch := &pgx.Batch{}
+	for _, a := range arg {
+		vals := []any{
+			a.Now,
+			a.Reason,
+			a.ID,
+		}
+		batch.Queue(resolveFinding, vals...)
+	}
+	br := q.db.SendBatch(ctx, batch)
+	return &ResolveFindingBatchResults{br, len(arg), false}
+}
+
+func (b *ResolveFindingBatchResults) QueryRow(f func(int, pgtype.UUID, error)) {
+	defer b.br.Close()
+	for t := 0; t < b.tot; t++ {
+		var id pgtype.UUID
+		if b.closed {
+			if f != nil {
+				f(t, id, ErrBatchAlreadyClosed)
+			}
+			continue
+		}
+		row := b.br.QueryRow()
+		err := row.Scan(&id)
+		if f != nil {
+			f(t, id, err)
+		}
+	}
+}
+
+func (b *ResolveFindingBatchResults) Close() error {
+	b.closed = true
+	return b.br.Close()
+}
+
 const setAdvisoryPackages = `-- name: SetAdvisoryPackages :batchexec
 INSERT INTO vuln.advisory_packages (package_purl, advisory_id)
 SELECT DISTINCT unnest($1::text[]), $2::text

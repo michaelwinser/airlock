@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
@@ -38,6 +39,7 @@ import (
 	"github.com/michaelwinser/airlock/internal/cp/postgres"
 	"github.com/michaelwinser/airlock/internal/cp/vuln"
 	"github.com/michaelwinser/airlock/internal/cp/vuln/ingest"
+	"github.com/michaelwinser/airlock/internal/cp/vuln/match"
 	"github.com/michaelwinser/airlock/internal/cp/vuln/osv"
 	vulnstore "github.com/michaelwinser/airlock/internal/cp/vuln/store"
 	"github.com/michaelwinser/airlock/internal/shared/buildinfo"
@@ -83,23 +85,26 @@ func Run(ctx context.Context, opts Options) error {
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	ids := id.NewULID(opts.Clock)
 	idents := identitystore.New(pool, opts.Clock, ids)
-	vulns, kinds, err := vulnModule(cfg.Vuln, pool, opts)
+	queue := jobs.NewQueue(opts.Clock, ids)
+	vulns, err := vulnModule(cfg.Vuln, pool, queue, ids, opts)
 	if err != nil {
 		return err
 	}
+	catalog := catalogstore.New(pool, vulns.onNewVersions)
+	vulns.matchCatalog(catalog)
 	runner, err := jobs.NewRunner(jobs.RunnerOptions{
-		Pool: pool, Clock: opts.Clock, Queue: jobs.NewQueue(opts.Clock, ids), Log: opts.Log,
+		Pool: pool, Clock: opts.Clock, Queue: queue, Log: opts.Log,
 		Workers: cfg.Jobs.Workers, Poll: cfg.Jobs.PollInterval.D(), Metrics: reg,
-	}, kinds...)
+	}, vulns.kinds()...)
 	if err != nil {
 		return fmt.Errorf("jobs: %w", err)
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/v1/", api.Handler(api.Options{
 		Version: buildinfo.Get().Version, AdminToken: cfg.Auth.AdminToken,
-		Database: database{pool}, Identity: idents, Ledger: ledgerstore.New(pool, opts.Clock, idents, catalogstore.New(pool)),
+		Database: database{pool}, Identity: idents, Ledger: ledgerstore.New(pool, opts.Clock, idents, catalog),
 		Policy: policystore.New(pool, opts.Clock, idents, signingKey), Log: opts.Log,
-		Metrics: reg, Retention: retention(cfg.Ledger), Jobs: jobCounter{pool}, Vuln: vulns,
+		Metrics: reg, Retention: retention(cfg.Ledger), Jobs: jobCounter{pool}, Vuln: vulns.feeds(),
 	}))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "ok\n") // Liveness only; nothing to do on a failed write.
@@ -129,19 +134,79 @@ func Run(ctx context.Context, opts Options) error {
 	return g.Wait() //nolint:wrapcheck // Each returns a wrapped error.
 }
 
-// vulnModule builds the vuln module's status source and job kinds; both
-// are empty when vuln is disabled.
-func vulnModule(cfg cpconfig.Vuln, pool *pgxpool.Pool, opts Options) (api.VulnFeeds, []jobs.Kind, error) {
+// vulnParts is the vuln module as wired: nil when vuln is disabled.
+type vulnParts struct {
+	status  vulnFeeds
+	syncer  *ingest.Syncer
+	matcher *match.Matcher
+	match   match.Options
+	queue   *jobs.Queue
+	every   time.Duration
+}
+
+// vulnModule builds the vuln module, or nil when it is disabled. Matching
+// needs the catalog, which needs vulnModule's hook, so matchCatalog
+// completes it.
+func vulnModule(cfg cpconfig.Vuln, pool *pgxpool.Pool, queue *jobs.Queue, ids id.Generator, opts Options) (*vulnParts, error) {
 	if !cfg.Enabled {
-		return nil, nil, nil
+		return nil, nil
 	}
 	src, err := osv.New(cfg.OSVURL, &http.Client{Timeout: osvTimeout})
 	if err != nil {
-		return nil, nil, fmt.Errorf("vuln: %w", err)
+		return nil, fmt.Errorf("vuln: %w", err)
 	}
 	st := vulnstore.New(pool, opts.Clock)
-	syncer := ingest.New(ingest.Options{Source: src, Store: st, Ecosystems: cfg.Ecosystems, Log: opts.Log})
-	return vulnFeeds{st, cfg.Ecosystems}, []jobs.Kind{syncer.Kind(cfg.SyncInterval.D())}, nil
+	v := &vulnParts{
+		status: vulnFeeds{st, cfg.Ecosystems}, queue: queue, every: cfg.SyncInterval.D(),
+		match: match.Options{Store: st, IDs: ids, Log: opts.Log},
+	}
+	v.syncer = ingest.New(ingest.Options{
+		Source: src, Store: st, Ecosystems: cfg.Ecosystems, Log: opts.Log,
+		// A changed advisory is matched again; after a bootstrap, everything is.
+		Changed: func(ctx context.Context, tx pgx.Tx, advisories []string) error {
+			for _, a := range advisories {
+				if err := queue.Enqueue(ctx, tx, jobs.Spec{Kind: match.KindAdvisory, Key: a}); err != nil {
+					return err //nolint:wrapcheck // Says what failed.
+				}
+			}
+			return nil
+		},
+		Bootstrapped: func(ctx context.Context, _ string) error {
+			return queue.Enqueue(ctx, pool, jobs.Spec{Kind: match.KindAll, Key: "all"})
+		},
+	})
+	return v, nil
+}
+
+// onNewVersions has new catalog versions matched, in the transaction that
+// records them.
+func (v *vulnParts) onNewVersions(ctx context.Context, tx pgx.Tx, ids []int64) error {
+	if v == nil {
+		return nil
+	}
+	return v.queue.Enqueue(ctx, tx, jobs.Spec{Kind: match.KindVersions, Payload: match.VersionsPayload{VersionIDs: ids}}) //nolint:wrapcheck // Says what failed.
+}
+
+func (v *vulnParts) matchCatalog(c match.Catalog) {
+	if v == nil {
+		return
+	}
+	v.match.Catalog = c
+	v.matcher = match.New(v.match)
+}
+
+func (v *vulnParts) kinds() []jobs.Kind {
+	if v == nil {
+		return nil
+	}
+	return append([]jobs.Kind{v.syncer.Kind(v.every)}, v.matcher.Kinds()...)
+}
+
+func (v *vulnParts) feeds() api.VulnFeeds {
+	if v == nil {
+		return nil
+	}
+	return v.status
 }
 
 // osvTimeout bounds each OSV metadata request; bulk downloads get longer

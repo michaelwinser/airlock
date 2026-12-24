@@ -19,13 +19,19 @@ import (
 
 // Store implements catalog.Service.
 type Store struct {
-	pool *pgxpool.Pool
+	pool  *pgxpool.Pool
+	onNew NewVersions
 }
 
 var _ catalog.Service = (*Store)(nil)
 
-// New returns a Store on pool.
-func New(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
+// NewVersions is called, in the transaction that records them, with the
+// IDs of versions the catalog had not seen before, so that work they
+// cause (matching them against advisories) commits with them.
+type NewVersions func(ctx context.Context, tx pgx.Tx, ids []int64) error
+
+// New returns a Store on pool. onNew may be nil.
+func New(pool *pgxpool.Pool, onNew NewVersions) *Store { return &Store{pool: pool, onNew: onNew} }
 
 type artifactKey struct {
 	catalog.VersionKey
@@ -55,10 +61,17 @@ func (s *Store) Record(ctx context.Context, seen []catalog.Seen) (map[catalog.Ve
 		if err := upsertPackages(ctx, q, packages); err != nil {
 			return err
 		}
-		if err := upsertVersions(ctx, q, versions, ids); err != nil {
+		inserted, err := upsertVersions(ctx, q, versions, ids)
+		if err != nil {
 			return err
 		}
-		return upsertArtifacts(ctx, q, artifacts, ids)
+		if err := upsertArtifacts(ctx, q, artifacts, ids); err != nil {
+			return err
+		}
+		if s.onNew != nil && len(inserted) > 0 {
+			return s.onNew(ctx, tx, inserted)
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err //nolint:wrapcheck // Wrapped by the helpers.
@@ -74,25 +87,30 @@ func upsertPackages(ctx context.Context, q *query.Queries, packages map[string]c
 	return execBatch("packages", q.UpsertPackages(ctx, args))
 }
 
-func upsertVersions(ctx context.Context, q *query.Queries, versions map[catalog.VersionKey]time.Time, ids map[catalog.VersionKey]int64) error {
+// upsertVersions fills ids and returns the IDs of versions it inserted.
+func upsertVersions(ctx context.Context, q *query.Queries, versions map[catalog.VersionKey]time.Time, ids map[catalog.VersionKey]int64) ([]int64, error) {
 	keys := sortedKeys(versions, compareVersions)
 	args := make([]query.UpsertVersionsParams, len(keys))
 	for i, k := range keys {
 		args[i] = query.UpsertVersionsParams{PackagePurl: k.Package, Version: k.Version, FirstSeenAt: ts(versions[k])}
 	}
 	var firstErr error
+	var inserted []int64
 	res := q.UpsertVersions(ctx, args)
-	res.QueryRow(func(i int, id int64, err error) {
+	res.QueryRow(func(i int, row query.UpsertVersionsRow, err error) {
 		if err != nil {
 			firstErr = cmp.Or(firstErr, err)
 			return
 		}
-		ids[keys[i]] = id
+		ids[keys[i]] = row.ID
+		if row.Inserted {
+			inserted = append(inserted, row.ID)
+		}
 	})
 	if err := cmp.Or(firstErr, res.Close()); err != nil {
-		return fmt.Errorf("upsert versions: %w", err)
+		return nil, fmt.Errorf("upsert versions: %w", err)
 	}
-	return nil
+	return inserted, nil
 }
 
 func upsertArtifacts(ctx context.Context, q *query.Queries, artifacts map[artifactKey]time.Time, ids map[catalog.VersionKey]int64) error {
@@ -136,6 +154,19 @@ func (s *Store) Versions(ctx context.Context, ids []int64) ([]catalog.Version, e
 // VersionsOf implements catalog.Service.
 func (s *Store) VersionsOf(ctx context.Context, pkg, version string) ([]catalog.Version, error) {
 	rows, err := query.New(s.pool).VersionsOf(ctx, query.VersionsOfParams{PackagePurl: pkg, Version: version})
+	if err != nil {
+		return nil, fmt.Errorf("read versions: %w", err)
+	}
+	out := make([]catalog.Version, len(rows))
+	for i, r := range rows {
+		out[i] = catalog.Version{ID: r.ID, VersionKey: catalog.VersionKey{Package: r.PackagePurl, Version: r.Version}}
+	}
+	return out, nil
+}
+
+// VersionsAfter implements catalog.Service.
+func (s *Store) VersionsAfter(ctx context.Context, after int64, limit int) ([]catalog.Version, error) {
+	rows, err := query.New(s.pool).VersionsAfter(ctx, query.VersionsAfterParams{After: after, Max: int32(min(limit, 10000))}) //nolint:gosec // G115: capped.
 	if err != nil {
 		return nil, fmt.Errorf("read versions: %w", err)
 	}
