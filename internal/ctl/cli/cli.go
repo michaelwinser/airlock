@@ -9,6 +9,9 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
+
+	"github.com/michaelwinser/airlock/internal/shared/clock"
 
 	"github.com/spf13/cobra"
 
@@ -26,6 +29,15 @@ type Env struct {
 	Home string
 	// Getwd returns the working directory, for relative paths in flags.
 	Getwd func() (string, error)
+	// Clock gives build start and end times; nil is the real clock.
+	Clock clock.Clock
+}
+
+func (e Env) now() time.Time {
+	if e.Clock == nil {
+		return clock.Real{}.Now()
+	}
+	return e.Clock.Now()
 }
 
 func (e Env) get(name string) string {
