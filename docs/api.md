@@ -1,0 +1,112 @@
+# The control-plane API
+
+`airlock-cp` serves its API under `/v1` (DESIGN §8.1). The contract is
+[`api/openapi.yaml`](../api/openapi.yaml), OpenAPI 3.1; the Go types, the
+server interface and the client `airlockctl` uses are generated from it
+(`make generate`, ARCH-API-1). Within `/v1`, changes are additive only
+(ARCH-API-3).
+
+## Authentication
+
+Every `/v1` request needs `Authorization: Bearer <token>`. In M2 the only
+token is the admin token (`auth.admin_token`, docs/configuration.md); roles
+and per-user tokens come later (DESIGN §10).
+
+## Status
+
+`GET /v1/status` reports the build version, the database (reachable, schema
+version), the ledger's retention settings in days (0 is forever) and up to
+50 edges, each with when its token last authenticated, to the minute. That
+is in practice when it last delivered events. Edges are left out while the
+database is unreachable.
+
+## Ledger
+
+- `GET /v1/packages/{purl}/users`: the projects that fetched a package, one
+  row per project and version, most recently used first, with build counts
+  and the last build. Escape the package URL as one path segment
+  (`pkg%3Anpm%2Flodash`); add `@version` to ask about one version. Package
+  URLs are compared as the edge writes them (docs/ecosystems.md), for
+  example with PyPI names normalized.
+- `GET /v1/projects/{project}/usage`: the versions a project fetched.
+- `GET /v1/projects/{project}/builds`: the project's builds that fetched
+  artifacts, most recent first.
+- `GET /v1/builds/{build}`: what a build fetched. `{build}` is `bld_…` or
+  `project~build`.
+
+Only artifact downloads that succeeded count (DESIGN §9, "As built in M2").
+
+## Data plane
+
+Edges call `POST /v1/dataplane/events` with their edge token
+(`airlockctl edge token`). The body's `schema` must be
+`airlock.events/v1`. Delivery is at least once and idempotent on each
+event's `id`: resend a batch until it gets a 200. The response says how
+many events were `accepted` (new) and `duplicates` (already recorded),
+and lists `rejected` events with a reason; resending those cannot
+succeed. Unknown fields are ignored on this endpoint only.
+
+## Lists
+
+List endpoints return `{"items": [...], "next_cursor": "..."}`. Pass
+`next_cursor` back as `cursor` for the next page; it is absent on the last
+page. `limit` is 1 to 500 (default 100). Cursors are opaque (ARCH-API-8).
+
+## IDs
+
+IDs are ULIDs with a type prefix (ARCH-DATA-6): `prj_` for projects,
+`bld_` for builds, `edg_` for edges and `tok_` for tokens. Wherever an endpoint takes a
+project, it also takes the project's path, with `/` written as `%2F`; an
+edge is named by its name.
+
+## Projects and edges
+
+A project is listed once it is registered or once a build names it;
+`registered_at` says which. `POST /v1/edges/{edge}/tokens` returns the
+token's secret once; the control plane keeps only a hash. Every response
+carries `Cache-Control: no-store`.
+
+## Errors
+
+Every error is an RFC 9457 problem (`application/problem+json`) with a
+`type`, a `title`, the `status` and, usually, a `detail` saying what went
+wrong in this case. `type` is stable per kind and links to the kind's
+section below (ARCH-API-7). A kind never changes meaning (ARCH-API-6); new
+kinds may be added, so clients should treat an unknown `type` by its
+`status`.
+
+### unauthorized
+
+401. The request has no `Authorization: Bearer` header, or its token is not
+valid. The response carries `WWW-Authenticate: Bearer`.
+
+### not-found
+
+404. No such endpoint, or no such object.
+
+### conflict
+
+409. The object already exists, such as a project path that is already
+registered.
+
+### forbidden
+
+403. The token is valid but cannot call this endpoint: an edge token
+outside `/v1/dataplane`, or the admin token on it.
+
+### bad-request
+
+400. The request does not match the API: a malformed parameter or body,
+an unknown field in a JSON body (bodies are decoded strictly, ARCH-API-5),
+or a value the control plane rejects, such as an invalid project path. The
+detail names the problem.
+
+### unavailable
+
+503. The control plane could not complete the request in time, usually
+because its database is unreachable. Retry with backoff.
+
+### internal
+
+500. An unexpected error. The control plane logged it; the response does
+not repeat it.

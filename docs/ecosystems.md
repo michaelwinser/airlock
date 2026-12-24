@@ -21,6 +21,19 @@ Cargo 1.100 and Bundler 2.6 (Ruby 3.4), over HTTPS with a private CA.
 A credential value is percent-decoded once by the gateway, so the same
 identity can be written either way in any client.
 
+## What a request fetched
+
+The edge classifies every request from its path (`internal/edge/classify`,
+one package per ecosystem) and writes the result into the request log.
+
+| Ecosystem | Artifact paths | Package URL rules |
+|---|---|---|
+| npm | `<name>/-/<base>-<version>.tgz` | Scope kept, `@` encoded (`pkg:npm/%40types/node`); case kept (old names such as `JSONStream` have capitals). |
+| PyPI | `packages/.../<file>`: wheels, sdists (`.tar.gz`, `.zip`, ...), eggs | Name normalized per PEP 503 (`Django` and `django` are one package; `zope.interface` becomes `zope-interface`). Wheels give name and version exactly; for sdists the version follows the last `-`. `<file>.metadata` (PEP 658) is metadata. |
+| Go | `<module>/@v/<version>.zip` | Module path and version case-decoded (`!b` is `B`) and checked with `golang.org/x/mod`; `.info`, `.mod`, `list` and `@latest` are metadata; checksum database paths are `other`. |
+| Cargo | `crates/<name>/<version>/download` | Index entries (`it/oa/itoa`) are metadata and lowercase; a download keeps the crate's published name. |
+| RubyGems | `gems/<name>-<version>[-<platform>].gem` | The version is the first `-`-separated segment, after the first, that starts with a digit, so the platform (`x86_64-linux`) stays in the file name, not the package URL. A gem name with a later segment that starts with a digit (`foo-2fa`) would be misread as a shorter name. |
+
 ## Gaps
 
 - **Writes:** the gateway admits only GET and HEAD. `npm audit` (a POST)

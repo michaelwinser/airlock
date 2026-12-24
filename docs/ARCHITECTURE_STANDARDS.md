@@ -81,7 +81,7 @@ docs/                    PRD, DESIGN, ROADMAP, standards, adr/, engine.md, ecosy
 | ID | Rule |
 |---|---|
 | ARCH-MOD-1 | Each module exposes a **root package** (`internal/cp/<module>`) containing its `Service` interface, domain types and errors. The implementation lives in sub-packages (`store`, `worker` and so on). Other modules MUST import only the root package. |
-| ARCH-MOD-2 | Modules depend on each other through interfaces, injected in `cmd/airlock-cp`. Cycles are forbidden. If module A needs B and B needs A, extract an event or a third module. |
+| ARCH-MOD-2 | Modules depend on each other through interfaces, injected in `cmd/airlock-cp` or `internal/cp/app`, which `main` delegates to (the composition roots, the only code that may import a module's sub-packages). Cycles are forbidden. If module A needs B and B needs A, extract an event or a third module. |
 | ARCH-MOD-3 | Each module owns one Postgres schema (`identity.*`, `ledger.*` and so on). A module MUST NOT read or write another module's tables. |
 | ARCH-MOD-4 | Cross-module reads for reporting go through **published views**: Postgres views named `<schema>.pv_*`, owned and versioned by the owning module. They are documented as stable in the module's `doc.go`. Only `reports` and the owning module may query them in SQL. |
 | ARCH-MOD-5 | Cross-module reactions (for example, an advisory changes and a decision is re-evaluated) go through the **jobs queue** or an explicit `Service` call. There are no database triggers that cross schemas, and no in-memory event bus for durable work. |
@@ -111,7 +111,7 @@ docs/                    PRD, DESIGN, ROADMAP, standards, adr/, engine.md, ecosy
 | ARCH-DATA-3 | Migrations MUST be safe online. Use expand/contract: add a nullable column → backfill in a job → enforce the constraint in a later migration. No long table locks on ledger tables. |
 | ARCH-DATA-4 | **Facts are append-only.** Usage events, decision events, advisories (as versions), evidence and audit log rows are never updated in place. Only the retention and archive sweep may remove them (DESIGN §9.1). |
 | ARCH-DATA-5 | **Derived data is rebuildable.** Every derived table (summaries, manifests, findings, rollups) has a documented rebuild path: a job or a `airlockctl ... rebuild` command. Tests prove the rebuild produces the same result as incremental maintenance. |
-| ARCH-DATA-6 | Times are stored as `timestamptz` in UTC. IDs are ULIDs: stored as `uuid` in the database, and shown in the API with a type prefix (`prj_`, `bld_`, `dec_`, `evt_`). |
+| ARCH-DATA-6 | Times are stored as `timestamptz` in UTC. IDs are ULIDs: stored as `uuid` in the database, and shown in the API with a type prefix (`prj_`, `bld_`, `edg_`, `tok_`, `dec_`, `evt_`). |
 | ARCH-DATA-7 | Package identity is a canonical package URL (`git-pkgs/purl`), normalized once at ingestion. Code MUST NOT compare raw names or versions without the ecosystem's normalization. |
 | ARCH-DATA-8 | Data-plane local state lives under one data directory (`--data-dir`). Every write is atomic: write to a temporary file, fsync, rename, fsync the directory. A crash MUST NOT leave a partially written snapshot or engine config. |
 | ARCH-DATA-9 | Retention is configuration. Code MUST NOT hard-code retention limits or delete facts outside the archive sweep. |

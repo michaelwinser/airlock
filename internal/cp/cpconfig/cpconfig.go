@@ -1,0 +1,120 @@
+// Package cpconfig is airlock-cp's configuration: the typed struct, its
+// defaults and its validation (ARCH-CFG-1, CODE-CFG-1). Every key is
+// documented in docs/configuration.md (ARCH-CFG-3).
+package cpconfig
+
+import (
+	"errors"
+	"fmt"
+	"net"
+
+	"github.com/michaelwinser/airlock/internal/shared/config"
+	"github.com/michaelwinser/airlock/internal/shared/secret"
+)
+
+// Config is airlock-cp's configuration.
+type Config struct {
+	// Listen serves the API (/v1), /healthz, /readyz and /metrics.
+	Listen   string   `yaml:"listen"`
+	TLS      TLS      `yaml:"tls"`
+	Database Database `yaml:"database"`
+	Auth     Auth     `yaml:"auth"`
+	Ledger   Ledger   `yaml:"ledger"`
+}
+
+// Ledger is how long each ledger tier keeps data (DESIGN §9.1). Zero
+// means forever. In M2 every tier defaults to forever and nothing is
+// pruned: ROADMAP M2 keeps everything in hot storage until the archive
+// ships (M9), which moves data out of hot storage rather than deleting it.
+type Ledger struct {
+	Hot     config.Duration `yaml:"hot"`     // raw usage_events
+	Archive config.Duration `yaml:"archive"` // archived raw events
+	Daily   config.Duration `yaml:"daily"`   // usage_daily
+	Builds  config.Duration `yaml:"builds"`  // build_manifests
+	Summary config.Duration `yaml:"summary"` // usage_summary
+}
+
+// tiers names each retention setting, for validation and reports.
+func (l Ledger) tiers() map[string]config.Duration {
+	return map[string]config.Duration{"hot": l.Hot, "archive": l.Archive, "daily": l.Daily, "builds": l.Builds, "summary": l.Summary}
+}
+
+// TLS is the certificate the API serves. Plain HTTP must be chosen
+// explicitly, for a control plane behind a TLS-terminating ingress
+// (DESIGN §10: TLS everywhere outside loopback).
+type TLS struct {
+	CertFile string `yaml:"cert_file"`
+	KeyFile  string `yaml:"key_file"`
+	Disabled bool   `yaml:"disabled"`
+}
+
+// Database is the control plane's PostgreSQL database.
+type Database struct {
+	// URL is a PostgreSQL connection URL. It usually holds a password.
+	URL secret.String `yaml:"url"`
+	// MaxConns caps the connection pool; 0 means pgx's default.
+	MaxConns int64 `yaml:"max_conns"`
+}
+
+// Auth is how API callers authenticate.
+type Auth struct {
+	// AdminToken is a bearer token with every permission. It is the only
+	// API credential until roles and tokens arrive (DESIGN §10).
+	AdminToken secret.String `yaml:"admin_token"`
+}
+
+// minTokenLen keeps admin tokens out of guessing range: 32 characters of
+// any reasonable alphabet is well over 128 bits.
+const minTokenLen = 32
+
+// Default returns the defaults. There is no default database URL or admin
+// token: both must be configured.
+func Default() Config {
+	return Config{Listen: ":8444"}
+}
+
+// Load reads the defaults, then the file at path (if any), then the
+// environment, and validates the result.
+func Load(path string, lookup func(string) (string, bool)) (Config, error) {
+	c := Default()
+	if err := config.Load(path, &c, lookup); err != nil {
+		return Config{}, fmt.Errorf("load control plane config: %w", err)
+	}
+	if err := c.Validate(); err != nil {
+		return Config{}, err
+	}
+	return c, nil
+}
+
+// Validate reports every problem at once.
+func (c Config) Validate() error {
+	var errs []error
+	bad := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+	if _, _, err := net.SplitHostPort(c.Listen); err != nil {
+		bad("listen %q is not host:port", c.Listen)
+	}
+	switch {
+	case c.TLS.Disabled && (c.TLS.CertFile != "" || c.TLS.KeyFile != ""):
+		bad("tls.disabled is set together with tls.cert_file or tls.key_file")
+	case !c.TLS.Disabled && (c.TLS.CertFile == "" || c.TLS.KeyFile == ""):
+		bad("tls.cert_file and tls.key_file are required (or set tls.disabled behind a TLS-terminating proxy)")
+	}
+	if c.Database.URL.Empty() {
+		bad("database.url is required")
+	}
+	if c.Database.MaxConns < 0 || c.Database.MaxConns > 1000 {
+		bad("database.max_conns %d is out of range (0 to 1000)", c.Database.MaxConns)
+	}
+	for name, d := range c.Ledger.tiers() {
+		if d < 0 {
+			bad("ledger.%s is negative (0 means forever)", name)
+		}
+	}
+	if n := len(c.Auth.AdminToken.Reveal()); n < minTokenLen {
+		bad("auth.admin_token must be at least %d characters (it has %d)", minTokenLen, n)
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("invalid control plane config: %w", errors.Join(errs...))
+	}
+	return nil
+}

@@ -1,0 +1,176 @@
+package api_test
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/prometheus/client_golang/prometheus"
+
+	gen "github.com/michaelwinser/airlock/api"
+	"github.com/michaelwinser/airlock/internal/cp/api"
+	"github.com/michaelwinser/airlock/internal/cp/identity/identitytest"
+	"github.com/michaelwinser/airlock/internal/cp/ledger"
+	"github.com/michaelwinser/airlock/internal/shared/secret"
+)
+
+// fakeLedger records what it is given and rejects events whose version
+// is "bad". Its reads return uses and build, and record their arguments.
+type fakeLedger struct {
+	mu     sync.Mutex
+	edge   string
+	events []ledger.Event
+
+	uses  []ledger.Use
+	build ledger.BuildUsage
+	asked []string
+}
+
+func (f *fakeLedger) PackageUsers(_ context.Context, pkg, version string, p ledger.Page) ([]ledger.Use, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked = append(f.asked, "users "+pkg+" "+version+" "+p.Cursor)
+	return f.uses, "next-users", nil
+}
+
+func (f *fakeLedger) ProjectUsage(_ context.Context, projectID string, _ ledger.Page) ([]ledger.Use, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked = append(f.asked, "usage "+projectID)
+	return f.uses, "", nil
+}
+
+func (f *fakeLedger) Builds(_ context.Context, projectID string, _ ledger.Page) ([]ledger.BuildUsage, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked = append(f.asked, "builds "+projectID)
+	return []ledger.BuildUsage{f.build}, "", nil
+}
+
+func (f *fakeLedger) Build(_ context.Context, buildID string) (ledger.BuildUsage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked = append(f.asked, "build "+buildID)
+	return f.build, nil
+}
+
+func (f *fakeLedger) Ingest(_ context.Context, edgeID string, events []ledger.Event) (ledger.Result, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.edge = edgeID
+	var res ledger.Result
+	for _, e := range events {
+		if e.Version == "bad" {
+			res.Rejected = append(res.Rejected, ledger.Rejection{ID: e.ID, Reason: "bad version"})
+			continue
+		}
+		f.events = append(f.events, e)
+		res.Accepted++
+	}
+	return res, nil
+}
+
+const event = `{"id":"01JFAKE0000000000000000001","type":"usage.artifact","at":"2026-12-23T12:00:00Z",
+	"identity":"team-a/api~b1","ecosystem":"npm","kind":"artifact","purl":"pkg:npm/lodash","version":"4.17.21",
+	"filename":"lodash-4.17.21.tgz","status":200,"cache":"miss","bytes":1000,"duration_ms":12,
+	"source_ip":"::ffff:10.0.0.7","user_agent":"npm/10","request_id":"r1","added_in_a_later_edge":true}`
+
+func TestIngestEvents(t *testing.T) {
+	t.Parallel()
+	ids := &identitytest.Fake{Now: t0}
+	e, _ := ids.CreateEdge(t.Context(), "admin", "edge-us-1")
+	tok, _ := ids.IssueEdgeToken(t.Context(), "admin", "edge-us-1")
+	led := &fakeLedger{}
+	reg := prometheus.NewRegistry()
+	h := api.Handler(api.Options{
+		Version: "v-test", AdminToken: secret.New(token), Database: fakeDB{version: 5}, Identity: ids, Ledger: led,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Metrics: reg,
+	})
+	post := func(bearer, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/dataplane/events", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+bearer)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w
+	}
+	edgeToken := tok.Secret.Reveal()
+
+	badVersion := strings.Replace(strings.Replace(event, `"4.17.21"`, `"bad"`, 1), "0001", "0002", 1)
+	otherType := strings.Replace(strings.Replace(event, "usage.artifact", "usage.new", 1), "0001", "0003", 1)
+	badIP := strings.Replace(strings.Replace(event, "::ffff:10.0.0.7", "nope", 1), "0001", "0004", 1)
+	body := `{"schema":"airlock.events/v1","batch_id":"b","events":[` + strings.Join([]string{event, badVersion, otherType, badIP}, ",") + `]}`
+	got := decode[gen.IngestResult](t, post(edgeToken, body), 200)
+	want := gen.IngestResult{Accepted: 1, Duplicates: 0, Rejected: []gen.Rejection{
+		{Id: "01JFAKE0000000000000000003", Reason: `type "usage.new" is not supported`},
+		{Id: "01JFAKE0000000000000000004", Reason: "source_ip is not an IP address"},
+		{Id: "01JFAKE0000000000000000002", Reason: "bad version"},
+	}}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("result (-want +got):\n%s", diff)
+	}
+	if led.edge != e.ID || len(led.events) != 1 || led.events[0].SourceIP.String() != "10.0.0.7" ||
+		led.events[0].Identity != "team-a/api~b1" || led.events[0].Package != "pkg:npm/lodash" {
+		t.Errorf("ledger got edge %q events %+v", led.edge, led.events)
+	}
+	if a, r := counter(t, reg, "airlock_cp_events_total", "accepted"), counter(t, reg, "airlock_cp_events_total", "rejected"); a != 1 || r != 3 {
+		t.Errorf("events metric accepted=%v rejected=%v, want 1 and 3", a, r)
+	}
+
+	for name, tc := range map[string]struct {
+		bearer, body string
+		status       int
+		slug         string
+	}{
+		"admin token":   {token, body, 403, "forbidden"},
+		"unknown token": {"alk_edge_nope", body, 401, "unauthorized"},
+		"other schema":  {edgeToken, `{"schema":"airlock.events/v2","batch_id":"b","events":[]}`, 400, "bad-request"},
+		"too many":      {edgeToken, `{"schema":"airlock.events/v1","batch_id":"b","events":[` + strings.TrimSuffix(strings.Repeat(`{"id":"x","type":"t","at":"2026-12-23T12:00:00Z","ecosystem":"e","kind":"k","status":1,"cache":"c","bytes":0,"duration_ms":0},`, ledger.MaxBatch+1), ",") + `]}`, 400, "bad-request"},
+		"not JSON":      {edgeToken, `{`, 400, "bad-request"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			prob := decode[gen.Problem](t, post(tc.bearer, tc.body), tc.status)
+			if prob.Type != api.ProblemBase+tc.slug {
+				t.Errorf("problem %s %s, want %s", prob.Type, deref(prob.Detail), tc.slug)
+			}
+		})
+	}
+
+	// An edge token works only for the data plane.
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/projects", nil)
+	req.Header.Set("Authorization", "Bearer "+edgeToken)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if prob := decode[gen.Problem](t, w, 403); prob.Type != api.ProblemBase+"forbidden" {
+		t.Errorf("edge token on /v1/projects: %s", prob.Type)
+	}
+}
+
+// counter returns the value of a counter with the given result label.
+func counter(t *testing.T, reg *prometheus.Registry, name, result string) float64 {
+	t.Helper()
+	mfs, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mf := range mfs {
+		if mf.GetName() != name {
+			continue
+		}
+		for _, m := range mf.GetMetric() {
+			for _, l := range m.GetLabel() {
+				if l.GetName() == "result" && l.GetValue() == result {
+					return m.GetCounter().GetValue()
+				}
+			}
+		}
+	}
+	return 0
+}

@@ -1,0 +1,10 @@
+# oapi-codegen configuration (make generate).
+package: api
+generate:
+  models: true
+  std-http-server: true
+  strict-server: true
+  client: true
+output: api.gen.go
+output-options:
+  skip-prune: false

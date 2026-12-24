@@ -23,7 +23,7 @@ The pin lives in [`third_party/engine/VERSION`](../third_party/engine/VERSION). 
 | `upstream.*` URLs and `upstream.allow_private_hosts` | configuration.md "Upstream Registries" | Pointing the engine at `test/fixtureregistry` in CI | M0 |
 | `/stats` | README "Stats Response" | e2e checks that a second install is served from cache | M0 |
 | `base_url` rewriting of artifact URLs | architecture.md "Request Flow" | Clients keep sending credentials to the same host (ADR-0011). `base_url` is set to the **edge's** public URL, so every download link leads back through the edge; verified for all five day-one clients (docs/ecosystems.md) | M1 |
-| JSONL access log | configuration.md "Access Log" | Usage events (M2) | M2 |
+| JSONL access log | configuration.md "Access Log" | Cache hit or miss per usage event: a request whose `request_id` has `event: "upstream"` records before its `event: "request"` record was a miss (`internal/edge/shipper`) | M2 |
 | Denylist, cooldown, `proxy reload` | configuration.md "Version denylist", "Cooldown" | Enforcing decisions (M4) | M4 |
 | Scanner HTTP contract | configuration.md "Artifact Scanning" | Admission on first fetch (M4) | M4 |
 | Private routes, named repositories | configuration.md "Private package routes", "Named repositories" | First-party packages (M8) | M8 |
@@ -34,8 +34,8 @@ Each gap is tracked as an upstream contribution (DESIGN §11). While a gap is op
 
 | ID | Upstream change | Status | Workaround in Airlock |
 |---|---|---|---|
-| U1 | Trusted principal header, package URL, hit/miss and hash in access-log records | Not yet opened (planned M2) | — |
-| U2 | Accept inbound request ID from a trusted hop | Not yet opened (planned M2) | — |
+| U1 | Trusted principal header, package URL, hit/miss and hash in access-log records | Not yet opened (planned M2) | `internal/edge/classify`: per-ecosystem classifiers derive the package URL, version and file name from the request path |
+| U2 | Accept inbound request ID from a trusted hop | Not yet opened (planned M2). v0.13.0 already logs an inbound `X-Request-Id` as its `request_id`, undocumented; the upstream change would make that a contract | `internal/edge/gateway` sends its request ID as `X-Request-Id` (replacing any client value); `internal/edge/shipper` joins the access log on it. `test/e2e` `TestUsageIsShipped` and the cache states in the ledger depend on it |
 | U3 | Dynamic denylist source; optional allowlist mode | Not yet opened (planned M4) | — |
 | U4 | Structured event output | Not yet opened (planned M4) | — |
 | U5 | More private-route ecosystems; Cargo `auth-required` option | Not yet opened | — |

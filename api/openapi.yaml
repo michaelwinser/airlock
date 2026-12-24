@@ -1,0 +1,527 @@
+# Airlock control-plane API (ARCH-API-1: this file is the source of truth;
+# api.gen.go is generated from it by `make generate`). Within /v1, changes
+# are additive only (ARCH-API-3). Error kinds are listed in docs/api.md.
+openapi: 3.1.0
+info:
+  title: Airlock control plane
+  version: v1
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: https://localhost:8444
+    description: development stack (make up)
+security:
+  - bearer: []
+paths:
+  /v1/status:
+    get:
+      operationId: getStatus
+      summary: Control-plane status
+      description: The control plane's version and the state of its database.
+      tags: [system]
+      responses:
+        "200":
+          description: Status.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Status" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/projects:
+    post:
+      operationId: createProject
+      summary: Register a project
+      description: >-
+        Registers a project under the path its builds name (DESIGN §5.1).
+        Registration is optional until identity.requireRegisteredProject is
+        on. Audited.
+      tags: [identity]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProjectCreate" }
+      responses:
+        "201":
+          description: The project.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+        default: { $ref: "#/components/responses/Problem" }
+    get:
+      operationId: listProjects
+      summary: List projects
+      description: >-
+        Projects in path order, one page at a time: those registered and
+        those only named by builds (registered_at absent).
+      tags: [identity]
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: A page of projects.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/projects/{project}:
+    get:
+      operationId: getProject
+      summary: Show a project
+      tags: [identity]
+      parameters:
+        - $ref: "#/components/parameters/ProjectRef"
+      responses:
+        "200":
+          description: The project.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/packages/{purl}/users:
+    get:
+      operationId: listPackageUsers
+      summary: Who used a package
+      description: >-
+        The projects that fetched a package, one row per project and
+        version, most recently used first (FR-3.4). A package URL with a
+        version (pkg:npm/lodash@4.17.21) asks about that version only.
+      tags: [ledger]
+      parameters:
+        - name: purl
+          in: path
+          required: true
+          description: The package URL, URL-escaped as one path segment (pkg%3Anpm%2Flodash).
+          schema: { type: string }
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: A page of uses.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UsageList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/projects/{project}/usage:
+    get:
+      operationId: listProjectUsage
+      summary: What a project used
+      description: The versions a project fetched, most recently used first.
+      tags: [ledger]
+      parameters:
+        - $ref: "#/components/parameters/ProjectRef"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: A page of uses.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UsageList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/projects/{project}/builds:
+    get:
+      operationId: listProjectBuilds
+      summary: A project's builds
+      description: The project's builds that fetched packages, most recent first.
+      tags: [ledger]
+      parameters:
+        - $ref: "#/components/parameters/ProjectRef"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: A page of builds.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BuildList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/builds/{build}:
+    get:
+      operationId: getBuild
+      summary: What a build fetched
+      tags: [ledger]
+      parameters:
+        - name: build
+          in: path
+          required: true
+          description: The build's ID (bld_…) or its identity, project~build, with "/" written as %2F.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The build and the versions it fetched.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BuildDetail" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/edges:
+    post:
+      operationId: createEdge
+      summary: Add an edge
+      description: >-
+        Adds an edge principal: a data-plane node that ships usage events
+        (DESIGN §5.4). Issue it a token next. Audited.
+      tags: [identity]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EdgeCreate" }
+      responses:
+        "201":
+          description: The edge.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Edge" }
+        default: { $ref: "#/components/responses/Problem" }
+    get:
+      operationId: listEdges
+      summary: List edges
+      description: Edges in name order, one page at a time.
+      tags: [identity]
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: A page of edges.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EdgeList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/edges/{edge}/tokens:
+    post:
+      operationId: issueEdgeToken
+      summary: Issue an edge token
+      description: >-
+        Issues a new token for the edge. The token is in this response only;
+        the control plane keeps a hash. Earlier tokens stay valid, so an
+        edge can move to the new one without downtime. Audited.
+      tags: [identity]
+      parameters:
+        - name: edge
+          in: path
+          required: true
+          description: The edge's name.
+          schema: { type: string }
+      responses:
+        "201":
+          description: The token.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EdgeToken" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/dataplane/events:
+    post:
+      operationId: ingestEvents
+      summary: Ship usage events (edges only)
+      description: >-
+        Records a batch of events from the authenticated edge (DESIGN §8.2).
+        Delivery is at least once: an event already recorded counts as a
+        duplicate and changes nothing, so an edge resends a batch until it
+        gets a 200. An event the control plane refuses is listed in
+        rejected; resending it cannot succeed. Takes an edge token, not
+        the admin token. Unknown fields are ignored, so that newer edges
+        can add optional fields (ARCH-API-4).
+      tags: [dataplane]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EventBatch" }
+      responses:
+        "200":
+          description: What became of each event.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IngestResult" }
+        default: { $ref: "#/components/responses/Problem" }
+components:
+  parameters:
+    ProjectRef:
+      name: project
+      in: path
+      required: true
+      description: The project's ID (prj_…) or its path, with "/" written as %2F.
+      schema: { type: string }
+    Cursor:
+      name: cursor
+      in: query
+      description: The next_cursor of the previous page; omit for the first page.
+      schema: { type: string }
+    Limit:
+      name: limit
+      in: query
+      description: The most items to return.
+      schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      description: >-
+        An API token: the admin token from the control plane's
+        configuration (auth.admin_token), or an edge token (alk_edge_…),
+        which is accepted only by /v1/dataplane endpoints.
+  responses:
+    Problem:
+      description: An error (RFC 9457).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+  schemas:
+    Problem:
+      type: object
+      description: An RFC 9457 problem. `type` is stable per error kind (docs/api.md).
+      required: [type, title, status]
+      properties:
+        type: { type: string, description: "URI identifying the error kind." }
+        title: { type: string, description: "Short summary of the error kind." }
+        status: { type: integer, description: "HTTP status code." }
+        detail: { type: string, description: "What went wrong in this case." }
+    ProjectCreate:
+      type: object
+      additionalProperties: false
+      required: [path]
+      properties:
+        path:
+          type: string
+          description: >-
+            The project's path, such as team-a/payments-api: lowercase
+            letters, digits, ".", "_" and "-" in "/"-separated segments.
+    Project:
+      type: object
+      required: [id, path, created_at]
+      properties:
+        id: { type: string, description: "prj_ followed by a ULID." }
+        path: { type: string }
+        created_at:
+          type: string
+          format: date-time
+          description: When the project was registered or first named by a build.
+        registered_at:
+          type: string
+          format: date-time
+          description: When the project was registered; absent if it never was.
+    ProjectList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Project" }
+        next_cursor:
+          type: string
+          description: Pass as cursor for the next page; absent on the last page.
+    Usage:
+      type: object
+      description: One project's use of one version.
+      required: [project, purl, version, first_seen, last_seen, build_count]
+      properties:
+        project: { $ref: "#/components/schemas/ProjectRefName" }
+        purl: { type: string, description: "Versionless package URL." }
+        version: { type: string }
+        first_seen: { type: string, format: date-time }
+        last_seen: { type: string, format: date-time }
+        build_count: { type: integer, format: int64, description: "Builds of the project that fetched it." }
+        last_build: { $ref: "#/components/schemas/BuildRef" }
+    UsageList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Usage" }
+        next_cursor:
+          type: string
+          description: Pass as cursor for the next page; absent on the last page.
+    ProjectRefName:
+      type: object
+      required: [id, path]
+      properties:
+        id: { type: string, description: "prj_ followed by a ULID." }
+        path: { type: string }
+    BuildRef:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string, description: "bld_ followed by a ULID." }
+        name: { type: string, description: "The build part of the identity." }
+    Build:
+      type: object
+      required: [id, name, identity, project, versions]
+      properties:
+        id: { type: string, description: "bld_ followed by a ULID." }
+        name: { type: string }
+        identity: { type: string, description: "project~build, as clients assert it." }
+        project: { $ref: "#/components/schemas/ProjectRefName" }
+        versions: { type: integer, format: int64, description: "Distinct versions fetched." }
+        first_at: { type: string, format: date-time, description: "First artifact fetched; absent if none was." }
+        last_at: { type: string, format: date-time, description: "Last artifact fetched; absent if none was." }
+    BuildList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Build" }
+        next_cursor:
+          type: string
+          description: Pass as cursor for the next page; absent on the last page.
+    BuildDetail:
+      allOf:
+        - $ref: "#/components/schemas/Build"
+        - type: object
+          required: [components]
+          properties:
+            components:
+              type: array
+              description: The versions the build fetched, sorted.
+              items: { $ref: "#/components/schemas/Component" }
+    Component:
+      type: object
+      required: [purl, version]
+      properties:
+        purl: { type: string }
+        version: { type: string }
+    EdgeCreate:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          description: >-
+            The edge's name, such as edge-us-1: 1 to 63 lowercase letters,
+            digits and hyphens, starting with a letter.
+    Edge:
+      type: object
+      required: [id, name, created_at]
+      properties:
+        id: { type: string, description: "edg_ followed by a ULID." }
+        name: { type: string }
+        created_at: { type: string, format: date-time }
+        last_used_at:
+          type: string
+          format: date-time
+          description: >-
+            When one of its tokens last authenticated, to the minute; absent
+            if none has.
+    EdgeList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Edge" }
+        next_cursor:
+          type: string
+          description: Pass as cursor for the next page; absent on the last page.
+    EdgeToken:
+      type: object
+      required: [id, edge, token, created_at]
+      properties:
+        id: { type: string, description: "tok_ followed by a ULID." }
+        edge: { type: string, description: "The edge's name." }
+        token:
+          type: string
+          description: The secret, shown only here. Starts with alk_edge_.
+        created_at: { type: string, format: date-time }
+    EventBatch:
+      type: object
+      required: [schema, batch_id, events]
+      properties:
+        schema:
+          type: string
+          description: The event schema version. Must be airlock.events/v1.
+        batch_id:
+          type: string
+          description: A ULID the edge chose, for logs; idempotency is per event.
+        events:
+          type: array
+          maxItems: 500
+          items: { $ref: "#/components/schemas/UsageEvent" }
+    UsageEvent:
+      type: object
+      description: One request the edge served (type usage.artifact).
+      required: [id, type, at, ecosystem, kind, status, cache, bytes, duration_ms]
+      properties:
+        id: { type: string, description: "A ULID the edge chose; the idempotency key." }
+        type: { type: string, description: "usage.artifact. Other types are rejected per event." }
+        at: { type: string, format: date-time, description: "When the edge served the request." }
+        identity:
+          type: string
+          description: The identity the client asserted (project~build); absent for anonymous requests.
+        ecosystem: { type: string }
+        kind: { type: string, description: "artifact, metadata or other (docs/ecosystems.md)." }
+        purl: { type: string, description: "Versionless package URL; absent if not classified." }
+        version: { type: string }
+        filename: { type: string }
+        status: { type: integer, description: "The HTTP status the client got." }
+        cache: { type: string, description: "hit, miss or unknown: whether the engine fetched upstream." }
+        bytes: { type: integer, format: int64 }
+        duration_ms: { type: integer, format: int64 }
+        source_ip: { type: string, description: "The client's address." }
+        user_agent: { type: string }
+        request_id: { type: string, description: "The edge's request ID, also in its logs." }
+    IngestResult:
+      type: object
+      required: [accepted, duplicates, rejected]
+      properties:
+        accepted: { type: integer, description: "Events recorded now." }
+        duplicates: { type: integer, description: "Events recorded by an earlier delivery." }
+        rejected:
+          type: array
+          items: { $ref: "#/components/schemas/Rejection" }
+    Rejection:
+      type: object
+      required: [id, reason]
+      properties:
+        id: { type: string }
+        reason: { type: string }
+    Status:
+      type: object
+      required: [version, database]
+      properties:
+        version: { type: string, description: "airlock-cp build version." }
+        database: { $ref: "#/components/schemas/DatabaseStatus" }
+        edges:
+          type: array
+          description: The edges (at most 50), with when each last delivered events.
+          items: { $ref: "#/components/schemas/EdgeStatus" }
+        ledger: { $ref: "#/components/schemas/LedgerStatus" }
+    EdgeStatus:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        last_seen_at:
+          type: string
+          format: date-time
+          description: When its token last authenticated, to the minute; absent if never.
+    LedgerStatus:
+      type: object
+      required: [retention]
+      properties:
+        retention: { $ref: "#/components/schemas/Retention" }
+    Retention:
+      type: object
+      description: >-
+        How long each tier keeps data, in days; 0 means forever. Nothing is
+        pruned before the archive ships (M9).
+      required: [hot_days, archive_days, daily_days, builds_days, summary_days]
+      properties:
+        hot_days: { type: integer, format: int64 }
+        archive_days: { type: integer, format: int64 }
+        daily_days: { type: integer, format: int64 }
+        builds_days: { type: integer, format: int64 }
+        summary_days: { type: integer, format: int64 }
+    DatabaseStatus:
+      type: object
+      required: [ok, schema_version]
+      properties:
+        ok: { type: boolean, description: "The database answered." }
+        schema_version:
+          type: integer
+          format: int64
+          description: The newest migration applied.

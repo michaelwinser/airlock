@@ -21,6 +21,12 @@ Durations take Go syntax (`90s`, `2m`, `1h30m`) or whole days (`7d`).
 | `engine.url` | `http://127.0.0.1:8080` | The engine's internal address. No path. |
 | `engine.response_header_timeout` | `2m` | How long to wait for the engine to start answering. A cache miss includes the engine's upstream fetch, so keep it generous. Bodies then stream without a deadline. |
 | `engine.dial_timeout` | `5s` | Connection timeout to the engine. |
+| `engine.access_log` | none | The engine's access log (`PROXY_ACCESS_LOG_PATH`), read to learn whether each artifact was a cache hit or miss. The edge needs read access (same uid in the dev stack). It follows rotation and truncation. Empty: events say `cache: unknown`. |
+| `control_plane.url` | none | airlock-cp's URL, such as `https://cp:8444`: where usage events go. https, or http only to loopback. Empty: no events are shipped (logged at `WARN`). |
+| `control_plane.token_file` | none | File holding the edge's token, from `airlockctl edge token <edge> --out FILE`. Required with `control_plane.url`. |
+| `control_plane.ca_file` | none | PEM CA added to the system roots for the control plane's certificate. |
+| `spool.dir` | `/var/lib/airlock/spool` | Durable outbox for events the control plane has not accepted yet. Keep it on a persistent volume. |
+| `spool.max_bytes` | `1073741824` (1 GiB) | Spool size limit (at least 1 MiB). When full, new events are dropped and counted in `airlock_edge_events_total{result="dropped"}`; package requests are never held up. |
 | `identity.allow_anonymous` | `false` | Admit requests that name no project, recorded as anonymous. A rollout switch only; it is logged at `WARN` on startup. Requests with an invalid identity are refused regardless. |
 | `request_log.path` | `-` | File the request log is appended to, one JSON object per request; `-` is standard output. Application logs always go to standard error. |
 | `help_url` | the repository's `docs/ecosystems.md` | Link included in every refusal a client sees. |
@@ -39,6 +45,9 @@ links it writes into metadata send clients back through the edge
 | `anonymous` | `true` when admitted by `identity.allow_anonymous`. |
 | `ecosystem` | `npm`, `pypi`, `golang`, `cargo` or `gem`; absent for paths outside them. |
 | `method`, `path` | The request. |
+| `kind` | What the path fetched: `artifact` (a package file), `metadata` (about a package or version) or `other`; absent for paths outside the ecosystems. |
+| `purl`, `version` | The package URL without a version (`pkg:npm/%40types/node`, normalized for its ecosystem) and the version; absent when the path names no package or version. Always present for artifacts. |
+| `filename` | The artifact's file name, which tells a version's variants apart (a gem's platform, a wheel's tags). |
 | `status`, `bytes` | The response status and body size; status 499 when the client went away first. |
 | `duration_ms` | Time to the end of the response body. |
 | `outcome` | `forwarded`, `no_identity`, `invalid_identity`, `not_found`, `method_not_allowed`, `upstream_error` or `client_closed`. |
@@ -53,11 +62,49 @@ On `admin_listen`, labels from closed sets only (ARCH-OBS-2):
 - `airlock_edge_gateway_request_log_errors_total`
 - the Go runtime and process collectors.
 
+## airlock-cp
+
+| Key | Default | Meaning |
+|---|---|---|
+| `listen` | `:8444` | Address for the API (`/v1`), `/healthz`, `/readyz` (the database answers within 3 s) and `/metrics`. |
+| `tls.cert_file` | none | PEM certificate served on `listen`. Required unless `tls.disabled`. |
+| `tls.key_file` | none | Its private key. |
+| `tls.disabled` | `false` | Serve plain HTTP, for a control plane behind a TLS-terminating proxy. |
+| `database.url` | none (required) | PostgreSQL URL, such as `postgres://airlock:…@db:5432/airlock`. It holds a password: set it with `AIRLOCK_DATABASE_URL`, not in the file. Never logged. |
+| `database.max_conns` | `0` (pgx's default: the larger of 4 and the CPU count) | Connection pool size, at most 1000. |
+| `ledger.hot` | `0` (forever) | How long raw usage events stay in PostgreSQL, such as `90d`. |
+| `ledger.archive` | `0` (forever) | How long archived raw events are kept. |
+| `ledger.daily` | `0` (forever) | How long daily rollups are kept. |
+| `ledger.builds` | `0` (forever) | How long build manifests are kept. |
+| `ledger.summary` | `0` (forever) | How long the usage summary ("who used X") is kept. |
+| `auth.admin_token` | none (required) | Bearer token with every permission, at least 32 characters. Until roles and per-user tokens arrive it is the only API credential. Set it with `AIRLOCK_AUTH_ADMIN_TOKEN`. Never logged. |
+
+The `ledger.*` settings are recorded and shown by `airlockctl status`, but
+nothing is pruned until the archive ships (M9, DESIGN §9.1). Until then
+every tier keeps everything, whatever they say. Durations take `s`, `m`,
+`h` or `d`.
+
+At startup airlock-cp connects (10 s timeout), applies any migrations not
+yet applied (under an advisory lock, so replicas take turns) and only then
+serves. It exits if either fails.
+
 ## airlockctl
 
 `airlockctl setup` and `airlockctl ci env` read `AIRLOCK_URL`,
 `AIRLOCK_PROJECT`, `AIRLOCK_BUILD` and `AIRLOCK_CA_FILE` when the matching
 flag is absent; [ci.md](ci.md) lists every flag and default.
+
+Commands that query the control plane (`airlockctl status`,
+`airlockctl project create|list|show`, `airlockctl edge create|list|token`,
+`airlockctl package users`, `airlockctl usage`, `airlockctl build list|show`)
+take:
+
+| Flag | Variable | Meaning |
+|---|---|---|
+| `--server` | `AIRLOCK_SERVER` | The control plane's URL, such as `https://localhost:8444`. HTTPS, or plain HTTP to a loopback address only. |
+| `--token` | `AIRLOCK_TOKEN` | An API token. Prefer the variable: a flag ends up in shell history. |
+| `--ca-file` | `AIRLOCK_CA_FILE` | An extra CA certificate to trust, such as `deploy/compose/.certs/ca.crt`. |
+| `-o`, `--output` | | `text` (default) or `json`, which is the API's JSON unmodified. |
 
 ## Development stack
 
@@ -70,6 +117,18 @@ flag is absent; [ci.md](ci.md) lists every flag and default.
 | `AIRLOCK_ADMIN_PORT` | `9090` | The edge's admin listener, on host loopback. |
 | `AIRLOCK_ENGINE_PORT` | `8080` | The engine, on host loopback, for its counters and UI. Development only: it bypasses the edge. |
 | `AIRLOCK_ALLOW_ANONYMOUS` | `false` | Sets the edge's `identity.allow_anonymous`. |
+| `AIRLOCK_CP_PORT` | `8444` | The control plane's API, on host loopback: `https://localhost:$AIRLOCK_CP_PORT`. |
+| `AIRLOCK_ADMIN_TOKEN` | `dev-admin-token-0123456789abcdef` | The control plane's `auth.admin_token`. Development only. |
+
+The control plane's database (`airlock`) lives on the same PostgreSQL server
+as the engine's (`engine`); the `cp-db` service creates it when missing.
+To use the API from the host:
+
+```
+export AIRLOCK_SERVER=https://localhost:8444 AIRLOCK_TOKEN=dev-admin-token-0123456789abcdef \
+       AIRLOCK_CA_FILE=deploy/compose/.certs/ca.crt
+bin/airlockctl status
+```
 
 TLS uses a development CA from `make certs` (run by `make up`), written to
 `deploy/compose/.certs/`. `make up` also builds a Linux `airlockctl`

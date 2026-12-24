@@ -150,8 +150,10 @@ The edge runs as a sidecar to the engine, in the same pod or host. Its subsystem
 
 **shipper**
 
-- Tails the engine access log and joins engine records to edge records. Until the engine propagates our request ID (§11, U2), the join uses time plus method plus path plus remote within a small window.
-- Produces **usage events**, appends them to a local **spool** (segmented append-only files with fsync, or embedded SQLite), and ships batches to `POST /v1/dataplane/events` with at-least-once delivery. Event IDs are ULIDs, so the control plane can deduplicate.
+- Tails the engine access log and joins engine records to edge records on the request ID, which the gateway sends as `X-Request-Id` and the engine logs as its `request_id` (§11, U2). A request with `upstream` records was a cache miss. A record whose engine line has not arrived within 5 s ships with `cache: unknown`.
+- Produces **usage events** for the artifacts the gateway forwarded (metadata requests are summarized later, as `usage.metadata.rollup`). The event ID is the request ID, a ULID, so the control plane can deduplicate.
+- Appends events to a local **spool**: segmented append-only JSON-lines files with fsync, at most 500 events per segment, sealed within 1 s. Each sealed segment is shipped to `POST /v1/dataplane/events` as one batch, oldest first, and removed only after a 200. Failures are retried with backoff (1 s to 30 s), so a control-plane outage loses nothing.
+- Never blocks the request path: a full in-memory queue or a full spool (`spool.max_bytes`) drops events and counts them. Events still waiting for their join, or not yet flushed (200 ms), are lost if the process dies; a clean shutdown spools them.
 
 ### 4.3 airlock-cp
 
@@ -193,7 +195,7 @@ The client **names** itself, and the edge records that name without verifying a 
   - `build`: any CI run identifier, for example `${CI_RUN_ID}`.
   - `~` is URL-safe and appears in neither part.
 - **Where the name goes:** the basic-auth **username**, or the bearer token value for clients that only send tokens (Cargo, and npm when configured with `_authToken`). The password, if any, is ignored in this stage. By convention it is `x`.
-- **Builds are implicit.** The first request naming a new `<project>~<build>` creates the build record. `POST /v1/builds` (FR-2.6) can attach metadata such as commit, branch and pipeline URL, before or after.
+- **Projects and builds are implicit.** The first event naming a new project creates it *observed* (no `registered_at`); `airlockctl project create` registers it, keeping its ID. The first event naming a new `<project>~<build>` creates the build record. `POST /v1/builds` (FR-2.6) can attach metadata such as commit, branch and pipeline URL, before or after.
 - **Recorded with every event:** asserted identity, source IP and user agent. The control plane flags an identity seen from an unexpected network, or a build seen from many IPs.
 - **Strictness options:**
   - `identity.requireRegisteredProject`: rejects names of unregistered projects, which catches typos. The snapshot carries the list of registered projects.
@@ -230,7 +232,7 @@ Observed client behaviour, including what each client sends on artifact download
 |---|---|---|
 | `project` | `team-a/payments-api` | 1 (asserted), 2 (token) |
 | `build` | `team-a/payments-api~build-0123` | 1 (asserted), 2 (build token) |
-| `edge` | `edge-us-1` | 1. Edges always authenticate to the control plane with an edge token, because the planes' channel is never unauthenticated. |
+| `edge` | `edge-us-1` | 1. Edges always authenticate to the control plane with an edge token, because the planes' channel is never unauthenticated. `airlockctl edge create` then `edge token` issue one (`alk_edge_` and 32 random bytes, base64url; stored as SHA-256). Issuing a new token leaves earlier ones valid, for rotation; revocation comes with token management. |
 | `person` | `alice@example.org` | Later (laptops) |
 
 ---
@@ -449,7 +451,7 @@ Rules use **CEL** (`github.com/google/cel-go`):
 
 Delta snapshots (`?since=revision`) come later, once sizes warrant them.
 
-**Events (data plane → control plane):** `POST /v1/dataplane/events` takes `{edge_id, batch_id, events: [...]}`. Delivery is idempotent on event ID. Event types:
+**Events (data plane → control plane):** `POST /v1/dataplane/events` takes `{schema: "airlock.events/v1", batch_id, events: [...]}`, authenticated with the edge's token (which names the edge, so the body does not). Delivery is idempotent on event ID: the response counts `accepted` and `duplicates`, and lists `rejected` events with a reason, which the edge drops because resending cannot succeed. Unknown fields are ignored, so newer edges can add optional ones; an unknown event type is rejected per event, not per batch. Event types (M2 implements `usage.artifact`, with kind `artifact`, `metadata` or `other`):
 
 - `usage.artifact`
 - `usage.metadata.rollup`
@@ -480,15 +482,17 @@ identity.tokens(id, principal_id, hash UNIQUE, scopes, expires_at, revoked_at, l
 identity.builds(id, project_id, external_id, commit, branch, pipeline_url, started_at, finished_at)
 
 catalog.packages(purl PK, ecosystem, name, first_party bool, license, repository_url, ...)
-catalog.versions(purl PK, package_purl, version, published_at, yanked, source)
-catalog.artifacts(id, version_purl, filename, digest_sha256, size, first_seen_at)
+catalog.versions(id bigint PK, package_purl, version, first_seen_at, published_at, yanked, source)
+                                                  -- (package_purl, version) UNIQUE; the ledger's compact
+                                                  -- tiers refer to versions by id
+catalog.artifacts(version_id, filename, digest_sha256, size, first_seen_at)
 catalog.provenance(version_purl, source, repo, commit, publisher, published_at, raw jsonb)
 
 ledger.usage_events(id ULID, ts, edge_id, principal_id, project_id, build_id, purl, version,
                     filename, digest, ecosystem, kind, cache, status, decision_id, decision_rev,
                     client, bytes)                      -- PARTITION BY RANGE (ts), monthly
-ledger.usage_daily(day, project_id, principal_id, purl, version, kind, count, bytes)
-ledger.build_manifests(build_id PK, project_id, version_ids bytea, declared_ids bytea, sealed_at)
+ledger.usage_daily(day, project_id, version_id, count, bytes)   -- M2: artifacts only
+ledger.build_manifests(build_id PK, project_id, version_ids bigint[], first_at, last_at)
                                                   -- compact per-build component set (§9.1)
 ledger.usage_summary(project_id, version_id, first_seen, last_seen, build_count, last_build_id)
 ledger.archive_segments(period, tier, uri, rows, sha256, archived_at)
@@ -511,6 +515,15 @@ vuln.vex(id, advisory_id, selector, scope, status, justification, author, at)
 jobs.queue(id, kind, key UNIQUE NULL, payload, run_at, attempts, locked_until, last_error)
 audit.log(id, at, actor, action, target, before jsonb, after jsonb)
 ```
+
+**As built in M2:**
+- Catalog versions have `bigint` IDs (`catalog.versions.id`), which the ledger's compact tiers refer to.
+- `build_manifests.version_ids` is a sorted `bigint[]` for now, not the delta-encoded `bytea`; declared IDs come with M5.
+- Retention settings (`ledger.hot`, `archive`, `daily`, `builds`, `summary`) exist and are reported by `GET /v1/status`, but every one defaults to forever and nothing is pruned: the defaults in the table above take effect with the archive (M9).
+- The compact tiers count only events that are usage: an `artifact` with a package and version, a 2xx status, and a named project. Every event is still kept raw in `usage_events`, including anonymous and failed requests.
+- The ledger refers to identity and catalog rows by ID, with no foreign keys across modules (ARCH-MOD-3).
+- Monthly `usage_events` partitions are created by the ingest as events for a new month arrive.
+- Ingest rejects events older than 90 days (the default hot window) or more than an hour in the future.
 
 ### 9.1 Ledger volume, tiers and retention
 
@@ -670,13 +683,23 @@ airlock/
     cp/{api,identity,ledger,catalog,policy,vuln,sbom,connectors,jobs,reports}/
     edge/{gateway,classify,admission,sync,shipper,spool}/
     shared/{purl,snapshot,events,auth,cel,obs,config}/
-  api/                 openapi.yaml, schemas/*.json (source of truth; Go types generated)
-  migrations/          SQL, forward-only, numbered
+  api/                 openapi.yaml (source of truth) and the Go package generated from it
+  migrations/          SQL, forward-only, numbered; a Go package embedding them
   deploy/compose/  deploy/k8s/
   third_party/engine/  version pin, patches/ (if any), contract tests
   test/e2e/            scenario scripts per milestone
   docs/                PRD, DESIGN, ROADMAP, ARCHITECTURE_STANDARDS, CODING_STANDARDS, ADRs, ecosystems.md
 ```
+
+Besides its modules, `internal/cp/` holds infrastructure that is not a
+module: `app` (startup and serving; with `cmd/airlock-cp`, the composition
+root that wires modules together, ARCH-MOD-2), `cpconfig`, `postgres`
+(connection and migrations) and `audit`, which owns the `audit` schema and
+which every module calls inside its own transactions (ARCH-SEC-6). Each
+module's SQL lives in a `query` package beside its store: the `.sql` files
+and the code sqlc generates from them, against that module's migrations
+only. `internal/edge/` has the same
+shape (`app`, `edgeconfig`).
 
 ---
 

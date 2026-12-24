@@ -13,6 +13,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/michaelwinser/airlock/internal/edge/classify"
 	"github.com/michaelwinser/airlock/internal/shared/clock"
 	"github.com/michaelwinser/airlock/internal/shared/id"
 	"github.com/michaelwinser/airlock/internal/shared/identity"
@@ -25,6 +26,11 @@ const (
 	HeaderRequest   = "X-Airlock-Request"
 	HeaderPrincipal = "X-Airlock-Principal"
 	headerPrefix    = "X-Airlock-"
+	// HeaderEngineRequest carries the request ID to the engine, which
+	// logs it as its own request_id: the shipper joins the engine's
+	// access log to the edge's records on it (docs/engine.md, U2). Any
+	// client-sent value is replaced.
+	HeaderEngineRequest = "X-Request-Id"
 )
 
 // Options configures a Gateway. All fields except AllowAnonymous are
@@ -37,11 +43,14 @@ type Options struct {
 	// (ARCH-CFG-2). Invalid credentials are refused either way.
 	AllowAnonymous bool
 	HelpURL        string // linked from every refusal
-	Requests       RecordSink
-	Log            *slog.Logger
-	Clock          clock.Clock
-	IDs            id.Generator
-	Metrics        prometheus.Registerer
+	// Classifiers say what each request fetched, for the request log
+	// (classify/builtin.Registry).
+	Classifiers classify.Registry
+	Requests    RecordSink
+	Log         *slog.Logger
+	Clock       clock.Clock
+	IDs         id.Generator
+	Metrics     prometheus.Registerer
 }
 
 // Gateway is the edge's http.Handler for package clients.
@@ -49,6 +58,7 @@ type Gateway struct {
 	proxy          *httputil.ReverseProxy
 	allowAnonymous bool
 	helpURL        string
+	classifiers    classify.Registry
 	requests       RecordSink
 	log            *slog.Logger
 	clk            clock.Clock
@@ -60,7 +70,7 @@ type Gateway struct {
 func New(opts Options) (*Gateway, error) {
 	switch {
 	case opts.Engine == nil, opts.Transport == nil, opts.Requests == nil, opts.Log == nil,
-		opts.Clock == nil, opts.IDs == nil, opts.Metrics == nil, opts.HelpURL == "":
+		opts.Clock == nil, opts.IDs == nil, opts.Metrics == nil, opts.HelpURL == "", opts.Classifiers == nil:
 		return nil, errors.New("gateway: every option except AllowAnonymous is required")
 	}
 	m, err := newMetrics(opts.Metrics)
@@ -70,6 +80,7 @@ func New(opts Options) (*Gateway, error) {
 	g := &Gateway{
 		allowAnonymous: opts.AllowAnonymous,
 		helpURL:        opts.HelpURL,
+		classifiers:    opts.Classifiers,
 		requests:       opts.Requests,
 		log:            opts.Log,
 		clk:            opts.Clock,
@@ -99,13 +110,15 @@ type ctxKey struct{}
 type reqState struct {
 	id      string
 	eco     string
+	rest    string // the path below the ecosystem's prefix
 	outcome Outcome
 }
 
 // ServeHTTP handles one package client request.
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := g.clk.Now()
-	st := &reqState{id: g.ids.New(), eco: route(r.URL.Path), outcome: OutcomeForwarded}
+	st := &reqState{id: g.ids.New(), outcome: OutcomeForwarded}
+	st.eco, st.rest = route(r.URL.Path)
 	rec := &recorder{ResponseWriter: w}
 	rec.Header().Set(HeaderRequest, st.id)
 	var who identity.Identity
@@ -128,10 +141,15 @@ func (g *Gateway) finish(r *http.Request, rec *recorder, st *reqState, start tim
 	if len(path) > maxLoggedPath {
 		path = path[:maxLoggedPath]
 	}
+	var what classify.Result
+	if st.eco != "" {
+		what = g.classifiers.Classify(st.eco, st.rest)
+	}
 	err := g.requests.Write(Record{
 		Time: start.UTC(), RequestID: st.id,
 		Project: who.Project, Build: who.Build, Anonymous: anonymous,
 		Ecosystem: st.eco, Method: r.Method, Path: path,
+		Kind: what.Kind, PURL: what.Package, Version: what.Version, Filename: what.Filename,
 		Status: rec.status, Bytes: rec.bytes, DurationMS: float64(elapsed.Microseconds()) / 1000,
 		Outcome: st.outcome, SourceIP: sourceIP(r), UserAgent: r.UserAgent(),
 	})
@@ -173,6 +191,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, st *reqState) (i
 		}
 	}
 	out.Header.Set(HeaderRequest, st.id)
+	out.Header.Set(HeaderEngineRequest, st.id)
 	principal := identity.Anonymous
 	if !anonymous {
 		principal = who.String()

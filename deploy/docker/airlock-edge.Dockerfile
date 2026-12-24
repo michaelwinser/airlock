@@ -11,7 +11,8 @@ RUN CGO_ENABLED=0 go build -trimpath \
       -o /airlock-edge ./cmd/airlock-edge
 
 FROM alpine:3.22
-RUN apk upgrade --no-cache && adduser -D -u 1000 airlock && mkdir -p /var/log/airlock && chown airlock /var/log/airlock
+RUN apk upgrade --no-cache && adduser -D -u 1000 airlock \
+ && mkdir -p /var/log/airlock /var/lib/airlock/spool && chown airlock /var/log/airlock /var/lib/airlock /var/lib/airlock/spool
 USER airlock
 COPY --from=build /airlock-edge /usr/local/bin/airlock-edge
 EXPOSE 8443 9090

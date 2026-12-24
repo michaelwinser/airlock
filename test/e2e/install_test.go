@@ -63,7 +63,9 @@ func cases() []installCase {
 // every client installs through the edge naming its project and build;
 // every request it makes, metadata and artifact downloads alike, is
 // recorded with that identity; and a second install from an empty client
-// cache is served from the engine's cache.
+// cache is served from the engine's cache. It also carries M2's first:
+// within 30 s the control plane lists the project and both builds as
+// users of the installed version.
 func TestInstallWithIdentity(t *testing.T) {
 	logStart := len(requestLog(t))
 	run := fmt.Sprintf("run%d", time.Now().UnixNano())
@@ -77,7 +79,9 @@ func TestInstallWithIdentity(t *testing.T) {
 		}
 	})
 	if !t.Failed() {
-		checkAttribution(t, since(t, logStart), run)
+		recs := since(t, logStart)
+		checkAttribution(t, recs, run)
+		checkLedger(t, recs, run)
 	}
 }
 
@@ -103,8 +107,9 @@ func installTwice(t *testing.T, tc installCase, project, run string) {
 	}
 }
 
-// checkAttribution: per ecosystem, both builds were recorded, including an
-// artifact download for each, and nothing reached the engine without an
+// checkAttribution: per ecosystem, both builds were recorded, including a
+// download of the installed package and version for each (as classified
+// by the edge), and nothing reached the engine without an
 // identity. Cargo's first config.json probe is the one refusal expected:
 // Cargo sends its token only after a 401 (docs/ecosystems.md).
 func checkAttribution(t *testing.T, recs []record, run string) {
@@ -112,25 +117,40 @@ func checkAttribution(t *testing.T, recs []record, run string) {
 	for _, tc := range cases() {
 		builds := map[string]bool{}
 		for _, r := range recs {
-			if r.Ecosystem != tc.ecosystem {
-				continue
-			}
-			switch {
-			case r.Outcome == "no_identity" && tc.client == "cargo" && r.Path == "/cargo/config.json":
-			case r.Outcome != "forwarded":
-				t.Errorf("%s: request %s %s was %s (%d), want forwarded with an identity", tc.client, r.Method, r.Path, r.Outcome, r.Status)
-			case r.Project != "e2e-"+tc.client || !strings.HasPrefix(r.Build, run+"-"):
-				t.Errorf("%s: request %s recorded as %q~%q", tc.client, r.Path, r.Project, r.Build)
-			case tc.artifact.MatchString(r.Path):
+			if r.Ecosystem == tc.ecosystem && checkRecord(t, tc, r, run) {
 				builds[r.Build] = true
 			}
 		}
 		for _, b := range []string{run + "-1", run + "-2"} {
 			if !builds[b] {
-				t.Errorf("%s: no artifact download recorded for build %s", tc.client, b)
+				t.Errorf("%s: no download of %s %s recorded for build %s", tc.client, tc.pkg, tc.version, b)
 			}
 		}
 	}
+}
+
+// checkRecord checks one of tc's records and reports whether it is a
+// download of the installed package and version.
+func checkRecord(t *testing.T, tc installCase, r record, run string) bool {
+	t.Helper()
+	switch {
+	case r.Outcome == "no_identity" && tc.client == "cargo" && r.Path == "/cargo/config.json":
+		return false
+	case r.Outcome != "forwarded":
+		t.Errorf("%s: request %s %s was %s (%d), want forwarded with an identity", tc.client, r.Method, r.Path, r.Outcome, r.Status)
+		return false
+	case r.Project != "e2e-"+tc.client || !strings.HasPrefix(r.Build, run+"-"):
+		t.Errorf("%s: request %s recorded as %q~%q", tc.client, r.Path, r.Project, r.Build)
+		return false
+	case !tc.artifact.MatchString(r.Path):
+		return false
+	}
+	// Every download is classified (internal/edge/classify); dependencies
+	// are downloads too, on public registries.
+	if r.Kind != "artifact" || !strings.HasPrefix(r.PURL, "pkg:"+tc.ecosystem+"/") || r.Version == "" {
+		t.Errorf("%s: download %s classified as %q %q@%q, want an artifact", tc.client, r.Path, r.Kind, r.PURL, r.Version)
+	}
+	return r.PURL == "pkg:"+tc.ecosystem+"/"+tc.pkg && r.Version == tc.version
 }
 
 // TestInstallWithoutIdentityIsRefused: with no identity configured, every

@@ -1,0 +1,273 @@
+package store
+
+import (
+	"cmp"
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/michaelwinser/airlock/internal/cp/catalog"
+	"github.com/michaelwinser/airlock/internal/cp/ledger"
+	"github.com/michaelwinser/airlock/internal/cp/ledger/store/query"
+	"github.com/michaelwinser/airlock/internal/cp/postgres"
+)
+
+// maxPage caps a page, as identity.MaxPage does.
+const maxPage = 500
+
+func limit(p ledger.Page) int32 {
+	if p.Limit <= 0 || p.Limit > maxPage {
+		return maxPage
+	}
+	return int32(p.Limit)
+}
+
+// fetch is how many rows to ask for: one more than the page, to learn
+// whether there is a next page.
+func fetch(p ledger.Page) int32 { return limit(p) + 1 }
+
+// usageKey is the keyset position of a usage_summary row.
+type usageKey struct {
+	seen    time.Time
+	project pgtype.UUID
+	version int64
+}
+
+// Cursors are base64url of "|"-separated fields: the last row's sort key.
+func encode(fields ...string) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(strings.Join(fields, "|")))
+}
+
+func decode(cursor string, n int) ([]string, error) {
+	b, err := base64.RawURLEncoding.DecodeString(cursor)
+	if err != nil {
+		return nil, ledger.ErrBadCursor
+	}
+	f := strings.Split(string(b), "|")
+	if len(f) != n {
+		return nil, ledger.ErrBadCursor
+	}
+	return f, nil
+}
+
+func decodeTime(s string) (time.Time, error) {
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		return time.Time{}, ledger.ErrBadCursor
+	}
+	return time.Unix(0, n).UTC(), nil
+}
+
+func decodeUsage(cursor string) (usageKey, bool, error) {
+	if cursor == "" {
+		return usageKey{}, true, nil
+	}
+	f, err := decode(cursor, 3)
+	if err != nil {
+		return usageKey{}, false, err
+	}
+	seen, err := decodeTime(f[0])
+	if err != nil {
+		return usageKey{}, false, err
+	}
+	project, err := postgres.UUID(f[1])
+	if err != nil {
+		return usageKey{}, false, ledger.ErrBadCursor
+	}
+	version, err := strconv.ParseInt(f[2], 10, 64)
+	if err != nil {
+		return usageKey{}, false, ledger.ErrBadCursor
+	}
+	return usageKey{seen, project, version}, false, nil
+}
+
+// PackageUsers implements ledger.Service.
+func (s *Store) PackageUsers(ctx context.Context, pkg, version string, p ledger.Page) ([]ledger.Use, string, error) {
+	after, first, err := decodeUsage(p.Cursor)
+	if err != nil {
+		return nil, "", err
+	}
+	versions, err := s.catalog.VersionsOf(ctx, pkg, version)
+	if err != nil || len(versions) == 0 {
+		return nil, "", err //nolint:wrapcheck // Already says what failed.
+	}
+	ids := make([]int64, len(versions))
+	for i, v := range versions {
+		ids[i] = v.ID
+	}
+	rows, err := query.New(s.pool).UsersOfVersions(ctx, query.UsersOfVersionsParams{
+		VersionIds: ids, FirstPage: first, AfterSeen: ts(after.seen), AfterProject: after.project, AfterVersion: after.version,
+		MaxRows: fetch(p),
+	})
+	if err != nil {
+		return nil, "", fmt.Errorf("read package users: %w", err)
+	}
+	return s.uses(ctx, rows, versions, limit(p))
+}
+
+// ProjectUsage implements ledger.Service.
+func (s *Store) ProjectUsage(ctx context.Context, projectID string, p ledger.Page) ([]ledger.Use, string, error) {
+	after, first, err := decodeUsage(p.Cursor)
+	if err != nil {
+		return nil, "", err
+	}
+	pid, err := postgres.UUID(projectID)
+	if err != nil {
+		return nil, "", nil //nolint:nilerr // A malformed ID names no project: no usage.
+	}
+	rows, err := query.New(s.pool).UsageOfProject(ctx, query.UsageOfProjectParams{
+		ProjectID: pid, FirstPage: first, AfterSeen: ts(after.seen), AfterProject: after.project, AfterVersion: after.version,
+		MaxRows: fetch(p),
+	})
+	if err != nil {
+		return nil, "", fmt.Errorf("read project usage: %w", err)
+	}
+	ids := make([]int64, len(rows))
+	for i, r := range rows {
+		ids[i] = r.VersionID
+	}
+	versions, err := s.catalog.Versions(ctx, ids)
+	if err != nil {
+		return nil, "", fmt.Errorf("read versions: %w", err)
+	}
+	return s.uses(ctx, rows, versions, limit(p))
+}
+
+// uses resolves summary rows' names and the next page's cursor. rows may
+// hold one more than max: the next page exists.
+func (s *Store) uses(ctx context.Context, rows []query.LedgerUsageSummary, versions []catalog.Version, max int32) ([]ledger.Use, string, error) {
+	more := len(rows) > int(max)
+	if more {
+		rows = rows[:max]
+	}
+	byID := make(map[int64]catalog.VersionKey, len(versions))
+	for _, v := range versions {
+		byID[v.ID] = v.VersionKey
+	}
+	var projectIDs, buildIDs []string
+	for _, r := range rows {
+		projectIDs = append(projectIDs, postgres.ULID(r.ProjectID))
+		if r.LastBuildID.Valid {
+			buildIDs = append(buildIDs, postgres.ULID(r.LastBuildID))
+		}
+	}
+	projects, err := s.identity.ProjectsByIDs(ctx, projectIDs)
+	if err != nil {
+		return nil, "", fmt.Errorf("read projects: %w", err)
+	}
+	builds, err := s.identity.BuildsByIDs(ctx, buildIDs)
+	if err != nil {
+		return nil, "", fmt.Errorf("read builds: %w", err)
+	}
+	out := make([]ledger.Use, 0, len(rows))
+	for _, r := range rows {
+		pid, v := postgres.ULID(r.ProjectID), byID[r.VersionID]
+		u := ledger.Use{
+			ProjectID: pid, Project: projects[pid].Path, Package: v.Package, Version: v.Version,
+			FirstSeen: r.FirstSeen.Time.UTC(), LastSeen: r.LastSeen.Time.UTC(), Builds: r.BuildCount,
+		}
+		if r.LastBuildID.Valid {
+			bid := postgres.ULID(r.LastBuildID)
+			u.LastBuild = &ledger.BuildRef{ID: bid, Name: builds[bid].Name}
+		}
+		out = append(out, u)
+	}
+	next := ""
+	if more {
+		last := rows[len(rows)-1]
+		next = encode(strconv.FormatInt(last.LastSeen.Time.UnixNano(), 10), postgres.ULID(last.ProjectID), strconv.FormatInt(last.VersionID, 10))
+	}
+	return out, next, nil
+}
+
+// Builds implements ledger.Service.
+func (s *Store) Builds(ctx context.Context, projectID string, p ledger.Page) ([]ledger.BuildUsage, string, error) {
+	first, afterAt, afterBuild := true, time.Time{}, pgtype.UUID{}
+	if p.Cursor != "" {
+		f, err := decode(p.Cursor, 2)
+		if err != nil {
+			return nil, "", err
+		}
+		if afterAt, err = decodeTime(f[0]); err != nil {
+			return nil, "", err
+		}
+		if afterBuild, err = postgres.UUID(f[1]); err != nil {
+			return nil, "", ledger.ErrBadCursor
+		}
+		first = false
+	}
+	pid, err := postgres.UUID(projectID)
+	if err != nil {
+		return nil, "", nil //nolint:nilerr // A malformed ID names no project: no builds.
+	}
+	rows, err := query.New(s.pool).BuildsOfProject(ctx, query.BuildsOfProjectParams{
+		ProjectID: pid, FirstPage: first, AfterAt: ts(afterAt), AfterBuild: afterBuild, MaxRows: fetch(p),
+	})
+	if err != nil {
+		return nil, "", fmt.Errorf("read builds: %w", err)
+	}
+	more := len(rows) > int(limit(p))
+	if more {
+		rows = rows[:limit(p)]
+	}
+	ids := make([]string, len(rows))
+	for i, r := range rows {
+		ids[i] = postgres.ULID(r.BuildID)
+	}
+	builds, err := s.identity.BuildsByIDs(ctx, ids)
+	if err != nil {
+		return nil, "", fmt.Errorf("read builds: %w", err)
+	}
+	out := make([]ledger.BuildUsage, len(rows))
+	for i, r := range rows {
+		b := builds[ids[i]]
+		out[i] = ledger.BuildUsage{
+			BuildRef: ledger.BuildRef{ID: ids[i], Name: b.Name}, ProjectID: projectID, Project: b.Project,
+			Versions: r.Versions, FirstAt: r.FirstAt.Time.UTC(), LastAt: r.LastAt.Time.UTC(),
+		}
+	}
+	next := ""
+	if more {
+		last := rows[len(rows)-1]
+		next = encode(strconv.FormatInt(last.LastAt.Time.UnixNano(), 10), postgres.ULID(last.BuildID))
+	}
+	return out, next, nil
+}
+
+// Build implements ledger.Service. A build that fetched no artifacts has
+// no components.
+func (s *Store) Build(ctx context.Context, buildID string) (ledger.BuildUsage, error) {
+	out := ledger.BuildUsage{BuildRef: ledger.BuildRef{ID: buildID}}
+	bid, err := postgres.UUID(buildID)
+	if err != nil {
+		return out, nil //nolint:nilerr // A malformed ID names no build: nothing fetched.
+	}
+	m, err := query.New(s.pool).Manifest(ctx, bid)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return out, nil
+	}
+	if err != nil {
+		return out, fmt.Errorf("read build manifest: %w", err)
+	}
+	versions, err := s.catalog.Versions(ctx, m.VersionIds)
+	if err != nil {
+		return out, fmt.Errorf("read versions: %w", err)
+	}
+	out.ProjectID, out.Versions = postgres.ULID(m.ProjectID), int64(len(m.VersionIds))
+	out.FirstAt, out.LastAt = m.FirstAt.Time.UTC(), m.LastAt.Time.UTC()
+	for _, v := range versions {
+		out.Components = append(out.Components, ledger.Component{Package: v.Package, Version: v.Version})
+	}
+	slices.SortFunc(out.Components, func(a, b ledger.Component) int {
+		return cmp.Or(cmp.Compare(a.Package, b.Package), cmp.Compare(a.Version, b.Version))
+	})
+	return out, nil
+}

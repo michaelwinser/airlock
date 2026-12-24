@@ -73,7 +73,7 @@ func newRoot(env Env) *cobra.Command {
 	root := &cobra.Command{
 		Use:           "airlockctl",
 		Short:         "Airlock command-line client",
-		Long:          "airlockctl configures package clients for Airlock and, from M2, queries the control plane.",
+		Long:          "airlockctl configures package clients for Airlock and queries its control plane.",
 		Version:       buildinfo.Get().String(),
 		SilenceErrors: true,
 		SilenceUsage:  true,
@@ -81,6 +81,6 @@ func newRoot(env Env) *cobra.Command {
 	root.SetOut(env.Stdout)
 	root.SetErr(env.Stderr)
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageError{err} })
-	root.AddCommand(newSetup(env), newCI(env))
+	root.AddCommand(newSetup(env), newCI(env), newStatus(env), newProject(env), newEdge(env), newPackage(env), newUsage(env), newBuild(env))
 	return root
 }
