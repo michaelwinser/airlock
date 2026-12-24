@@ -1,0 +1,155 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/michaelwinser/airlock/internal/edge/admission"
+	"github.com/michaelwinser/airlock/internal/edge/edgeconfig"
+	"github.com/michaelwinser/airlock/internal/edge/engineconf"
+	"github.com/michaelwinser/airlock/internal/edge/snapsync"
+	"github.com/michaelwinser/airlock/internal/shared/clock"
+	"github.com/michaelwinser/airlock/internal/shared/obs"
+	"github.com/michaelwinser/airlock/internal/shared/snapshot"
+)
+
+// engineRetry is how often a failed engine config apply is tried again.
+const engineRetry = 5 * time.Second
+
+// secretsPath keeps the secrets the edge shares with the engine beside
+// the engine's file.
+func secretsPath(cfg edgeconfig.Config) string {
+	return filepath.Join(filepath.Dir(cfg.Engine.ConfigPath), "airlock-secrets.json")
+}
+
+// newApplier builds the engine config applier.
+func newApplier(cfg edgeconfig.Config, log *slog.Logger, reg prometheus.Registerer) (*engineconf.Applier, engineconf.Secrets, error) {
+	sec, err := engineconf.LoadSecrets(secretsPath(cfg))
+	if err != nil {
+		return nil, engineconf.Secrets{}, err //nolint:wrapcheck // Says what failed.
+	}
+	a, err := engineconf.New(engineconf.Options{
+		Binary: cfg.Engine.CLI, Path: cfg.Engine.ConfigPath, Socket: cfg.Engine.ControlSocket, Base: cfg.Engine.BaseConfig,
+		Scanner: engineconf.Scanner{
+			URL: cfg.Admission.URL, Token: sec.AdmissionToken, SigningKey: sec.SigningKey, Timeout: cfg.Admission.Timeout.D(),
+		},
+		Log: log, Metrics: reg,
+	})
+	if err != nil {
+		return nil, engineconf.Secrets{}, err //nolint:wrapcheck // Says what failed.
+	}
+	return a, sec, nil
+}
+
+// RenderEngineConfig writes the file the engine starts with, from the last
+// good snapshot on disk, or from none: airlock-edge render-engine-config,
+// run before the engine starts (ADR-0015).
+func RenderEngineConfig(ctx context.Context, cfg edgeconfig.Config, log *slog.Logger) error {
+	if cfg.ControlPlane.URL == "" {
+		return errors.New("render-engine-config needs control_plane.url: without a control plane there is no policy to render")
+	}
+	a, _, err := newApplier(cfg, log, prometheus.NewRegistry())
+	if err != nil {
+		return err
+	}
+	snap := keptSnapshot(cfg, log)
+	if err := a.Write(ctx, snap); err != nil {
+		return err //nolint:wrapcheck // Says what failed.
+	}
+	rev := int64(0)
+	if snap != nil {
+		rev = snap.Revision
+	}
+	log.InfoContext(ctx, "wrote the engine config", "path", cfg.Engine.ConfigPath, "snapshot_revision", rev)
+	return nil
+}
+
+// keptSnapshot is the kept snapshot, if it verifies.
+func keptSnapshot(cfg edgeconfig.Config, log *slog.Logger) *snapshot.Snapshot {
+	pub, err := snapshot.LoadPublicKey(cfg.ControlPlane.SnapshotPublicKeyFile)
+	if err != nil {
+		log.Warn("rendering the engine config without a snapshot", obs.KeyErr, err)
+		return nil
+	}
+	b, err := os.ReadFile(cfg.Snapshot.Path)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			log.Warn("rendering the engine config without a snapshot", obs.KeyErr, err)
+		}
+		return nil
+	}
+	snap, err := snapshot.Open(b, pub)
+	if err != nil {
+		log.Warn("rendering the engine config without a snapshot: the kept one does not verify", obs.KeyErr, err)
+		return nil
+	}
+	return &snap
+}
+
+// enforcer applies the policy in the snapshot: the engine's file, and the
+// admission handler.
+type enforcer struct {
+	applier   *engineconf.Applier
+	admission http.Handler
+	latest    atomic.Pointer[snapshot.Snapshot]
+	changed   chan struct{}
+}
+
+func newEnforcer(cfg edgeconfig.Config, syncer *snapsync.Syncer, clk clock.Clock, log *slog.Logger, reg prometheus.Registerer) (*enforcer, error) {
+	a, sec, err := newApplier(cfg, log, reg)
+	if err != nil {
+		return nil, err
+	}
+	h, err := admission.New(admission.Options{
+		State: syncer, Token: sec.AdmissionToken, StaleAfter: cfg.Snapshot.StaleAfter.D(), Clock: clk, Log: log, Metrics: reg,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("build admission: %w", err)
+	}
+	e := &enforcer{applier: a, admission: h, changed: make(chan struct{}, 1)}
+	syncer.OnChange(func(st snapsync.State) {
+		snap := st.Snapshot
+		e.latest.Store(&snap)
+		select {
+		case e.changed <- struct{}{}:
+		default: // A change is already pending; the latest is read when it is handled.
+		}
+	})
+	return e, nil
+}
+
+func (e *enforcer) start(ctx context.Context) (stop func()) {
+	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		e.applier.Run(runCtx, e.latest.Load, e.changed, engineRetry)
+	}()
+	return func() { cancel(); <-done }
+}
+
+// maybeEnforce returns the enforcer when there is a control plane, and
+// nil otherwise.
+func maybeEnforce(cfg edgeconfig.Config, syncer *snapsync.Syncer, opts Options, reg prometheus.Registerer) (*enforcer, error) {
+	if syncer == nil {
+		return nil, nil
+	}
+	return newEnforcer(cfg, syncer, opts.Clock, opts.Log, reg)
+}
+
+// closeAll closes listeners on a failure already being reported.
+func closeAll(ls []net.Listener) {
+	for _, l := range ls {
+		_ = l.Close()
+	}
+}

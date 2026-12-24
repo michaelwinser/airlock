@@ -8,6 +8,11 @@ tls:
 engine:
   url: http://engine:8080
   access_log: /var/lib/engine/access.jsonl # The engine's data volume, mounted read-only.
+  config_path: /run/engine/engine.yaml     # Shared with the engine (the engineconf volume).
+  control_socket: /run/engine/control.sock
+admission:
+  listen: ":9091"                          # The engine calls it across the compose network.
+  url: http://edge:9091/_airlock/admission
 control_plane:
   url: https://cp:8444
   token_file: /run/airlock/edge-token # Written by the edge-enroll service.

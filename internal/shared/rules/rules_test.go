@@ -125,7 +125,7 @@ func TestDecide(t *testing.T) {
 	if got.State != Denied || got.Shadow != Denied || len(got.Matches) != 2 {
 		t.Errorf("malware: %+v; want denied by both rules", got)
 	}
-	if r := got.Reason(); r != "denied by policy: rule p/malware (GHSA-c, MAL-1)" {
+	if r := got.Reason(); r != "denied by policy: rule p/malware (MAL-1)" {
 		t.Errorf("Reason() = %q", r)
 	}
 	if got := Decide(rules, StageContinuous, facts()); got.State != Denied {
@@ -181,5 +181,15 @@ func TestCompileAllStandsInBroken(t *testing.T) {
 	out := Decide(rs[1:], StageAdmission, facts())
 	if out.State != Denied || out.Matches[0].Error == "" {
 		t.Errorf("a rule this side cannot compile: %+v; want denied, with its error", out)
+	}
+}
+
+func TestEvidenceIsWhatMatched(t *testing.T) {
+	rs, _ := CompileAll([]Rule{{ID: "p/mal", When: `advisories.exists(a, a.id.startsWith("MAL-"))`, Effect: EffectDeny, Mode: ModeEnforce, Stages: []string{StageAdmission}}})
+	f := facts()
+	f.Advisories = []Advisory{{ID: "GHSA-1", Aliases: []string{}}, {ID: "MAL-2", Aliases: []string{}}}
+	out := Decide(rs, StageAdmission, f)
+	if len(out.Matches) != 1 || len(out.Matches[0].Evidence) != 1 || out.Matches[0].Evidence[0] != "MAL-2" {
+		t.Errorf("evidence %+v, want only MAL-2", out.Matches)
 	}
 }

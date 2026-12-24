@@ -842,7 +842,7 @@ type RuleMatch struct {
 	// Error Set if the rule could not be evaluated; it then counts as matched.
 	Error *string `json:"error,omitempty"`
 
-	// Evidence The IDs of the version's advisories when the rule matched.
+	// Evidence The advisories that made the rule match (those that match it on their own, or all the version's advisories if none does alone).
 	Evidence []string      `json:"evidence"`
 	Mode     RuleMatchMode `json:"mode"`
 

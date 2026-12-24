@@ -29,6 +29,7 @@ type Config struct {
 	ControlPlane ControlPlane `yaml:"control_plane"`
 	Spool        Spool        `yaml:"spool"`
 	Snapshot     Snapshot     `yaml:"snapshot"`
+	Admission    Admission    `yaml:"admission"`
 	// HelpURL is linked from every refusal a client sees.
 	HelpURL string `yaml:"help_url"`
 }
@@ -54,6 +55,34 @@ type Engine struct {
 	// (PROXY_ACCESS_LOG_PATH), read to learn which requests were cache
 	// hits. Empty means hits and misses are recorded as unknown.
 	AccessLog string `yaml:"access_log"`
+	// ConfigPath is the file the engine starts with (its -config), which
+	// the edge renders from policy and applies with the engine's CLI
+	// (ADR-0015). Its directory is shared with the engine, private to
+	// their account, and also holds the engine's control socket and the
+	// secrets the edge shares with it.
+	ConfigPath string `yaml:"config_path"`
+	// ControlSocket is the engine's --control-socket.
+	ControlSocket string `yaml:"control_socket"`
+	// CLI is the engine's command-line program, shipped in the edge image.
+	CLI string `yaml:"cli"`
+	// BaseConfig is the operator's engine configuration (storage,
+	// upstreams, credentials), which the rendered file starts from. It may
+	// not set denylist, cooldown or scanning. Empty for none: the engine's
+	// environment configures the rest.
+	BaseConfig string `yaml:"base_config"`
+}
+
+// Admission is the listener the engine calls on every cache miss (its
+// scanner contract).
+type Admission struct {
+	// Listen is the admission listener's address. Only the engine should
+	// reach it.
+	Listen string `yaml:"listen"`
+	// URL is how the engine reaches it, registered as the engine's
+	// scanner. The engine reads it only at start.
+	URL string `yaml:"url"`
+	// Timeout is how long the engine waits for a verdict.
+	Timeout config.Duration `yaml:"timeout"`
 }
 
 // ControlPlane is how the edge reaches airlock-cp.
@@ -77,6 +106,9 @@ type Snapshot struct {
 	// Interval is the time between polls. Settings reach the edge within
 	// about this long.
 	Interval config.Duration `yaml:"interval"`
+	// StaleAfter is how long after the control plane last answered a
+	// poll the policy's fail mode applies to versions not yet cached.
+	StaleAfter config.Duration `yaml:"stale_after"`
 }
 
 // Spool is the edge's durable outbox for usage events.
@@ -107,10 +139,18 @@ func Default() Config {
 			URL:                   "http://127.0.0.1:8080",
 			ResponseHeaderTimeout: config.Duration(2 * time.Minute),
 			DialTimeout:           config.Duration(5 * time.Second),
+			ConfigPath:            "/run/engine/engine.yaml",
+			ControlSocket:         "/run/engine/control.sock",
+			CLI:                   "/usr/local/bin/proxy",
+		},
+		Admission: Admission{
+			Listen:  "127.0.0.1:9091",
+			URL:     "http://127.0.0.1:9091/_airlock/admission",
+			Timeout: config.Duration(30 * time.Second),
 		},
 		RequestLog: RequestLog{Path: "-"},
 		Spool:      Spool{Dir: "/var/lib/airlock/spool", MaxBytes: 1 << 30},
-		Snapshot:   Snapshot{Path: "/var/lib/airlock/snapshot.json", Interval: config.Duration(10 * time.Second)},
+		Snapshot:   Snapshot{Path: "/var/lib/airlock/snapshot.json", Interval: config.Duration(10 * time.Second), StaleAfter: config.Duration(time.Minute)},
 		HelpURL:    "https://github.com/michaelwinser/airlock/blob/main/docs/ecosystems.md",
 	}
 }
@@ -214,6 +254,28 @@ func (c Config) validateControlPlane(bad reporter) {
 	}
 	if c.Spool.MaxBytes < minSpool {
 		bad("spool.max_bytes %d is below %d", c.Spool.MaxBytes, minSpool)
+	}
+	if sa := time.Duration(c.Snapshot.StaleAfter); sa < time.Duration(c.Snapshot.Interval) {
+		bad("snapshot.stale_after %s is shorter than snapshot.interval", sa)
+	}
+	c.validatePolicy(bad)
+}
+
+// validatePolicy checks what enforcing policy needs: with a control plane,
+// the edge renders the engine's file and answers admission.
+func (c Config) validatePolicy(bad reporter) {
+	e, a := c.Engine, c.Admission
+	if e.ConfigPath == "" || e.ControlSocket == "" || e.CLI == "" {
+		bad("engine.config_path, engine.control_socket and engine.cli are required with control_plane.url: the edge enforces policy through them")
+	}
+	if _, _, err := net.SplitHostPort(a.Listen); err != nil {
+		bad("admission.listen %q is not host:port", a.Listen)
+	}
+	if u, err := url.Parse(a.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		bad("admission.url %q must be an http(s) URL", a.URL)
+	}
+	if t := time.Duration(a.Timeout); t < time.Second || t > 5*time.Minute {
+		bad("admission.timeout %s is out of range (1s to 5m)", t)
 	}
 }
 

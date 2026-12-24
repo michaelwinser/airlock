@@ -42,6 +42,9 @@ func NewOSV(now func() time.Time) (*OSV, error) {
 	o := &OSV{now: now, records: map[string]map[string]osvRecord{}}
 	seeded := now().Add(-day).UTC()
 	for _, p := range DefaultCatalog().Packages {
+		if p.Unseeded {
+			continue
+		}
 		eco := osvEcosystems[p.Ecosystem]
 		fixed := strings.TrimPrefix(p.Versions[1].Version, "v")
 		rec := map[string]any{

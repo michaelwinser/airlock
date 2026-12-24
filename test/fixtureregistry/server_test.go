@@ -106,8 +106,8 @@ func TestArtifactsAreDeterministic(t *testing.T) {
 			t.Errorf("%s differs between start times", p)
 		}
 	}
-	if artifacts != 10 {
-		t.Errorf("found %d artifacts, want 10 (5 ecosystems x 2 versions)", artifacts)
+	if artifacts != 11 {
+		t.Errorf("found %d artifacts, want 11 (5 ecosystems x 2 versions, and the uncached npm package)", artifacts)
 	}
 }
 

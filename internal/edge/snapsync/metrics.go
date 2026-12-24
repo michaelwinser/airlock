@@ -11,6 +11,8 @@ type metrics struct {
 	fetches  *prometheus.CounterVec
 	index    *prometheus.CounterVec
 	revision prometheus.Gauge
+	schema   prometheus.Gauge
+	rules    prometheus.Gauge
 }
 
 func newMetrics(reg prometheus.Registerer, s *Syncer) (*metrics, error) {
@@ -28,6 +30,14 @@ func newMetrics(reg prometheus.Registerer, s *Syncer) (*metrics, error) {
 			Help: "The revision of the snapshot in use; 0 for none.",
 		}),
 	}
+	m.schema = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "airlock_edge_snapshot_schema",
+		Help: "The schema version of the snapshot in use: 1 (no policy: the control plane is older than the edge), 2, or 0 for none.",
+	})
+	m.rules = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "airlock_edge_policy_rules",
+		Help: "Rules in the policy the edge enforces; 0 when no policy is in force.",
+	})
 	contact := prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 		Name: "airlock_edge_snapshot_contact_age_seconds",
 		Help: "Seconds since the control plane last answered a snapshot poll; -1 if it never has. Alert when it grows.",
@@ -44,7 +54,7 @@ func newMetrics(reg prometheus.Registerer, s *Syncer) (*metrics, error) {
 	for _, r := range []string{resultUpdated, resultInvalid, resultError} {
 		m.index.WithLabelValues(r)
 	}
-	for _, c := range []prometheus.Collector{m.fetches, m.index, m.revision, contact} {
+	for _, c := range []prometheus.Collector{m.fetches, m.index, m.revision, m.schema, m.rules, contact} {
 		if err := reg.Register(c); err != nil {
 			return nil, fmt.Errorf("register snapshot metrics: %w", err)
 		}

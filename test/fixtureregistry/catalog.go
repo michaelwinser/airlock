@@ -30,6 +30,8 @@ type Package struct {
 	// module path.
 	Name     string
 	Versions []Version
+	// Unseeded packages get no seed advisory in the OSV export.
+	Unseeded bool
 }
 
 // Version is one published version.
@@ -59,6 +61,9 @@ func DefaultCatalog() Catalog {
 		two(Golang, "fixtures.airlock.test/hello", "v"),
 		two(Cargo, "airlock-fixture-hello", ""),
 		two(Gem, "airlock-fixture-hello", ""),
+		// Only the outage scenario fetches it, while policy refuses
+		// versions not yet cached, so the engine never caches it.
+		{Ecosystem: NPM, Name: "airlock-fixture-uncached", Versions: []Version{{Version: "1.0.0", Age: 365 * day}}, Unseeded: true},
 	}}
 }
 
