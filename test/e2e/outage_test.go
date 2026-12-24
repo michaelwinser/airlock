@@ -5,7 +5,6 @@ package e2e
 import (
 	"context"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 )
@@ -58,12 +57,7 @@ func TestControlPlaneOutage(t *testing.T) {
 			time.Sleep(500 * time.Millisecond)
 		}
 	}
-	out, stderr, err := docker(t, time.Minute, compose("exec", "-T", "postgres", "psql", "-U", "airlock", "-d", "airlock", "-tAc",
-		"SELECT count(*) FROM ledger.usage_events WHERE identity LIKE '"+project+"~%'")...)
-	if err != nil {
-		t.Fatalf("count events: %v: %s", err, stderr)
-	}
-	if got := strings.TrimSpace(out); got != fmt.Sprint(builds) {
+	if got := psql(t, "SELECT count(*) FROM ledger.usage_events WHERE identity LIKE '"+project+"~%'"); got != fmt.Sprint(builds) {
 		t.Errorf("%s events recorded for %d fetches, want exactly %d", got, builds, builds)
 	}
 	checkEdgeStatus(t, "dev-edge")

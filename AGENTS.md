@@ -91,7 +91,7 @@ make build             # binaries into bin/; e.g. bin/airlockctl setup all --url
 ```
 cmd/{airlock-cp,airlock-edge,airlockctl}/   wiring only
 internal/cp/<module>/                        control plane: api identity ledger catalog policy vuln sbom connectors jobs reports
-internal/edge/<subsystem>/                   data plane: gateway classify admission sync shipper spool
+internal/edge/<subsystem>/                   data plane: gateway classify admission snapsync shipper spool
 internal/ctl/                                airlockctl
 internal/shared/                             code shared across binaries (no imports of cp/edge/ctl)
 api/                                         openapi.yaml (source of truth) + the generated Go package

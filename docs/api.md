@@ -50,8 +50,8 @@ next snapshot, within 60 s.
   ID of the event that raised it.
 
 Only artifact downloads that succeeded count (DESIGN §9, "As built in M2"),
-except for anomalies, which every event with a project and a source IP
-can raise.
+except for anomalies, which any shipped event with a project and a source
+IP can raise. In M2 edges ship package downloads only.
 
 ## Data plane
 

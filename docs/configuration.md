@@ -25,6 +25,9 @@ Durations take Go syntax (`90s`, `2m`, `1h30m`) or whole days (`7d`).
 | `control_plane.url` | none | airlock-cp's URL, such as `https://cp:8444`: where usage events go. https, or http only to loopback. Empty: no events are shipped (logged at `WARN`). |
 | `control_plane.token_file` | none | File holding the edge's token, from `airlockctl edge token <edge> --out FILE`. Required with `control_plane.url`. |
 | `control_plane.ca_file` | none | PEM CA added to the system roots for the control plane's certificate. |
+| `control_plane.snapshot_public_key_file` | none (required with `control_plane.url`) | The control plane's snapshot signing public key (PEM), the public half of its `snapshot.signing_key_file`. Snapshots it does not verify are refused. |
+| `snapshot.path` | `/var/lib/airlock/snapshot.json` | Where the edge keeps the last good snapshot, so it starts deciding with the control plane down. Its directory must be writable. If the control plane's database is ever replaced, revisions restart and the edge refuses them as older: delete this file and restart the edge. |
+| `snapshot.interval` | `10s` | Time between snapshot polls (1s to 5m). Setting changes reach the edge within about this long. |
 | `spool.dir` | `/var/lib/airlock/spool` | Durable outbox for events the control plane has not accepted yet. Keep it on a persistent volume. |
 | `spool.max_bytes` | `1073741824` (1 GiB) | Spool size limit (at least 1 MiB). When full, new events are dropped and counted in `airlock_edge_events_total{result="dropped"}`; package requests are never held up. |
 | `identity.allow_anonymous` | `false` | Admit requests that name no project, recorded as anonymous. A rollout switch only; it is logged at `WARN` on startup. Requests with an invalid identity are refused regardless. |
@@ -50,7 +53,7 @@ links it writes into metadata send clients back through the edge
 | `filename` | The artifact's file name, which tells a version's variants apart (a gem's platform, a wheel's tags). |
 | `status`, `bytes` | The response status and body size; status 499 when the client went away first. |
 | `duration_ms` | Time to the end of the response body. |
-| `outcome` | `forwarded`, `no_identity`, `invalid_identity`, `not_found`, `method_not_allowed`, `upstream_error` or `client_closed`. |
+| `outcome` | `forwarded`, `no_identity`, `invalid_identity`, `unregistered_project`, `not_found`, `method_not_allowed`, `upstream_error` or `client_closed`. |
 | `source_ip`, `user_agent` | The connection's peer and the client's `User-Agent`. Forwarded headers are not trusted in v1. |
 
 ### Metrics
@@ -60,6 +63,9 @@ On `admin_listen`, labels from closed sets only (ARCH-OBS-2):
 - `airlock_edge_gateway_requests_total{ecosystem, outcome}`
 - `airlock_edge_gateway_request_duration_seconds{ecosystem}`
 - `airlock_edge_gateway_request_log_errors_total`
+- `airlock_edge_snapshot_polls_total{result}`: `updated`, `unchanged`, `stale` or `invalid` (refused), `error`
+- `airlock_edge_snapshot_revision`: the snapshot in use (0 for none)
+- `airlock_edge_snapshot_contact_age_seconds`: since the control plane last answered a poll (-1 for never). Alert when it grows: the edge is deciding from an old snapshot.
 - the Go runtime and process collectors.
 
 ## airlock-cp

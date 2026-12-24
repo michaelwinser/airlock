@@ -147,6 +147,7 @@ The edge runs as a sidecar to the engine, in the same pod or host. Its subsystem
 - Verifies the ed25519 signature. Rejects snapshots that are older or unsigned.
 - Renders the engine config, validates it with the engine's own `--check` or config compare, writes it atomically, and runs `proxy reload`.
 - Keeps the last good snapshot on disk, so it can start with the control plane down (NFR-2).
+- *As built in M2* (`internal/edge/snapsync`, not `sync`, which would shadow the standard library): polls every 10 s (`snapshot.interval`) with `If-None-Match`, verifies, refuses older revisions and same-revision changes, and keeps the envelope atomically at `snapshot.path`. There is nothing to render into the engine yet. Before the edge has ever had a snapshot, nothing in it applies: `requireRegisteredProject` is off by default, and no edge has been told otherwise. The gateway refuses an unregistered project with 403 `unregistered_project`, naming the project and `airlockctl project create`.
 
 **shipper**
 
@@ -523,7 +524,7 @@ audit.log(id, at, actor, action, target, before jsonb, after jsonb)
 - Catalog versions have `bigint` IDs (`catalog.versions.id`), which the ledger's compact tiers refer to.
 - `build_manifests.version_ids` is a sorted `bigint[]` for now, not the delta-encoded `bytea`; declared IDs come with M5.
 - Retention settings (`ledger.hot`, `archive`, `daily`, `builds`, `summary`) exist and are reported by `GET /v1/status`, but every one defaults to forever and nothing is pruned: the defaults in the table above take effect with the archive (M9).
-- Anomalies (`ledger.anomalies`, `GET /v1/anomalies`, `airlockctl anomaly list`): one kind so far, `new_network`. A network is a source IP's /24, or /64 for IPv6. Each project's first network is its baseline; every later new one is flagged once, from any event with a project and a source IP (metadata and failures included). Per-project advisory locks make concurrent batches agree on the baseline. Flags only: nothing is blocked, and "a build seen from many IPs" (§5) is not built yet. CI on shared cloud runners will raise many flags; tuning (allowed networks, a learning period) comes with policy.
+- Anomalies (`ledger.anomalies`, `GET /v1/anomalies`, `airlockctl anomaly list`): one kind so far, `new_network`. A network is a source IP's /24, or /64 for IPv6. Each project's first network is its baseline; every later new one is flagged once, from any event with a project and a source IP. In M2 edges ship only package downloads, so those are what can raise one; metadata requests will count once edges ship them (`usage.metadata.rollup`). Per-project advisory locks make concurrent batches agree on the baseline. Flags only: nothing is blocked, and "a build seen from many IPs" (§5) is not built yet. CI on shared cloud runners will raise many flags; tuning (allowed networks, a learning period) comes with policy.
 - The compact tiers count only events that are usage: an `artifact` with a package and version, a 2xx status, and a named project. Every event is still kept raw in `usage_events`, including anonymous and failed requests.
 - The ledger refers to identity and catalog rows by ID, with no foreign keys across modules (ARCH-MOD-3).
 - Monthly `usage_events` partitions are created by the ingest as events for a new month arrive.
