@@ -19,3 +19,4 @@ Each record states one accepted decision. They are never edited after acceptance
 | [0013](0013-mit-licence.md) | License Airlock under MIT | Accepted |
 | [0014](0014-tiered-ledger.md) | Store the ledger in tiers with retention as configuration | Accepted |
 | [0015](0015-engine-config-via-engine-cli.md) | Apply engine configuration with the engine's own CLI, shipped in the edge image | Accepted |
+| [0016](0016-build-uploads-through-the-edge.md) | Build metadata and declared lockfiles go through the edge | Accepted |

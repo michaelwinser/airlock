@@ -95,7 +95,7 @@ docs/                    PRD, DESIGN, ROADMAP, standards, adr/, engine.md, ecosy
 | ARCH-API-1 | **Spec first.** The public API is defined in `api/openapi.yaml`. Snapshots and events are defined in `api/schemas/*.json` (JSON Schema). Go types and server and client stubs are generated from them. Change the spec, regenerate, then implement. |
 | ARCH-API-2 | Generated code is committed. `make generate` reproduces it exactly, and CI fails on a diff. |
 | ARCH-API-3 | The public API is versioned by path (`/v1`). Within a version, changes are **additive only**: new optional fields, new endpoints, new enum values that clients are documented to tolerate. Removing or renaming fields, changing types or changing meaning requires `/v2`. |
-| ARCH-API-4 | Snapshots and events carry a `schema` field (`airlock.snapshot/v1`, `airlock.events/v1`). Both planes MUST accept the current version and the previous one (**N-1 skew**), from M4 onwards. |
+| ARCH-API-4 | Snapshots and events carry a `schema` field (`airlock.snapshot/v1`, `airlock.events/v1`). Both planes MUST accept the current version and the previous one (**N-1 skew**), from M4 onwards. The promise is narrow: the system is deployed as one, and adjacent versions work together only for the minutes of a rolling upgrade or a rollback, not as a supported long-term mix. `make compat` tests it against the previous milestone (ARCH-TEST-5). |
 | ARCH-API-5 | Readers of inter-plane messages MUST ignore unknown fields and tolerate unknown enum values, by degrading safely. Public API request bodies are decoded strictly: unknown fields are rejected. |
 | ARCH-API-6 | A field name, once released, is never reused with a different meaning. |
 | ARCH-API-7 | Errors are returned as RFC 9457 `application/problem+json`, with a stable machine-readable `type` per error kind. |
@@ -145,7 +145,7 @@ docs/                    PRD, DESIGN, ROADMAP, standards, adr/, engine.md, ecosy
 |---|---|
 | ARCH-SEC-1 | Authentication happens at the process edge: the gateway for package clients, the `api` module for API callers. Internal code receives an already-resolved principal. |
 | ARCH-SEC-2 | Snapshot signing keys exist only in the control plane. The data plane holds only public keys and verifies every snapshot before using it. |
-| ARCH-SEC-3 | Internal endpoints (`/_airlock/*`, the engine's `/_internal`, `/ui`, `/api`) are bound to loopback or blocked at the gateway. The gateway uses a path **allowlist** toward the engine, not a denylist. |
+| ARCH-SEC-3 | Internal endpoints (`/_airlock/*`, the engine's `/_internal`, `/ui`, `/api`) are bound to loopback or blocked at the gateway. The gateway uses a path **allowlist** toward the engine, not a denylist. The client listener also answers Airlock's own build endpoints, `/airlock/v1/*`, itself; they are never forwarded to the engine (ADR-0016). |
 | ARCH-SEC-4 | Outbound URLs come only from configuration or from validated registry data. Code MUST NOT fetch a URL supplied by a client. |
 | ARCH-SEC-5 | Every request body and upload has a maximum size. Every parser of external input (identity strings, package paths, SBOMs, lockfiles, advisories) has a fuzz test. |
 | ARCH-SEC-6 | Every control-plane mutation writes an `audit.log` row recording the actor. The audit log is separate from application logs. |
