@@ -10,6 +10,7 @@ import (
 	gen "github.com/michaelwinser/airlock/api"
 	"github.com/michaelwinser/airlock/internal/cp/identity"
 	"github.com/michaelwinser/airlock/internal/cp/ledger"
+	"github.com/michaelwinser/airlock/internal/cp/policy"
 	"github.com/michaelwinser/airlock/internal/cp/vuln"
 	"github.com/michaelwinser/airlock/internal/shared/obs"
 )
@@ -54,7 +55,9 @@ func classify(err error) (kind, string) {
 		return kindBadRequest, err.Error()
 	case errors.Is(err, identity.ErrInvalid):
 		return kindBadRequest, err.Error()
-	case errors.Is(err, identity.ErrNotFound):
+	case errors.Is(err, policy.ErrInvalid):
+		return kindBadRequest, err.Error()
+	case errors.Is(err, identity.ErrNotFound), errors.Is(err, policy.ErrNotFound):
 		return kindNotFound, err.Error()
 	case errors.Is(err, identity.ErrExists):
 		return kindConflict, err.Error()
@@ -81,10 +84,15 @@ func (p problems) write(w http.ResponseWriter, r *http.Request, err error) {
 		p.log.ErrorContext(r.Context(), "api request failed", "method", r.Method, "path", r.URL.Path, obs.KeyErr, err)
 		detail = "the control plane logged the error"
 	}
+	var invalid *policy.InvalidError
+	if errors.As(err, &invalid) {
+		p.send(w, k, "the policy has "+plural(len(invalid.Problems), "problem"), invalid.Problems...)
+		return
+	}
 	p.send(w, k, detail)
 }
 
-func (p problems) send(w http.ResponseWriter, k kind, detail string) {
+func (p problems) send(w http.ResponseWriter, k kind, detail string, each ...string) {
 	if k == kindUnauthorized {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="airlock"`)
 	}
@@ -93,6 +101,9 @@ func (p problems) send(w http.ResponseWriter, k kind, detail string) {
 	body := gen.Problem{Type: ProblemBase + k.slug, Title: k.title, Status: k.status}
 	if detail != "" {
 		body.Detail = &detail
+	}
+	if len(each) > 0 {
+		body.Errors = &each
 	}
 	_ = json.NewEncoder(w).Encode(body) // The status is sent; a failed body write has no remedy.
 }

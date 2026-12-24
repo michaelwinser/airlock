@@ -1,5 +1,5 @@
 // Package store implements policy.Service on PostgreSQL, in the policy
-// schema (migration 0008).
+// schema (migrations 0008 and 0013).
 package store
 
 import (
@@ -19,6 +19,7 @@ import (
 	"github.com/michaelwinser/airlock/internal/cp/policy"
 	"github.com/michaelwinser/airlock/internal/cp/policy/store/query"
 	"github.com/michaelwinser/airlock/internal/shared/clock"
+	"github.com/michaelwinser/airlock/internal/shared/id"
 	"github.com/michaelwinser/airlock/internal/shared/snapshot"
 )
 
@@ -27,14 +28,15 @@ type Store struct {
 	pool     *pgxpool.Pool
 	clk      clock.Clock
 	identity identity.Service
+	ids      id.Generator
 	key      ed25519.PrivateKey
 }
 
 var _ policy.Service = (*Store)(nil)
 
 // New returns a Store that signs snapshots with key.
-func New(pool *pgxpool.Pool, clk clock.Clock, ids identity.Service, key ed25519.PrivateKey) *Store {
-	return &Store{pool: pool, clk: clk, identity: ids, key: key}
+func New(pool *pgxpool.Pool, clk clock.Clock, idents identity.Service, ids id.Generator, key ed25519.PrivateKey) *Store {
+	return &Store{pool: pool, clk: clk, identity: idents, ids: ids, key: key}
 }
 
 // Snapshot implements policy.Service. Edges poll it, so the common case,

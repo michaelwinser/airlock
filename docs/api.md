@@ -31,6 +31,19 @@ the one setting is `identity.require_registered_project` (DESIGN §5): edges
 refuse identities whose project is not registered. Edges apply it from the
 next snapshot, within 60 s.
 
+## Policies
+
+`PUT /v1/policies/{name}` applies a policy document (DESIGN §7.4): the body
+is `{"source": "<YAML>"}`. The control plane compiles it and puts it in
+force as that policy's next revision, audited as `policy.apply`; applying
+the source already in force changes nothing and answers `changed: false`.
+A document that does not compile is refused with `bad-request`, and
+`errors` lists every problem, each naming its rule. `GET /v1/policies`
+lists the policies in force, `GET /v1/policies/{name}` returns one with
+its source as applied, and `DELETE /v1/policies/{name}` takes one out of
+force (`policy.delete`); every revision is kept. Every policy in force
+applies: their rules are combined.
+
 ## Ledger
 
 - `GET /v1/packages/{purl}/users`: the projects that fetched a package, one
@@ -157,7 +170,8 @@ outside `/v1/dataplane`, or the admin token on it.
 400. The request does not match the API: a malformed parameter or body,
 an unknown field in a JSON body (bodies are decoded strictly, ARCH-API-5),
 or a value the control plane rejects, such as an invalid project path. The
-detail names the problem.
+detail names the problem; when there are several, as in a policy document,
+`errors` lists each one.
 
 ### unavailable
 

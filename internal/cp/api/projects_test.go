@@ -127,16 +127,23 @@ func TestStrictBodies(t *testing.T) {
 		t.Fatal(err)
 	}
 	var spec struct {
-		Paths map[string]map[string]struct {
-			RequestBody any `yaml:"requestBody"`
-		} `yaml:"paths"`
+		Paths map[string]map[string]yaml.Node `yaml:"paths"` // methods, and path-level parameters
 	}
 	if err := yaml.Unmarshal(raw, &spec); err != nil {
 		t.Fatal(err)
 	}
 	h := handlerWith(&identitytest.Fake{Now: t0})
 	for path, ops := range spec.Paths {
-		for method, op := range ops {
+		for method, node := range ops {
+			var op struct {
+				RequestBody any `yaml:"requestBody"`
+			}
+			if method == "parameters" {
+				continue
+			}
+			if err := node.Decode(&op); err != nil {
+				t.Fatal(err)
+			}
 			if op.RequestBody == nil || api.LenientBody(strings.ToUpper(method)+" "+path) {
 				continue
 			}

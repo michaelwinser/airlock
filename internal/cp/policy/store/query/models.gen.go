@@ -8,6 +8,16 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type PolicyPolicy struct {
+	Name      string
+	Revision  int64
+	Source    pgtype.Text
+	FailMode  pgtype.Text
+	Rules     []byte
+	AppliedBy string
+	AppliedAt pgtype.Timestamptz
+}
+
 type PolicySnapshot struct {
 	Revision int64
 	IssuedAt pgtype.Timestamptz

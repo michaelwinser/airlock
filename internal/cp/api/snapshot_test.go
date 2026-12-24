@@ -1,7 +1,6 @@
 package api_test
 
 import (
-	"context"
 	"io"
 	"log/slog"
 	"net/http"
@@ -11,12 +10,9 @@ import (
 	"github.com/michaelwinser/airlock/internal/cp/api"
 	"github.com/michaelwinser/airlock/internal/cp/identity/identitytest"
 	"github.com/michaelwinser/airlock/internal/cp/policy"
+	"github.com/michaelwinser/airlock/internal/cp/policy/policytest"
 	"github.com/michaelwinser/airlock/internal/shared/secret"
 )
-
-type fakePolicy struct{ signed policy.Signed }
-
-func (f fakePolicy) Snapshot(context.Context) (policy.Signed, error) { return f.signed, nil }
 
 func TestGetSnapshot(t *testing.T) {
 	t.Parallel()
@@ -29,7 +25,7 @@ func TestGetSnapshot(t *testing.T) {
 	envelope := []byte(`{"snapshot":{"revision":  12},"key_id":"k","signature":"ed25519:s"}`)
 	h := api.Handler(api.Options{
 		Version: "v-test", AdminToken: secret.New(token), Database: fakeDB{version: 8}, Identity: ids,
-		Policy: fakePolicy{policy.Signed{Revision: 12, Envelope: envelope}},
+		Policy: &policytest.Fake{Signed: policy.Signed{Revision: 12, Envelope: envelope}},
 		Log:    slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	get := func(bearer, inm string) *httptest.ResponseRecorder {

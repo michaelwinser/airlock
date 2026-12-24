@@ -1,0 +1,34 @@
+# Starter policy (DESIGN §7.4). Not applied by default: apply it with
+#   airlockctl policy apply deploy/examples/policy/starter.yaml
+# and see what it would refuse first with
+#   airlockctl policy dry-run deploy/examples/policy/starter.yaml
+apiVersion: airlock/v1
+kind: Policy
+metadata:
+  name: starter
+spec:
+  # What admission does with a version the control plane has not decided
+  # yet, while the edge cannot reach it: closed refuses, open admits.
+  failMode: closed
+  rules:
+    # Known malicious packages (OSV MAL- advisories), refused everywhere,
+    # including copies already cached.
+    - name: deny-malware
+      when: 'advisories.exists(a, a.id.startsWith("MAL-") && !a.withdrawn)'
+      effect: deny
+      mode: enforce
+
+    # Versions with a critical advisory. Monitor only: recorded as a shadow
+    # decision (airlockctl why) without refusing anything.
+    - name: deny-critical
+      when: 'advisories.exists(a, a.severity == "critical")'
+      effect: deny
+      mode: monitor
+
+    # New versions are hidden for 72 hours, giving the community time to
+    # find malicious releases. Applied by the engine's cooldown.
+    - name: cooldown
+      when: '!pkg.firstParty'
+      effect: require
+      require: { age: 72h }
+      mode: enforce

@@ -1,0 +1,216 @@
+// Package rules is the policy rule language both planes evaluate (DESIGN
+// §7.2, §7.4, ADR-0005): CEL expressions over a declared set of facts
+// about one package version. The control plane compiles rules when a
+// policy is applied and evaluates them for every catalog version; the
+// edge compiles the same source from its snapshot and evaluates it at
+// admission, for versions the control plane has not decided yet.
+//
+// Rules are type-checked against Facts, so a misspelled field or a type
+// error is refused when the policy is applied rather than found when a
+// package is fetched. Evaluation has a cost limit, so no rule can stall a
+// request.
+package rules
+
+import (
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"cel.dev/cel-go/cel"
+	"cel.dev/cel-go/common/types"
+	"cel.dev/cel-go/ext"
+)
+
+// Effects, modes and stages a rule can have.
+const (
+	EffectDeny    = "deny"
+	EffectRequire = "require"
+
+	ModeEnforce = "enforce"
+	ModeMonitor = "monitor"
+
+	StageAdmission  = "admission"  // at the edge, when a version is first fetched
+	StageContinuous = "continuous" // in the control plane, whenever facts change
+)
+
+// Package is what a rule knows about a package (pkg).
+type Package struct {
+	PURL       string `cel:"purl"` // versionless package URL
+	Ecosystem  string `cel:"ecosystem"`
+	Name       string `cel:"name"`
+	FirstParty bool   `cel:"firstParty"`
+}
+
+// Version is what a rule knows about the version (version).
+type Version struct {
+	Version string `cel:"version"`
+	PURL    string `cel:"purl"`
+}
+
+// Advisory is one advisory that affects the version (advisories).
+type Advisory struct {
+	ID        string   `cel:"id"`
+	Aliases   []string `cel:"aliases"`
+	Severity  string   `cel:"severity"` // critical, high, medium, low or unknown
+	CVSS      float64  `cel:"cvss"`     // highest base score; 0 if none is given
+	Withdrawn bool     `cel:"withdrawn"`
+}
+
+// Facts are everything a rule can test.
+type Facts struct {
+	Package    Package
+	Version    Version
+	Advisories []Advisory
+	Now        time.Time
+}
+
+// costLimit bounds one evaluation. A rule over a few hundred advisories
+// stays far below it.
+const costLimit = 100_000
+
+// environment is the CEL environment rules compile in, built once.
+var environment = sync.OnceValues(func() (*cel.Env, error) {
+	return cel.NewEnv(
+		ext.NativeTypes(reflect.TypeFor[Package](), reflect.TypeFor[Version](), reflect.TypeFor[Advisory](), ext.ParseStructTags(true)),
+		cel.Variable("pkg", cel.ObjectType("rules.Package")),
+		cel.Variable("version", cel.ObjectType("rules.Version")),
+		cel.Variable("advisories", cel.ListType(cel.ObjectType("rules.Advisory"))),
+		cel.Variable("now", cel.TimestampType),
+		ext.Strings(),
+	)
+})
+
+// Rule is a rule as policies and snapshots carry it.
+type Rule struct {
+	ID     string   `json:"id"` // policy name, "/", rule name
+	When   string   `json:"when"`
+	Effect string   `json:"effect"`
+	Mode   string   `json:"mode"`
+	Stages []string `json:"stages"`
+	// Age is a require rule's minimum age (cooldown); zero for a deny.
+	Age Duration `json:"age,omitempty"`
+}
+
+// In reports whether the rule applies at stage.
+func (r Rule) In(stage string) bool { return slices.Contains(r.Stages, stage) }
+
+// Compiled is a rule ready to evaluate.
+type Compiled struct {
+	Rule
+	prg cel.Program
+}
+
+// ErrRule marks a rule that does not compile or does not evaluate.
+var ErrRule = errors.New("rule")
+
+// Compile type-checks a rule. An empty When is true.
+func Compile(r Rule) (*Compiled, error) {
+	src := r.When
+	if strings.TrimSpace(src) == "" {
+		src = "true"
+	}
+	env, err := environment()
+	if err != nil {
+		return nil, fmt.Errorf("%w environment: %w", ErrRule, err)
+	}
+	ast, iss := env.Compile(src)
+	if iss.Err() != nil {
+		return nil, fmt.Errorf("%w %s: %w", ErrRule, r.ID, iss.Err())
+	}
+	if ast.OutputType() != types.BoolType {
+		return nil, fmt.Errorf("%w %s: when is %s, not bool", ErrRule, r.ID, ast.OutputType())
+	}
+	prg, err := env.Program(ast, cel.CostLimit(costLimit), cel.EvalOptions(cel.OptPartialEval))
+	if err != nil {
+		return nil, fmt.Errorf("%w %s: %w", ErrRule, r.ID, err)
+	}
+	return &Compiled{Rule: r, prg: prg}, nil
+}
+
+// Match evaluates the rule against facts.
+func (c *Compiled) Match(f Facts) (bool, error) {
+	advisories := f.Advisories
+	if advisories == nil {
+		advisories = []Advisory{}
+	}
+	out, _, err := c.prg.Eval(map[string]any{
+		"pkg": f.Package, "version": f.Version, "advisories": advisories, "now": f.Now,
+	})
+	if err != nil {
+		return false, fmt.Errorf("%w %s: %w", ErrRule, c.ID, err)
+	}
+	b, ok := out.Value().(bool)
+	if !ok {
+		return false, fmt.Errorf("%w %s: evaluated to %v, not bool", ErrRule, c.ID, out)
+	}
+	return b, nil
+}
+
+// ForEcosystem evaluates a rule that may depend only on pkg.ecosystem,
+// as a cooldown (age) rule must, since the engine applies cooldown per
+// ecosystem. pkg.firstParty is false: there are no first-party packages
+// until M8, which will render cooldown per namespace. It returns an error
+// if the outcome depends on any other fact.
+func (c *Compiled) ForEcosystem(ecosystem string) (bool, error) {
+	vars, err := cel.PartialVars(
+		map[string]any{"pkg": Package{Ecosystem: ecosystem}},
+		cel.AttributePattern("pkg").QualString("purl"),
+		cel.AttributePattern("pkg").QualString("name"),
+		cel.AttributePattern("version"),
+		cel.AttributePattern("advisories"),
+		cel.AttributePattern("now"),
+	)
+	if err != nil {
+		return false, fmt.Errorf("%w %s: %w", ErrRule, c.ID, err)
+	}
+	out, _, err := c.prg.Eval(vars)
+	if err != nil {
+		return false, fmt.Errorf("%w %s: %w", ErrRule, c.ID, err)
+	}
+	if types.IsUnknown(out) {
+		return false, fmt.Errorf("%w %s: an age rule's when may test only pkg.ecosystem, since cooldown applies per ecosystem", ErrRule, c.ID)
+	}
+	b, ok := out.Value().(bool)
+	if !ok {
+		return false, fmt.Errorf("%w %s: evaluated to %v, not bool", ErrRule, c.ID, out)
+	}
+	return b, nil
+}
+
+// Duration is a time.Duration that encodes as Go duration text ("72h").
+type Duration time.Duration
+
+// MarshalText implements encoding.TextMarshaler.
+func (d Duration) MarshalText() ([]byte, error) { return []byte(time.Duration(d).String()), nil }
+
+// UnmarshalText implements encoding.TextUnmarshaler. It accepts Go
+// durations and whole days ("3d").
+func (d *Duration) UnmarshalText(b []byte) error {
+	v, err := ParseDuration(string(b))
+	if err != nil {
+		return err
+	}
+	*d = Duration(v)
+	return nil
+}
+
+// ParseDuration parses a Go duration, or a whole number of days such as
+// "3d".
+func ParseDuration(s string) (time.Duration, error) {
+	if days, ok := strings.CutSuffix(s, "d"); ok {
+		var n int
+		if _, err := fmt.Sscanf(days, "%d", &n); err != nil || fmt.Sprint(n) != days || n < 0 {
+			return 0, fmt.Errorf("duration %q: want a number of days such as 3d, or a duration such as 72h", s)
+		}
+		return time.Duration(n) * 24 * time.Hour, nil
+	}
+	v, err := time.ParseDuration(s)
+	if err != nil || v < 0 {
+		return 0, fmt.Errorf("duration %q: want a number of days such as 3d, or a duration such as 72h", s)
+	}
+	return v, nil
+}
