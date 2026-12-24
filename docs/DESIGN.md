@@ -427,6 +427,64 @@ Rules use **CEL** (`github.com/google/cel-go`):
   - Everything else is enforced by admission and the gateway.
 - **Dry run:** `POST /v1/policies:dryRun` recomputes shadow decisions for all known versions under the candidate policy and returns a diff: newly denied or pending versions, plus the projects that used them in the last N days.
 
+### 7.4 Policy v1 in M4 (the plan, corrected as it is built)
+
+M4 builds the synchronous part of the model above. This section is the plan; it is corrected where the build differs. What M4 leaves for later is listed at the end.
+
+**Documents.** `PUT /v1/policies/{name}` takes the YAML source (`{"source": "…"}`), compiles it and keeps the source as written, with a revision per change; `DELETE` removes one. Every applied document is in force: their rules are combined, and the fail mode is `closed` if any document says so. A document that does not compile is refused with each error and its rule. M4 accepts:
+
+| Field | M4 |
+|---|---|
+| `apiVersion`, `kind`, `metadata.name` | `airlock/v1`, `Policy`, the name in the URL |
+| `spec.scope` | `{org: …}` only; `projects` is refused until M11 (ADR-0012) |
+| `spec.failMode` | `closed` (default) or `open` |
+| `rules[].effect` | `deny`, or `require` with `age` only; other requirements are refused until M6 |
+| `rules[].mode` | `enforce` or `monitor`; **omitted means `monitor`** (ARCH-POL-3) |
+| `rules[].stage` | `admission`, `continuous`; omitted means both |
+
+**Facts** (the CEL environment, `internal/shared/rules`, the same in both planes):
+
+| Fact | Type | Notes |
+|---|---|---|
+| `pkg.purl`, `pkg.ecosystem`, `pkg.name` | string | Versionless package URL, its type (`npm`, `pypi`, `golang`, `cargo`, `gem`), and name |
+| `pkg.firstParty` | bool | Always false until M8 |
+| `version.version`, `version.purl` | string | |
+| `advisories` | list | Each `{id, aliases, severity, cvss, withdrawn}`; `severity` is `critical`, `high`, `medium`, `low` or `unknown`, as in M3 reports. The open findings' advisories for the version, all members of a group |
+| `now` | timestamp | |
+
+There is no `principal` until project-scoped rules (M11): admission has no client identity (§6.2).
+
+**Decisions.** The policy module computes a decision for every catalog version: on a policy change (all versions), on a finding change and on a new catalog version (those versions). A decision is `allowed` or `denied`, plus a shadow state from monitor rules (§7.3), and lists the rules that matched with their evidence (advisory IDs). Every change of state or shadow state is a `decision_events` row with its cause (ARCH-POL-2). Decision IDs are `d_` and a ULID. `pending` arrives with requirements in M6.
+
+**Cooldown.** `require: {age: …}` rules are rendered as engine cooldown, not as decisions: a rule's `when` may use only `pkg.ecosystem` (checked by partial evaluation at compile time), so it renders as a per-ecosystem cooldown; several rules for one ecosystem take the longest age. A monitor age rule is not rendered and appears in `airlockctl why` only.
+
+**Snapshot v2** (`airlock.snapshot/v2`): v1's content plus
+
+```json
+{ "policy": { "fail_mode": "closed",
+              "rules": [{"id": "org-default/deny-malware", "when": "…", "effect": "deny",
+                         "mode": "enforce", "stages": ["admission", "continuous"]}] },
+  "decisions": { "denied": [{"purl": "pkg:npm/x@1.2.3", "id": "d_…", "reason": "…"}],
+                 "allowed": ["pkg:npm/x@1.2.2"] },
+  "cooldown": { "ecosystems": {"npm": "72h"} },
+  "advisories": { "pkg:npm/x": [{"id": "MAL-…", "aliases": [], "severity": "critical", "cvss": null,
+                                 "versions": [], "ranges": [[{"introduced": "0"}]]}] } }
+```
+
+- The edge asks for v2 with `GET /v1/dataplane/snapshot?schema=airlock.snapshot/v2`. A control plane from before M4 ignores the parameter and serves v1; an edge from before M4 does not send it and gets v1. Both forms share one revision sequence, so a revision means the same state either way (N-1 skew, ARCH-API-4). An edge holding v1 enforces no policy, and says so in its log and metrics.
+- `advisories` holds every advisory that is not withdrawn for the five ecosystems, with only the affected ranges of each package, so admission can match a version never seen before, including a new malicious package (`MAL-`). That is about 280,000 entries, nearly all `MAL-` (measured 2026-12-24); the snapshot is compiled again only when an input changes, not on each poll, and is served gzip-compressed. Delta snapshots remain the next step if its size or churn becomes a problem (§8.2).
+- `decisions.allowed` lets admission tell a version the control plane already allowed from one it has never seen, which matters only while the control plane is unreachable.
+
+**Enforcement at the edge** (ADR-0015): the edge renders the denylist from `decisions.denied` (reason: the rule, the advisory, the decision ID and `airlockctl why`), cooldown from `cooldown`, and its own scanner registration; validates, writes, reloads and checks the engine's entry counts. Then:
+
+- **Cached and new downloads of a denied version** are refused by the engine with 403 and the reason. npm, PyPI and Cargo metadata hide it, so resolvers pick the previous version; Go and RubyGems still list it and the download is refused (U6, `docs/ecosystems.md`).
+- **Admission** (`POST /_airlock/admission`, on its own internal listener) answers the engine's scanner contract for every cache miss: a denied decision denies; an allowed decision allows; otherwise the admission-stage rules run against the snapshot's facts. An enforce deny denies. Otherwise, if the last successful snapshot poll is older than `snapshot.stale_after` (default 60 s) and the fail mode is `closed`, it denies with "control plane unreachable"; `open` allows and logs a warning on every use (ARCH-FAIL-2). Otherwise it allows. Every verdict on a version without a decision is sent as an `admission.notice` event, so the control plane records the decision.
+- **Without any policy applied** there are no rules, no denied versions and no cooldown, and admission allows: Airlock behaves exactly as before M4. The starter rules (`deploy/examples/policy/starter.yaml`: deny `MAL-`, enforce; deny critical, monitor; 72 h cooldown, enforce) are an example to apply, not a default.
+
+**CLI and API.** `airlockctl policy apply|get|list|delete|diff|dry-run`, `decision show <id>` and `why <purl@version>`. `why` reconstructs a refusal (ARCH-POL-4): the decision and its history, the rules that matched in each mode, their evidence, the snapshot revision that first carried the decision, and any cooldown that applies. `POST /v1/policies:dryRun` takes a candidate document and returns, for every catalog version whose state or shadow state would change, the before and after, and the projects that used it in the last 30 days.
+
+**Left for later:** `pending`, approvals, waivers and the other requirements (M6); per-project rules (M11); `published_at` facts (the catalog does not record publish times yet); pinned digests; `decision.revoked` webhooks listing the projects that used a revoked version.
+
 ---
 
 ## 8. Interfaces
