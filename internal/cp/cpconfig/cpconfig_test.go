@@ -36,16 +36,37 @@ func TestLoad(t *testing.T) {
 	}
 }
 
+func TestVulnEcosystems(t *testing.T) {
+	t.Parallel()
+	c := cpconfig.Default()
+	if len(c.Vuln.Ecosystems) != 5 || !c.Vuln.Enabled {
+		t.Errorf("defaults %+v", c.Vuln)
+	}
+	c.Vuln.Ecosystems = []string{"npm", "Maven"}
+	c.Vuln.SyncInterval = 0
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), `"Maven" is not one of`) {
+		t.Errorf("unknown ecosystem: %v", err)
+	}
+	c.Vuln.Enabled = false
+	if err := c.Validate(); err != nil && strings.Contains(err.Error(), "vuln.") {
+		t.Errorf("disabled vuln still validated: %v", err)
+	}
+}
+
 func TestValidateReportsEverything(t *testing.T) {
 	t.Parallel()
 	_, err := cpconfig.Load("", env(map[string]string{
 		"AIRLOCK_LISTEN": "nope", "AIRLOCK_AUTH_ADMIN_TOKEN": "short", "AIRLOCK_DATABASE_MAX_CONNS": "-1",
 		"AIRLOCK_TLS_CERT_FILE": "c", "AIRLOCK_LEDGER_HOT": "-1h",
+		"AIRLOCK_JOBS_WORKERS": "0", "AIRLOCK_VULN_OSV_URL": "osv.dev", "AIRLOCK_VULN_SYNC_INTERVAL": "1s",
 	}))
 	if err == nil {
 		t.Fatal("invalid config accepted")
 	}
-	for _, want := range []string{"listen", "tls.cert_file and tls.key_file", "database.url is required", "max_conns", "admin_token must be at least 32 characters (it has 5)", "ledger.hot is negative", "snapshot.signing_key_file is required"} {
+	for _, want := range []string{
+		"listen", "tls.cert_file and tls.key_file", "database.url is required", "max_conns", "admin_token must be at least 32 characters (it has 5)", "ledger.hot is negative", "snapshot.signing_key_file is required",
+		"jobs.workers 0", "vuln.osv_url", "vuln.sync_interval 1s",
+	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not mention %q", err, want)
 		}

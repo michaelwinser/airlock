@@ -86,12 +86,24 @@ On `admin_listen`, labels from closed sets only (ARCH-OBS-2):
 | `ledger.summary` | `0` (forever) | How long the usage summary ("who used X") is kept. |
 | `jobs.workers` | `2` | Background jobs (DESIGN §4.3) this replica runs at once, 1 to 64. Every replica runs jobs; one at a time runs the schedules. |
 | `jobs.poll_interval` | `1s` | How often idle workers and the scheduler look for work, 100ms to 1m. |
+| `vuln.enabled` | `true` | Sync vulnerability advisories from OSV (DESIGN §6.8). Off, nothing is fetched and status shows no feeds. |
+| `vuln.osv_url` | `https://osv-vulnerabilities.storage.googleapis.com` | Base URL of OSV's data export, or a mirror of it with the same layout (`<ecosystem>/all.zip`, `modified_id.csv`, `<ID>.json`). The fixtures stack points it at `test/fixtureregistry`. |
+| `vuln.ecosystems` | `[Go, crates.io, PyPI, RubyGems, npm]` | OSV ecosystems to sync, by OSV's names. YAML only. |
+| `vuln.sync_interval` | `15m` | How often to read what changed, 5s to 24h. The fixtures stack uses `10s`. |
 | `auth.admin_token` | none (required) | Bearer token with every permission, at least 32 characters. Until roles and per-user tokens arrive it is the only API credential. Set it with `AIRLOCK_AUTH_ADMIN_TOKEN`. Never logged. |
 
 The `ledger.*` settings are recorded and shown by `airlockctl status`, but
 nothing is pruned until the archive ships (M9, DESIGN §9.1). Until then
 every tier keeps everything, whatever they say. Durations take `s`, `m`,
 `h` or `d`.
+
+The first sync of each ecosystem downloads OSV's whole export for it;
+later syncs read only what changed. With the five day-one ecosystems
+that is about 290 MB of downloads (npm's is 230 MB), about 280,000
+advisories and 560 MB in PostgreSQL, and took 45 seconds on a laptop
+(December 2026). Downloads are staged in the system temporary directory.
+Changing `vuln.osv_url` does not start the feeds over: they continue
+from where they were.
 
 At startup airlock-cp connects (10 s timeout), applies any migrations not
 yet applied (under an advisory lock, so replicas take turns) and only then

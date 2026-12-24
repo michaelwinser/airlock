@@ -37,9 +37,16 @@ func run(listen, baseURL string, logger *slog.Logger) error {
 	if err != nil {
 		return err //nolint:wrapcheck // already wrapped with context by New.
 	}
+	osv, err := fixtureregistry.NewOSV(time.Now)
+	if err != nil {
+		return err //nolint:wrapcheck // already wrapped with context by NewOSV.
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/osv/", osv)
+	mux.Handle("/", srv)
 	httpSrv := &http.Server{
 		Addr:              listen,
-		Handler:           logRequests(logger, srv),
+		Handler:           logRequests(logger, mux),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      30 * time.Second,

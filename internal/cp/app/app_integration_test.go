@@ -29,6 +29,8 @@ const token = "0123456789abcdef0123456789abcdef"
 func TestRun(t *testing.T) {
 	_, dbURL := pgtest.Empty(t)
 	cfg := cpconfig.Default()
+	cfg.Vuln.Enabled = false // No network in tests (ARCH-TEST-2).
+
 	cfg.Listen = "127.0.0.1:0"
 	cfg.TLS.Disabled = true
 	cfg.Database.URL = dbURL

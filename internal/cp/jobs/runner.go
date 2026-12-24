@@ -255,7 +255,7 @@ func (r *Runner) schedule(ctx context.Context, tx pgx.Tx, periodic []string) err
 	q := query.New(tx)
 	now := r.opts.Clock.Now().UTC()
 	for _, n := range periodic {
-		if err := q.EnsureSchedule(ctx, query.EnsureScheduleParams{Name: n, NextAt: ts(now)}); err != nil {
+		if err := q.EnsureSchedule(ctx, query.EnsureScheduleParams{Name: n, NextAt: ts(now), Latest: ts(now.Add(r.kinds[n].Every))}); err != nil {
 			return fmt.Errorf("schedule %s: %w", n, err)
 		}
 	}

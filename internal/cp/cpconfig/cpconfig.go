@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"time"
 
+	"github.com/michaelwinser/airlock/internal/cp/vuln"
 	"github.com/michaelwinser/airlock/internal/shared/config"
 	"github.com/michaelwinser/airlock/internal/shared/secret"
 )
@@ -23,6 +25,29 @@ type Config struct {
 	Ledger   Ledger   `yaml:"ledger"`
 	Snapshot Snapshot `yaml:"snapshot"`
 	Jobs     Jobs     `yaml:"jobs"`
+	Vuln     Vuln     `yaml:"vuln"`
+}
+
+// Vuln configures vulnerability data (DESIGN §6.8).
+type Vuln struct {
+	// Enabled syncs advisories from OSV. Off, nothing is fetched and no
+	// findings are made.
+	Enabled bool `yaml:"enabled"`
+	// OSVURL is the base URL of OSV's data export.
+	OSVURL string `yaml:"osv_url"`
+	// Ecosystems are the OSV ecosystems to sync, by OSV's names.
+	Ecosystems []string `yaml:"ecosystems"`
+	// SyncInterval is how often to read what changed.
+	SyncInterval config.Duration `yaml:"sync_interval"`
+}
+
+// osvEcosystems returns the OSV names of the day-one ecosystems.
+func osvEcosystems() []string {
+	out := make([]string, len(vuln.Ecosystems))
+	for i, e := range vuln.Ecosystems {
+		out[i] = e.OSV
+	}
+	return out
 }
 
 // Jobs configures the background job workers (DESIGN §4.3).
@@ -89,7 +114,13 @@ const minTokenLen = 32
 // Default returns the defaults. There is no default database URL or admin
 // token: both must be configured.
 func Default() Config {
-	return Config{Listen: ":8444", Jobs: Jobs{Workers: 2, PollInterval: config.Duration(time.Second)}}
+	return Config{
+		Listen: ":8444", Jobs: Jobs{Workers: 2, PollInterval: config.Duration(time.Second)},
+		Vuln: Vuln{
+			Enabled: true, OSVURL: "https://osv-vulnerabilities.storage.googleapis.com",
+			Ecosystems: osvEcosystems(), SyncInterval: config.Duration(15 * time.Minute),
+		},
+	}
 }
 
 // Load reads the defaults, then the file at path (if any), then the
@@ -138,6 +169,7 @@ func (c Config) Validate() error {
 	if d := time.Duration(c.Jobs.PollInterval); d < 100*time.Millisecond || d > time.Minute {
 		bad("jobs.poll_interval %s is out of range (100ms to 1m)", d)
 	}
+	errs = append(errs, c.Vuln.validate()...)
 	if n := len(c.Auth.AdminToken.Reveal()); n < minTokenLen {
 		bad("auth.admin_token must be at least %d characters (it has %d)", minTokenLen, n)
 	}
@@ -145,4 +177,26 @@ func (c Config) Validate() error {
 		return fmt.Errorf("invalid control plane config: %w", errors.Join(errs...))
 	}
 	return nil
+}
+
+func (v Vuln) validate() []error {
+	if !v.Enabled {
+		return nil
+	}
+	var errs []error
+	if u, err := url.Parse(v.OSVURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		errs = append(errs, fmt.Errorf("vuln.osv_url %q is not an http(s) URL", v.OSVURL))
+	}
+	if len(v.Ecosystems) == 0 {
+		errs = append(errs, errors.New("vuln.ecosystems is empty (set vuln.enabled: false to sync nothing)"))
+	}
+	for _, e := range v.Ecosystems {
+		if _, ok := vuln.EcosystemByOSV(e); !ok {
+			errs = append(errs, fmt.Errorf("vuln.ecosystems: %q is not one of %v", e, osvEcosystems()))
+		}
+	}
+	if d := time.Duration(v.SyncInterval); d < 5*time.Second || d > 24*time.Hour {
+		errs = append(errs, fmt.Errorf("vuln.sync_interval %s is out of range (5s to 24h)", d))
+	}
+	return errs
 }

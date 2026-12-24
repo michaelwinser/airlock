@@ -101,12 +101,16 @@ func TestStatusDetail(t *testing.T) {
 		_, _ = io.WriteString(w, `{"version":"v1","database":{"ok":true,"schema_version":5},
 			"ledger":{"retention":{"hot_days":90,"archive_days":0,"daily_days":0,"builds_days":0,"summary_days":0}},
 			"jobs":[{"kind":"vuln.sync","queued":1,"dead":2},{"kind":"vuln.match","queued":3,"dead":0}],
+			"vuln":{"advisories":12,"feeds":[{"ecosystem":"npm","synced_at":"2026-12-23T12:00:00Z"},{"ecosystem":"PyPI","last_error":"osv: GET …: 503"}]},
 			"edges":[{"name":"edge-us-1","last_seen_at":"2026-12-23T12:00:00Z"},{"name":"edge-eu-1"}]}`)
 	}))
 	t.Cleanup(srv.Close)
 	got := airlockctl(t, map[string]string{"AIRLOCK_SERVER": srv.URL, "AIRLOCK_TOKEN": testToken}, "status")
 	want := "Retention      hot 90d, archive forever, daily forever, builds forever, summary forever (nothing is pruned before the archive, M9)\n" +
 		"Jobs           4 queued, 2 failed (vuln.sync 2; see the control plane's log)\n" +
+		"Advisories     12 from OSV\n" +
+		"               npm synced 2026-12-23T12:00:00Z\n" +
+		"               PyPI not synced yet; last attempt FAILED: osv: GET …: 503\n" +
 		"Edges          edge-us-1, last delivered 2026-12-23T12:00:00Z\n" +
 		"               edge-eu-1, never delivered events\n"
 	if got.code != 0 || !strings.HasSuffix(got.stdout, want) {

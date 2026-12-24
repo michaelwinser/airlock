@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/michaelwinser/airlock/internal/cp/jobs"
 	"github.com/michaelwinser/airlock/internal/cp/ledger"
 	"github.com/michaelwinser/airlock/internal/cp/policy"
+	"github.com/michaelwinser/airlock/internal/cp/vuln"
 	"github.com/michaelwinser/airlock/internal/shared/obs"
 	"github.com/michaelwinser/airlock/internal/shared/secret"
 )
@@ -39,6 +41,15 @@ type Options struct {
 	Retention gen.Retention
 	// Jobs counts background jobs for the status endpoint; nil omits them.
 	Jobs JobCounter
+	// Vuln reports the advisory feeds for the status endpoint; nil (vuln
+	// disabled) omits them.
+	Vuln VulnFeeds
+}
+
+// VulnFeeds is what the status endpoint asks of the vuln module: every
+// configured feed, synced or not, and how many advisories are stored.
+type VulnFeeds interface {
+	Feeds(ctx context.Context) ([]vuln.Feed, int64, error)
 }
 
 // JobCounter is what the status endpoint asks of the jobs queue.
@@ -58,6 +69,7 @@ type server struct {
 	anomalies *prometheus.CounterVec
 	retention gen.Retention
 	jobs      JobCounter
+	vuln      VulnFeeds
 }
 
 var _ gen.StrictServerInterface = (*server)(nil)
@@ -65,7 +77,7 @@ var _ gen.StrictServerInterface = (*server)(nil)
 // Handler returns the /v1 API, authenticated.
 func Handler(opts Options) http.Handler {
 	p := problems{log: opts.Log}
-	s := &server{version: opts.Version, db: opts.Database, identity: opts.Identity, ledger: opts.Ledger, policy: opts.Policy, log: opts.Log, retention: opts.Retention, jobs: opts.Jobs}
+	s := &server{version: opts.Version, db: opts.Database, identity: opts.Identity, ledger: opts.Ledger, policy: opts.Policy, log: opts.Log, retention: opts.Retention, jobs: opts.Jobs, vuln: opts.Vuln}
 	s.events = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "airlock_cp_events_total",
 		Help: "Usage events received from edges, by what became of them: accepted, duplicate or rejected.",
@@ -123,6 +135,7 @@ func (s *server) GetStatus(ctx context.Context, _ gen.GetStatusRequestObject) (g
 		return out, nil
 	}
 	out.Jobs = s.statusJobs(ctx)
+	out.Vuln = s.statusVuln(ctx)
 	edges, err := s.identity.Edges(ctx, "", statusEdges)
 	if err != nil {
 		s.log.WarnContext(ctx, "status: edges unavailable", obs.KeyErr, err)
@@ -152,5 +165,37 @@ func (s *server) statusJobs(ctx context.Context) *[]gen.JobStatus {
 	return &list
 }
 
+func (s *server) statusVuln(ctx context.Context) *gen.VulnStatus {
+	if s.vuln == nil {
+		return nil
+	}
+	feeds, n, err := s.vuln.Feeds(ctx)
+	if err != nil {
+		s.log.WarnContext(ctx, "status: vuln feeds unavailable", obs.KeyErr, err)
+		return nil
+	}
+	out := &gen.VulnStatus{Advisories: n, Feeds: make([]gen.VulnFeed, 0, len(feeds))}
+	for _, f := range feeds {
+		out.Feeds = append(out.Feeds, gen.VulnFeed{
+			Ecosystem: f.Ecosystem, SyncedAt: optionalTime(f.SyncedAt), Watermark: optionalTime(f.Watermark), LastError: optionalString(f.LastError),
+		})
+	}
+	return out
+}
+
 // statusEdges caps the edges the status endpoint lists.
 const statusEdges = 50
+
+func optionalTime(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
+}
+
+func optionalString(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}

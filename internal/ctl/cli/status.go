@@ -64,6 +64,7 @@ func statusDetail(st *gen.Status) string {
 			days(r.HotDays), days(r.ArchiveDays), days(r.DailyDays), days(r.BuildsDays), days(r.SummaryDays))
 	}
 	b.WriteString(jobsLine(st.Jobs))
+	b.WriteString(vulnLines(st.Vuln))
 	if st.Edges == nil {
 		return b.String()
 	}
@@ -105,6 +106,27 @@ func jobsLine(jobs *[]gen.JobStatus) string {
 		line += " (" + strings.Join(failed, ", ") + "; see the control plane's log)"
 	}
 	return line + "\n"
+}
+
+// vulnLines shows the advisory count and each feed: when it last synced,
+// or why it is failing.
+func vulnLines(v *gen.VulnStatus) string {
+	if v == nil {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Advisories     %d from OSV\n", v.Advisories)
+	for _, f := range v.Feeds {
+		state := "not synced yet"
+		if f.SyncedAt != nil {
+			state = "synced " + stamp(*f.SyncedAt)
+		}
+		if f.LastError != nil {
+			state += "; last attempt FAILED: " + *f.LastError
+		}
+		fmt.Fprintf(&b, "%-15s%s %s\n", "", f.Ecosystem, state)
+	}
+	return b.String()
 }
 
 func days(n int64) string {
