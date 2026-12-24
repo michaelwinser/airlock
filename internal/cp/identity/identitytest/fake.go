@@ -27,7 +27,8 @@ type Fake struct {
 	// Now is every created project's time.
 	Now time.Time
 	// Actors records the actor of each mutation, in order.
-	Actors []string
+	Actors   []string
+	settings identity.Settings
 }
 
 var _ identity.Service = (*Fake)(nil)
@@ -245,4 +246,23 @@ func (f *Fake) BuildByName(_ context.Context, i shared.Identity) (identity.Build
 
 func (f *Fake) build(i shared.Identity, id string) identity.Build {
 	return identity.Build{ID: id, ProjectID: f.projects[i.Project].ID, Project: i.Project, Name: i.Build, CreatedAt: f.Now}
+}
+
+// Settings implements identity.Service.
+func (f *Fake) Settings(context.Context) (identity.Settings, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.settings, nil
+}
+
+// UpdateSettings implements identity.Service.
+func (f *Fake) UpdateSettings(_ context.Context, actor string, u identity.SettingsUpdate) (identity.Settings, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if u.RequireRegisteredProject != nil && *u.RequireRegisteredProject != f.settings.RequireRegisteredProject {
+		now := f.Now
+		f.settings.RequireRegisteredProject, f.settings.UpdatedAt = *u.RequireRegisteredProject, &now
+		f.Actors = append(f.Actors, actor)
+	}
+	return f.settings, nil
 }

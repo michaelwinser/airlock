@@ -16,9 +16,11 @@ type IdentityBuild struct {
 }
 
 type IdentityOrg struct {
-	ID        pgtype.UUID
-	Name      string
-	CreatedAt pgtype.Timestamptz
+	ID                       pgtype.UUID
+	Name                     string
+	CreatedAt                pgtype.Timestamptz
+	RequireRegisteredProject bool
+	SettingsUpdatedAt        pgtype.Timestamptz
 }
 
 type IdentityPrincipal struct {

@@ -20,6 +20,15 @@ version), the ledger's retention settings in days (0 is forever) and up to
 is in practice when it last delivered events. Edges are left out while the
 database is unreachable.
 
+## Settings
+
+`GET /v1/settings` and `PATCH /v1/settings` read and change the org-wide
+settings. A PATCH changes only the fields it names, is audited
+(`settings.update`), and is not written at all if it changes nothing. In M2
+the one setting is `identity.require_registered_project` (DESIGN §5): edges
+refuse identities whose project is not registered. Edges apply it from the
+next snapshot, within 60 s.
+
 ## Ledger
 
 - `GET /v1/packages/{purl}/users`: the projects that fetched a package, one
