@@ -119,6 +119,7 @@ func TestCompareAdvisories(t *testing.T) {
 	score := 5.0
 	in := []vuln.AdvisorySummary{
 		{ID: "PYSEC-1", Severity: vuln.SeverityHigh},
+		{ID: "PYSEC-0", Severity: vuln.SeverityHigh, Summary: "from details", Untitled: true},
 		{ID: "GHSA-2", Severity: vuln.SeverityHigh, Summary: "s"},
 		{ID: "GHSA-3", Severity: vuln.SeverityHigh, Summary: "s", CVSS: &score},
 		{ID: "GHSA-1", Severity: vuln.SeverityHigh, Summary: "s"},
@@ -129,7 +130,7 @@ func TestCompareAdvisories(t *testing.T) {
 	for _, a := range in {
 		got = append(got, a.ID)
 	}
-	if want := []string{"GO-1", "GHSA-3", "GHSA-1", "GHSA-2", "PYSEC-1"}; !slices.Equal(got, want) {
+	if want := []string{"GO-1", "GHSA-3", "GHSA-1", "GHSA-2", "PYSEC-0", "PYSEC-1"}; !slices.Equal(got, want) {
 		t.Errorf("order %v, want %v", got, want)
 	}
 }

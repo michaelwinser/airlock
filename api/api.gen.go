@@ -178,8 +178,10 @@ type AdvisorySummary struct {
 	ModifiedAt  *time.Time              `json:"modified_at,omitempty"`
 	PublishedAt *time.Time              `json:"published_at,omitempty"`
 	Severity    AdvisorySummarySeverity `json:"severity"`
-	Summary     string                  `json:"summary"`
-	WithdrawnAt *time.Time              `json:"withdrawn_at,omitempty"`
+
+	// Summary The advisory's summary or, if it has none, the first sentence of its details (at most 160 characters); empty if it has neither.
+	Summary     string     `json:"summary"`
+	WithdrawnAt *time.Time `json:"withdrawn_at,omitempty"`
 }
 
 // AdvisorySummarySeverity defines model for AdvisorySummary.Severity.

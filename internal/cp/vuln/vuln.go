@@ -218,7 +218,8 @@ type Report struct {
 // AdvisorySummary is what reports show of an advisory.
 type AdvisorySummary struct {
 	ID        string
-	Summary   string
+	Summary   string // the advisory's, or made from its details (Untitled)
+	Untitled  bool   // Summary was made from the details: the advisory has none
 	Severity  string
 	CVSS      *float64
 	Aliases   []string

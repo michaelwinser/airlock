@@ -102,15 +102,28 @@ func Merge(groupID string, members []Report) Report {
 }
 
 // CompareAdvisories orders advisories best first, for choosing the one a
-// group shows: the most severe, then one with a summary, then one with a
-// CVSS score, then the lowest ID.
+// group shows: the most severe, then one with a summary of its own (over one
+// made from its details), then one with a CVSS score, then the lowest ID.
 func CompareAdvisories(a, b AdvisorySummary) int {
 	return cmp.Or(
 		-cmp.Compare(SeverityRank(a.Severity), SeverityRank(b.Severity)),
-		-cmp.Compare(has(a.Summary != ""), has(b.Summary != "")),
+		-cmp.Compare(titled(a), titled(b)),
 		-cmp.Compare(has(a.CVSS != nil), has(b.CVSS != nil)),
 		cmp.Compare(a.ID, b.ID),
 	)
+}
+
+// titled ranks an advisory's own summary over one made from its details,
+// and that over none.
+func titled(a AdvisorySummary) int {
+	switch {
+	case a.Summary == "":
+		return 0
+	case a.Untitled:
+		return 1
+	default:
+		return 2
+	}
 }
 
 func rankState(s string) int { return has(s == StateOpen) }

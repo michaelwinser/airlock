@@ -516,7 +516,11 @@ components:
       required: [id, summary, severity, aliases]
       properties:
         id: { type: string }
-        summary: { type: string }
+        summary:
+          type: string
+          description: >-
+            The advisory's summary or, if it has none, the first sentence of
+            its details (at most 160 characters); empty if it has neither.
         severity: { type: string, enum: [critical, high, medium, low, unknown] }
         cvss_score: { type: number, description: "Highest CVSS base score; absent if none." }
         aliases: { type: array, items: { type: string } }
