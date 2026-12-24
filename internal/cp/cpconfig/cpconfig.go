@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"time"
 
 	"github.com/michaelwinser/airlock/internal/shared/config"
 	"github.com/michaelwinser/airlock/internal/shared/secret"
@@ -21,6 +22,15 @@ type Config struct {
 	Auth     Auth     `yaml:"auth"`
 	Ledger   Ledger   `yaml:"ledger"`
 	Snapshot Snapshot `yaml:"snapshot"`
+	Jobs     Jobs     `yaml:"jobs"`
+}
+
+// Jobs configures the background job workers (DESIGN §4.3).
+type Jobs struct {
+	// Workers is how many jobs this replica runs at once.
+	Workers int `yaml:"workers"`
+	// PollInterval is how often idle workers and the scheduler look for work.
+	PollInterval config.Duration `yaml:"poll_interval"`
 }
 
 // Snapshot configures the snapshot edges pull (DESIGN §8.2).
@@ -79,7 +89,7 @@ const minTokenLen = 32
 // Default returns the defaults. There is no default database URL or admin
 // token: both must be configured.
 func Default() Config {
-	return Config{Listen: ":8444"}
+	return Config{Listen: ":8444", Jobs: Jobs{Workers: 2, PollInterval: config.Duration(time.Second)}}
 }
 
 // Load reads the defaults, then the file at path (if any), then the
@@ -121,6 +131,12 @@ func (c Config) Validate() error {
 		if d < 0 {
 			bad("ledger.%s is negative (0 means forever)", name)
 		}
+	}
+	if c.Jobs.Workers < 1 || c.Jobs.Workers > 64 {
+		bad("jobs.workers %d is out of range (1 to 64)", c.Jobs.Workers)
+	}
+	if d := time.Duration(c.Jobs.PollInterval); d < 100*time.Millisecond || d > time.Minute {
+		bad("jobs.poll_interval %s is out of range (100ms to 1m)", d)
 	}
 	if n := len(c.Auth.AdminToken.Reveal()); n < minTokenLen {
 		bad("auth.admin_token must be at least %d characters (it has %d)", minTokenLen, n)

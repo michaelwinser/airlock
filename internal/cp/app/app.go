@@ -2,6 +2,8 @@
 // migrations, and serves the API with /healthz, /readyz and /metrics
 // (ARCH-OBS-1). cmd/airlock-cp only parses flags and calls Run.
 //
+// It also runs the background jobs (internal/cp/jobs).
+//
 // Outbound dependency: PostgreSQL (internal/cp/postgres documents its
 // timeouts). Failure: Run fails if the database cannot be reached or
 // migrated at startup; later, /readyz reports 503 while the database is
@@ -30,6 +32,7 @@ import (
 	catalogstore "github.com/michaelwinser/airlock/internal/cp/catalog/store"
 	"github.com/michaelwinser/airlock/internal/cp/cpconfig"
 	identitystore "github.com/michaelwinser/airlock/internal/cp/identity/store"
+	"github.com/michaelwinser/airlock/internal/cp/jobs"
 	ledgerstore "github.com/michaelwinser/airlock/internal/cp/ledger/store"
 	policystore "github.com/michaelwinser/airlock/internal/cp/policy/store"
 	"github.com/michaelwinser/airlock/internal/cp/postgres"
@@ -74,13 +77,21 @@ func Run(ctx context.Context, opts Options) error {
 
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
-	idents := identitystore.New(pool, opts.Clock, id.NewULID(opts.Clock))
+	ids := id.NewULID(opts.Clock)
+	idents := identitystore.New(pool, opts.Clock, ids)
+	runner, err := jobs.NewRunner(jobs.RunnerOptions{
+		Pool: pool, Clock: opts.Clock, Queue: jobs.NewQueue(opts.Clock, ids), Log: opts.Log,
+		Workers: cfg.Jobs.Workers, Poll: cfg.Jobs.PollInterval.D(), Metrics: reg,
+	})
+	if err != nil {
+		return fmt.Errorf("jobs: %w", err)
+	}
 	mux := http.NewServeMux()
 	mux.Handle("/v1/", api.Handler(api.Options{
 		Version: buildinfo.Get().Version, AdminToken: cfg.Auth.AdminToken,
 		Database: database{pool}, Identity: idents, Ledger: ledgerstore.New(pool, opts.Clock, idents, catalogstore.New(pool)),
 		Policy: policystore.New(pool, opts.Clock, idents, signingKey), Log: opts.Log,
-		Metrics: reg, Retention: retention(cfg.Ledger),
+		Metrics: reg, Retention: retention(cfg.Ledger), Jobs: jobCounter{pool},
 	}))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "ok\n") // Liveness only; nothing to do on a failed write.
@@ -104,7 +115,17 @@ func Run(ctx context.Context, opts Options) error {
 		opts.Ready(l.Addr())
 	}
 	opts.Log.InfoContext(ctx, "control plane serving", "listen", l.Addr().String(), "tls", !cfg.TLS.Disabled, "schema_version", version)
-	return serve(ctx, l, newServer(recoverer(opts.Log, mux), opts.Log))
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() error { return runner.Run(gctx) })
+	g.Go(func() error { return serve(gctx, l, newServer(recoverer(opts.Log, mux), opts.Log)) })
+	return g.Wait() //nolint:wrapcheck // Each returns a wrapped error.
+}
+
+// jobCounter reports the queue's jobs to the status endpoint.
+type jobCounter struct{ pool *pgxpool.Pool }
+
+func (j jobCounter) Counts(ctx context.Context) ([]jobs.Count, error) {
+	return jobs.Counts(ctx, j.pool) //nolint:wrapcheck // Already wrapped.
 }
 
 func serve(ctx context.Context, l net.Listener, srv *http.Server) error {
