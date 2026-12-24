@@ -53,8 +53,13 @@ rules enforced too. It decides again when a policy is applied or deleted
 version's advisories, and once each time the control plane starts.
 `GET /v1/decisions/{id}` returns a decision by the ID a refusal names, and
 `GET /v1/packages/{purl}/decision` the decision on a versioned package URL;
-both include the rules that matched, with the version's advisory IDs as
-evidence, and every change with its cause.
+both include the rules that matched, with the advisories that made each
+match as evidence, and every change with its cause.
+`GET /v1/packages/{purl}/why` (`airlockctl why`) reconstructs a refusal:
+the decision and its history, the first snapshot revision that carried its
+current state (edges enforce it from then on), and the age rules that apply
+to the version's ecosystem. A version the control plane has not seen
+answers 200 with no `decision`, so its cooldown still shows.
 
 ## Ledger
 

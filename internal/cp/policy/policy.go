@@ -97,4 +97,27 @@ type Service interface {
 	// DecisionFor returns the decision on a versioned package URL, in the
 	// catalog's spelling, with its history.
 	DecisionFor(ctx context.Context, purl string) (Decision, []DecisionEvent, error)
+	// Why reconstructs what the policy does to a versioned package URL
+	// (ARCH-POL-4).
+	Why(ctx context.Context, purl string) (Why, error)
+}
+
+// Why is what the policy does to one version, and why (airlockctl why).
+type Why struct {
+	PURL     string
+	Decision *Decision // nil: the control plane has not seen the version
+	History  []DecisionEvent
+	// Revision is the first snapshot revision that carried the decision's
+	// current state, from which edges enforce it; 0 if none has yet.
+	Revision   int64
+	RevisionAt time.Time
+	// Cooldown lists the age rules that apply to the version's ecosystem.
+	Cooldown []AgeRule
+}
+
+// AgeRule is a require: {age} rule that applies to a version.
+type AgeRule struct {
+	Rule string
+	Mode string
+	Age  time.Duration
 }

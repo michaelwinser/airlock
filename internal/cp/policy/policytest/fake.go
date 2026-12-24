@@ -19,6 +19,7 @@ type Fake struct {
 	Now       time.Time
 	Decisions []FakeDecision
 	Parts     map[string][]byte // gzip-compressed, by digest
+	Whys      map[string]policy.Why
 
 	LastSchema string
 
@@ -124,4 +125,12 @@ func (f *Fake) DecisionFor(_ context.Context, purl string) (policy.Decision, []p
 		}
 	}
 	return policy.Decision{}, nil, fmt.Errorf("%w: no decision on %s", policy.ErrNotFound, purl)
+}
+
+// Why implements policy.Service: Whys, or one with no decision.
+func (f *Fake) Why(_ context.Context, purl string) (policy.Why, error) {
+	if w, ok := f.Whys[purl]; ok {
+		return w, nil
+	}
+	return policy.Why{PURL: purl}, nil
 }

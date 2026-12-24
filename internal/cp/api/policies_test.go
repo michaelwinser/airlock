@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	gen "github.com/michaelwinser/airlock/api"
 	"github.com/michaelwinser/airlock/internal/cp/api"
@@ -89,5 +90,28 @@ func TestDecisions(t *testing.T) {
 	decode[gen.Problem](t, send(t, h, http.MethodGet, "/v1/packages/"+url.PathEscape("pkg:npm/other@1.0.0")+"/decision", ""), 404)
 	if p := decode[gen.Problem](t, send(t, h, http.MethodGet, "/v1/packages/"+url.PathEscape("pkg:npm/evil")+"/decision", ""), 400); !strings.Contains(*p.Detail, "no version") {
 		t.Errorf("versionless: %s", *p.Detail)
+	}
+}
+
+func TestWhy(t *testing.T) {
+	t.Parallel()
+	d := policy.Decision{ID: "d_01JG0000000000000000000000", PURL: "pkg:npm/evil@1.0.0", State: "denied", Shadow: "denied", CreatedAt: t0, UpdatedAt: t0}
+	h := api.Handler(api.Options{
+		Version: "v-test", AdminToken: secret.New(token), Database: fakeDB{version: 14}, Identity: &identitytest.Fake{},
+		Policy: &policytest.Fake{Whys: map[string]policy.Why{"pkg:npm/evil@1.0.0": {
+			PURL: "pkg:npm/evil@1.0.0", Decision: &d, Revision: 31, RevisionAt: t0,
+			History:  []policy.DecisionEvent{{Seq: 9, ToState: "denied", ToShadow: "denied", Cause: "new version", At: t0}},
+			Cooldown: []policy.AgeRule{{Rule: "starter/cooldown", Mode: "enforce", Age: 72 * time.Hour}},
+		}}},
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	got := decode[gen.Why](t, send(t, h, http.MethodGet, "/v1/packages/"+url.PathEscape("pkg:npm/evil@1.0.0")+"/why", ""), 200)
+	if got.Decision == nil || got.Decision.Id != d.ID || got.Snapshot == nil || got.Snapshot.Revision != 31 || len(got.History) != 1 ||
+		len(got.Cooldown) != 1 || got.Cooldown[0].Age != "72h0m0s" {
+		t.Errorf("why: %+v", got)
+	}
+	unseen := decode[gen.Why](t, send(t, h, http.MethodGet, "/v1/packages/"+url.PathEscape("pkg:npm/new@1.0.0")+"/why", ""), 200)
+	if unseen.Decision != nil || unseen.Snapshot != nil || unseen.History == nil || unseen.Cooldown == nil {
+		t.Errorf("unseen: %+v", unseen)
 	}
 }

@@ -46,6 +46,24 @@ func (e AdvisorySummarySeverity) Valid() bool {
 	}
 }
 
+// Defines values for AgeRuleMode.
+const (
+	AgeRuleModeEnforce AgeRuleMode = "enforce"
+	AgeRuleModeMonitor AgeRuleMode = "monitor"
+)
+
+// Valid indicates whether the value is a known member of the AgeRuleMode enum.
+func (e AgeRuleMode) Valid() bool {
+	switch e {
+	case AgeRuleModeEnforce:
+		return true
+	case AgeRuleModeMonitor:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AnomalyKind.
 const (
 	NewNetwork AnomalyKind = "new_network"
@@ -409,6 +427,17 @@ type AffectedVersion struct {
 	Finding Finding `json:"finding"`
 	Users   []Usage `json:"users"`
 }
+
+// AgeRule defines model for AgeRule.
+type AgeRule struct {
+	// Age A Go duration, such as 72h0m0s.
+	Age  string      `json:"age"`
+	Mode AgeRuleMode `json:"mode"`
+	Rule string      `json:"rule"`
+}
+
+// AgeRuleMode defines model for AgeRule.Mode.
+type AgeRuleMode string
 
 // Anomaly defines model for Anomaly.
 type Anomaly struct {
@@ -881,6 +910,12 @@ type SnapshotEnvelope struct {
 	Snapshot  map[string]any `json:"snapshot"`
 }
 
+// SnapshotRef defines model for SnapshotRef.
+type SnapshotRef struct {
+	IssuedAt time.Time `json:"issued_at"`
+	Revision int64     `json:"revision"`
+}
+
 // Status defines model for Status.
 type Status struct {
 	Database DatabaseStatus `json:"database"`
@@ -997,6 +1032,24 @@ type WebhookEvent struct {
 
 // WebhookEventType defines model for WebhookEvent.Type.
 type WebhookEventType string
+
+// Why defines model for Why.
+type Why struct {
+	// Cooldown The age rules that apply to the version's ecosystem. Enforce rules hide versions younger than their age.
+	Cooldown []AgeRule `json:"cooldown"`
+
+	// Decision Absent when the control plane has not seen the version; admission decides it on its first fetch.
+	Decision *Decision `json:"decision,omitempty"`
+
+	// History Every change to the decision, oldest first.
+	History []DecisionEvent `json:"history"`
+
+	// Purl The versioned package URL asked about.
+	Purl string `json:"purl"`
+
+	// Snapshot The first snapshot revision that carried the decision's current state. Absent until one has.
+	Snapshot *SnapshotRef `json:"snapshot,omitempty"`
+}
 
 // Cursor defines model for Cursor.
 type Cursor = string
@@ -1300,6 +1353,13 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /v1/packages/{purl}/users (the `ListPackageUsers` operationId).
 	ListPackageUsers(ctx context.Context, purl string, params *ListPackageUsersParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetPackageWhy What the policy does to a package version, and why
+	//
+	// Reconstructs a refusal or an admission (ARCH-POL-4), for airlockctl why: the decision on the version and every change to it, the rules that matched in each mode with their evidence, the first snapshot revision that carried the decision's current state (edges enforce it from then on), and the age rules that apply to its ecosystem. A version the control plane has never seen has no decision; the answer is still 200, so the cooldown is shown.
+	//
+	// Corresponds with GET /v1/packages/{purl}/why (the `GetPackageWhy` operationId).
+	GetPackageWhy(ctx context.Context, purl string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListPolicies Policies in force
 	//
@@ -1664,6 +1724,23 @@ func (c *Client) GetPackageDecision(ctx context.Context, purl string, reqEditors
 // Corresponds with GET /v1/packages/{purl}/users (the `ListPackageUsers` operationId).
 func (c *Client) ListPackageUsers(ctx context.Context, purl string, params *ListPackageUsersParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListPackageUsersRequest(c.Server, purl, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetPackageWhy What the policy does to a package version, and why
+//
+// Reconstructs a refusal or an admission (ARCH-POL-4), for airlockctl why: the decision on the version and every change to it, the rules that matched in each mode with their evidence, the first snapshot revision that carried the decision's current state (edges enforce it from then on), and the age rules that apply to its ecosystem. A version the control plane has never seen has no decision; the answer is still 200, so the cooldown is shown.
+//
+// Corresponds with GET /v1/packages/{purl}/why (the `GetPackageWhy` operationId).
+func (c *Client) GetPackageWhy(ctx context.Context, purl string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetPackageWhyRequest(c.Server, purl)
 	if err != nil {
 		return nil, err
 	}
@@ -2631,6 +2708,40 @@ func NewListPackageUsersRequest(server string, purl string, params *ListPackageU
 	return req, nil
 }
 
+// NewGetPackageWhyRequest constructs an http.Request for the GetPackageWhy method
+func NewGetPackageWhyRequest(server string, purl string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "purl", purl, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/packages/" + pathParam0 + "/why"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewListPoliciesRequest constructs an http.Request for the ListPolicies method
 func NewListPoliciesRequest(server string) (*http.Request, error) {
 	var err error
@@ -3329,6 +3440,15 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /v1/packages/{purl}/users (the `ListPackageUsers` operationId).
 	ListPackageUsersWithResponse(ctx context.Context, purl string, params *ListPackageUsersParams, reqEditors ...RequestEditorFn) (*ListPackageUsersResponse, error)
+
+	// GetPackageWhyWithResponse What the policy does to a package version, and why
+	//
+	// Reconstructs a refusal or an admission (ARCH-POL-4), for airlockctl why: the decision on the version and every change to it, the rules that matched in each mode with their evidence, the first snapshot revision that carried the decision's current state (edges enforce it from then on), and the age rules that apply to its ecosystem. A version the control plane has never seen has no decision; the answer is still 200, so the cooldown is shown.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/packages/{purl}/why (the `GetPackageWhy` operationId).
+	GetPackageWhyWithResponse(ctx context.Context, purl string, reqEditors ...RequestEditorFn) (*GetPackageWhyResponse, error)
 
 	// ListPoliciesWithResponse Policies in force
 	//
@@ -4092,6 +4212,54 @@ func (r ListPackageUsersResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ListPackageUsersResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetPackageWhyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Why
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetPackageWhyResponse) GetJSON200() *Why {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetPackageWhyResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetPackageWhyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetPackageWhyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetPackageWhyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetPackageWhyResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -4890,6 +5058,21 @@ func (c *ClientWithResponses) ListPackageUsersWithResponse(ctx context.Context, 
 	return ParseListPackageUsersResponse(rsp)
 }
 
+// GetPackageWhyWithResponse What the policy does to a package version, and why
+//
+// Reconstructs a refusal or an admission (ARCH-POL-4), for airlockctl why: the decision on the version and every change to it, the rules that matched in each mode with their evidence, the first snapshot revision that carried the decision's current state (edges enforce it from then on), and the age rules that apply to its ecosystem. A version the control plane has never seen has no decision; the answer is still 200, so the cooldown is shown.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/packages/{purl}/why (the `GetPackageWhy` operationId).
+func (c *ClientWithResponses) GetPackageWhyWithResponse(ctx context.Context, purl string, reqEditors ...RequestEditorFn) (*GetPackageWhyResponse, error) {
+	rsp, err := c.GetPackageWhy(ctx, purl, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetPackageWhyResponse(rsp)
+}
+
 // ListPoliciesWithResponse Policies in force
 //
 // Every policy document in force, by name (DESIGN §7.4).
@@ -5564,6 +5747,39 @@ func ParseListPackageUsersResponse(rsp *http.Response) (*ListPackageUsersRespons
 	return response, nil
 }
 
+// ParseGetPackageWhyResponse parses an HTTP response from a GetPackageWhyWithResponse call
+func ParseGetPackageWhyResponse(rsp *http.Response) (*GetPackageWhyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetPackageWhyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Why
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListPoliciesResponse parses an HTTP response from a ListPoliciesWithResponse call
 func ParseListPoliciesResponse(rsp *http.Response) (*ListPoliciesResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -5997,6 +6213,9 @@ type ServerInterface interface {
 	// ListPackageUsers Who used a package
 	// (GET /v1/packages/{purl}/users)
 	ListPackageUsers(w http.ResponseWriter, r *http.Request, purl string, params ListPackageUsersParams)
+	// GetPackageWhy What the policy does to a package version, and why
+	// (GET /v1/packages/{purl}/why)
+	GetPackageWhy(w http.ResponseWriter, r *http.Request, purl string)
 	// ListPolicies Policies in force
 	// (GET /v1/policies)
 	ListPolicies(w http.ResponseWriter, r *http.Request)
@@ -6553,6 +6772,32 @@ func (siw *ServerInterfaceWrapper) ListPackageUsers(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// GetPackageWhy operation middleware
+func (siw *ServerInterfaceWrapper) GetPackageWhy(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "purl" -------------
+	var purl string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "purl", r.PathValue("purl"), &purl, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "purl", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetPackageWhy(w, r, purl)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListPolicies operation middleware
 func (siw *ServerInterfaceWrapper) ListPolicies(w http.ResponseWriter, r *http.Request) {
 
@@ -7012,6 +7257,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/policies/{name}", wrapper.ApplyPolicy)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/decisions/{decision}", wrapper.GetDecision)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/packages/{purl}/decision", wrapper.GetPackageDecision)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/packages/{purl}/why", wrapper.GetPackageWhy)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects", wrapper.ListProjects)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/projects", wrapper.CreateProject)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects/{project}", wrapper.GetProject)
@@ -7580,6 +7826,45 @@ func (response ListPackageUsersdefaultApplicationProblemPlusJSONResponse) VisitL
 	return err
 }
 
+type GetPackageWhyRequestObject struct {
+	Purl string `json:"purl"`
+}
+
+type GetPackageWhyResponseObject interface {
+	VisitGetPackageWhyResponse(w http.ResponseWriter) error
+}
+
+type GetPackageWhy200JSONResponse Why
+
+func (response GetPackageWhy200JSONResponse) VisitGetPackageWhyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPackageWhydefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetPackageWhydefaultApplicationProblemPlusJSONResponse) VisitGetPackageWhyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListPoliciesRequestObject struct {
 }
 
@@ -8083,6 +8368,9 @@ type StrictServerInterface interface {
 	// ListPackageUsers Who used a package
 	// (GET /v1/packages/{purl}/users)
 	ListPackageUsers(ctx context.Context, request ListPackageUsersRequestObject) (ListPackageUsersResponseObject, error)
+	// GetPackageWhy What the policy does to a package version, and why
+	// (GET /v1/packages/{purl}/why)
+	GetPackageWhy(ctx context.Context, request GetPackageWhyRequestObject) (GetPackageWhyResponseObject, error)
 	// ListPolicies Policies in force
 	// (GET /v1/policies)
 	ListPolicies(ctx context.Context, request ListPoliciesRequestObject) (ListPoliciesResponseObject, error)
@@ -8505,6 +8793,32 @@ func (sh *strictHandler) ListPackageUsers(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListPackageUsersResponseObject); ok {
 		if err := validResponse.VisitListPackageUsersResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetPackageWhy operation middleware
+func (sh *strictHandler) GetPackageWhy(w http.ResponseWriter, r *http.Request, purl string) {
+	var request GetPackageWhyRequestObject
+
+	request.Purl = purl
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetPackageWhy(ctx, request.(GetPackageWhyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetPackageWhy")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetPackageWhyResponseObject); ok {
+		if err := validResponse.VisitGetPackageWhyResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
