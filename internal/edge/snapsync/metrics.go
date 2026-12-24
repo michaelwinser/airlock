@@ -9,6 +9,7 @@ import (
 
 type metrics struct {
 	fetches  *prometheus.CounterVec
+	index    *prometheus.CounterVec
 	revision prometheus.Gauge
 }
 
@@ -17,6 +18,10 @@ func newMetrics(reg prometheus.Registerer, s *Syncer) (*metrics, error) {
 		fetches: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "airlock_edge_snapshot_polls_total",
 			Help: "Snapshot polls, by result: updated, unchanged, stale or invalid (both refused), or error.",
+		}, []string{"result"}),
+		index: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "airlock_edge_advisory_index_fetches_total",
+			Help: "Advisory index fetches, by result: updated, invalid (refused) or error.",
 		}, []string{"result"}),
 		revision: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "airlock_edge_snapshot_revision",
@@ -36,7 +41,10 @@ func newMetrics(reg prometheus.Registerer, s *Syncer) (*metrics, error) {
 	for _, r := range []string{resultUpdated, resultUnchanged, resultStale, resultInvalid, resultError} {
 		m.fetches.WithLabelValues(r)
 	}
-	for _, c := range []prometheus.Collector{m.fetches, m.revision, contact} {
+	for _, r := range []string{resultUpdated, resultInvalid, resultError} {
+		m.index.WithLabelValues(r)
+	}
+	for _, c := range []prometheus.Collector{m.fetches, m.index, m.revision, contact} {
 		if err := reg.Register(c); err != nil {
 			return nil, fmt.Errorf("register snapshot metrics: %w", err)
 		}

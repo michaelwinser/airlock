@@ -103,6 +103,29 @@ func (r Rule) In(stage string) bool { return slices.Contains(r.Stages, stage) }
 type Compiled struct {
 	Rule
 	prg cel.Program
+	err error // set for a rule that did not compile: it never evaluates
+}
+
+// Broken stands for a rule that did not compile where it must be
+// enforced, such as at an edge older than the control plane that sent it:
+// every evaluation fails with err, so Decide counts it as matched and an
+// enforce rule refuses rather than admits (ARCH-FAIL-2).
+func Broken(r Rule, err error) *Compiled { return &Compiled{Rule: r, err: err} }
+
+// CompileAll compiles rules, standing in Broken for any that do not
+// compile, and returns the errors of those.
+func CompileAll(rs []Rule) ([]*Compiled, []error) {
+	out := make([]*Compiled, 0, len(rs))
+	var errs []error
+	for _, r := range rs {
+		c, err := Compile(r)
+		if err != nil {
+			c = Broken(r, err)
+			errs = append(errs, err)
+		}
+		out = append(out, c)
+	}
+	return out, errs
 }
 
 // ErrRule marks a rule that does not compile or does not evaluate.
@@ -134,6 +157,9 @@ func Compile(r Rule) (*Compiled, error) {
 
 // Match evaluates the rule against facts.
 func (c *Compiled) Match(f Facts) (bool, error) {
+	if c.err != nil {
+		return false, c.err
+	}
 	advisories := f.Advisories
 	if advisories == nil {
 		advisories = []Advisory{}
@@ -157,6 +183,9 @@ func (c *Compiled) Match(f Facts) (bool, error) {
 // until M8, which will render cooldown per namespace. It returns an error
 // if the outcome depends on any other fact.
 func (c *Compiled) ForEcosystem(ecosystem string) (bool, error) {
+	if c.err != nil {
+		return false, c.err
+	}
 	vars, err := cel.PartialVars(
 		map[string]any{"pkg": Package{Ecosystem: ecosystem}},
 		cel.AttributePattern("pkg").QualString("purl"),

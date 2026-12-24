@@ -169,3 +169,17 @@ func TestFactsOf(t *testing.T) {
 		}
 	}
 }
+
+func TestCompileAllStandsInBroken(t *testing.T) {
+	rs, errs := CompileAll([]Rule{
+		{ID: "p/ok", When: "true", Effect: EffectDeny, Mode: ModeEnforce, Stages: []string{StageAdmission}},
+		{ID: "p/new", When: "version.publishedAt > now", Effect: EffectDeny, Mode: ModeEnforce, Stages: []string{StageAdmission}},
+	})
+	if len(rs) != 2 || len(errs) != 1 || !strings.Contains(errs[0].Error(), "p/new") {
+		t.Fatalf("CompileAll = %d rules, errors %v", len(rs), errs)
+	}
+	out := Decide(rs[1:], StageAdmission, facts())
+	if out.State != Denied || out.Matches[0].Error == "" {
+		t.Errorf("a rule this side cannot compile: %+v; want denied, with its error", out)
+	}
+}
