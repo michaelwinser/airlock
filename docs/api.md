@@ -311,6 +311,11 @@ over 366 days.
 | `license-inventory` | Per declared license, the packages, versions and projects in use (default 90 days); `unknown` where the registry does not declare one per version (PyPI and Go) | project, since |
 | `blocked-fetches` | Fetches refused with 401 or 403 (default 7 days), with the version's decision now and a best reading of why | project, since |
 
+`airlockctl top` is a live text dashboard built from `GET /v1/status` and
+four reports (today's usage, exposure, the pending queue and blocked
+fetches), redrawn every `--interval` (default 2s); `--once` prints one
+frame without terminal codes.
+
 Licenses come from the releases job (`upstream`, docs/configuration.md),
 which records the license each registry declares per version: npm, Cargo
 and RubyGems do; PyPI and the Go module proxy declare one only for a
