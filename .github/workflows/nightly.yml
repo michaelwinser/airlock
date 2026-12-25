@@ -74,3 +74,21 @@ jobs:
       - run: go test -tags clamav -count=1 -run TestRealClamd -v ./internal/clamav/
         env:
           CLAMD_ADDRESS: 127.0.0.1:3310
+
+  # Exports and the ledger archive on S3 (ADR-0019); PR CI and the dev
+  # stack use file://. SeaweedFS's S3 gateway, with credentials, so a
+  # presigned link is checked for real.
+  s3-nightly:
+    name: S3 storage (SeaweedFS)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: test/s3/start.sh airlock-nightly
+      - run: go test -tags s3 -count=1 -run TestRealS3 -v ./internal/cp/blobstore/
+        env:
+          AWS_ACCESS_KEY_ID: airlock-nightly
+          AWS_SECRET_ACCESS_KEY: airlock-nightly-secret-0
+          S3_URL: s3://airlock-nightly?endpoint=http://127.0.0.1:8333&region=us-east-1&use_path_style=true

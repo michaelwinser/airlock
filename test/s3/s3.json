@@ -1,0 +1,9 @@
+{
+  "identities": [
+    {
+      "name": "airlock",
+      "credentials": [{ "accessKey": "airlock-nightly", "secretKey": "airlock-nightly-secret-0" }],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}
