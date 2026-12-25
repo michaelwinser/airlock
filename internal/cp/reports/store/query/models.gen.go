@@ -16,6 +16,7 @@ type CatalogPvVersion struct {
 	FirstSeenAt pgtype.Timestamptz
 	PublishedAt pgtype.Timestamptz
 	Source      string
+	License     string
 }
 
 type IdentityPvBuild struct {

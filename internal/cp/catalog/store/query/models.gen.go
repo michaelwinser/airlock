@@ -24,6 +24,17 @@ type CatalogPackage struct {
 	ReleasesPolledAt pgtype.Timestamptz
 }
 
+type CatalogPvVersion struct {
+	ID          int64
+	Purl        string
+	Ecosystem   string
+	Version     string
+	FirstSeenAt pgtype.Timestamptz
+	PublishedAt pgtype.Timestamptz
+	Source      string
+	License     string
+}
+
 type CatalogVersion struct {
 	ID          int64
 	PackagePurl string
@@ -31,4 +42,5 @@ type CatalogVersion struct {
 	FirstSeenAt pgtype.Timestamptz
 	PublishedAt pgtype.Timestamptz
 	Source      string
+	License     string
 }

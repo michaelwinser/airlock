@@ -86,7 +86,7 @@ func (s registriesSource) Releases(ctx context.Context, pkg string) ([]catalog.R
 	}
 	out := make([]catalog.Release, 0, len(vs))
 	for _, v := range vs {
-		out = append(out, catalog.Release{Version: v.Number, PublishedAt: v.PublishedAt.UTC()})
+		out = append(out, catalog.Release{Version: v.Number, PublishedAt: v.PublishedAt.UTC(), License: v.Licenses})
 	}
 	return out, nil
 }
@@ -121,7 +121,7 @@ func (s ecosystemsSource) Releases(ctx context.Context, pkg string) ([]catalog.R
 	}
 	out := make([]catalog.Release, 0, len(vs))
 	for _, v := range vs {
-		out = append(out, catalog.Release{Version: v.Number, PublishedAt: v.PublishedAt.UTC()})
+		out = append(out, catalog.Release{Version: v.Number, PublishedAt: v.PublishedAt.UTC(), License: v.License})
 	}
 	return out, nil
 }

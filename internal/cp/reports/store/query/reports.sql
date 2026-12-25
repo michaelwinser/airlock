@@ -81,3 +81,15 @@ WHERE e.at >= @since AND e.status IN (401, 403)
   AND (sqlc.narg(project_id)::uuid IS NULL OR e.project_id = sqlc.narg(project_id))
 GROUP BY p.path, e.ecosystem, e.purl, e.version, e.status, d.state, d.rules
 ORDER BY fetches DESC, last_at DESC;
+
+-- name: ReportLicenseInventory :many
+-- Per declared license, the packages and versions in use (fetched on or
+-- after @since) and the projects using them; '' is unknown.
+SELECT v.license, array_agg(DISTINCT v.ecosystem ORDER BY v.ecosystem)::text[] AS ecosystems,
+       count(DISTINCT v.purl)::bigint AS packages, count(DISTINCT v.id)::bigint AS versions,
+       count(DISTINCT s.project_id)::bigint AS projects
+FROM ledger.pv_usage_summary s
+JOIN catalog.pv_versions v ON v.id = s.version_id
+WHERE s.last_seen >= @since AND (sqlc.narg(project_id)::uuid IS NULL OR s.project_id = sqlc.narg(project_id))
+GROUP BY v.license
+ORDER BY v.license = '', versions DESC, v.license;

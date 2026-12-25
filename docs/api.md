@@ -308,9 +308,15 @@ over 366 days.
 | `version-drift` | Packages used in more than one version, or not in their newest known release by publish time (default 90 days) | project, since |
 | `pending-age` | Versions waiting for approval or a requirement, oldest first, with hours waited | |
 | `exposure` | Per day, open findings (once per vulnerability) in versions projects had fetched by then; VEX not applied (default 30 days) | project, since, until |
+| `license-inventory` | Per declared license, the packages, versions and projects in use (default 90 days); `unknown` where the registry does not declare one per version (PyPI and Go) | project, since |
 | `blocked-fetches` | Fetches refused with 401 or 403 (default 7 days), with the version's decision now and a best reading of why | project, since |
 
-A licence inventory needs licence data in the catalog, which comes next.
+Licenses come from the releases job (`upstream`, docs/configuration.md),
+which records the license each registry declares per version: npm, Cargo
+and RubyGems do; PyPI and the Go module proxy declare one only for a
+package's latest release, which does not say what older versions were
+under, so their versions show as `unknown`. A license is recorded as
+declared, not checked or normalized; policy rules do not read it yet.
 
 ## Exports
 

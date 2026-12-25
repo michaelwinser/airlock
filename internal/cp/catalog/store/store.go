@@ -227,16 +227,25 @@ func (s *Store) PackagesToPoll(ctx context.Context, usedSince, polledBefore time
 	return out, nil
 }
 
+// maxLicense is the longest license recorded; longer ones (a license's
+// text, not its name) are left out.
+const maxLicense = 256
+
 // releaseArgs are a package's releases with publish times, as query
 // arguments: all of them, and those published since addSince.
 type releaseArgs struct {
 	known, fresh     []string
 	knownAt, freshAt []pgtype.Timestamptz
+	// licensed and licenses are the versions the registry gave a license.
+	licensed, licenses []string
 }
 
 func argsOf(releases []catalog.Release, addSince time.Time) releaseArgs {
 	var a releaseArgs
 	for _, r := range releases {
+		if r.Version != "" && r.License != "" && len(r.License) <= maxLicense {
+			a.licensed, a.licenses = append(a.licensed, r.Version), append(a.licenses, r.License)
+		}
 		if r.Version == "" || r.PublishedAt.IsZero() {
 			continue
 		}
@@ -263,6 +272,13 @@ func (s *Store) RecordReleases(ctx context.Context, pkg string, releases []catal
 		if len(a.fresh) > 0 {
 			if out.Added, err = q.InsertReleases(ctx, query.InsertReleasesParams{PackagePurl: pkg, At: ts(at), Versions: a.fresh, Published: a.freshAt}); err != nil {
 				return fmt.Errorf("add releases: %w", err)
+			}
+		}
+		// After adding releases, so new ones get theirs. A license change
+		// decides nothing again: no rule reads licenses yet.
+		if len(a.licensed) > 0 {
+			if err := q.SetLicenses(ctx, query.SetLicensesParams{PackagePurl: pkg, Versions: a.licensed, Licenses: a.licenses}); err != nil {
+				return fmt.Errorf("record licenses: %w", err)
 			}
 		}
 		if err := q.MarkPolled(ctx, query.MarkPolledParams{At: ts(at), Purl: pkg}); err != nil {

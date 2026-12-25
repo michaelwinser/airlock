@@ -139,6 +139,58 @@ func (q *Queries) ReportExposure(ctx context.Context, arg ReportExposureParams) 
 	return items, nil
 }
 
+const reportLicenseInventory = `-- name: ReportLicenseInventory :many
+SELECT v.license, array_agg(DISTINCT v.ecosystem ORDER BY v.ecosystem)::text[] AS ecosystems,
+       count(DISTINCT v.purl)::bigint AS packages, count(DISTINCT v.id)::bigint AS versions,
+       count(DISTINCT s.project_id)::bigint AS projects
+FROM ledger.pv_usage_summary s
+JOIN catalog.pv_versions v ON v.id = s.version_id
+WHERE s.last_seen >= $1 AND ($2::uuid IS NULL OR s.project_id = $2)
+GROUP BY v.license
+ORDER BY v.license = '', versions DESC, v.license
+`
+
+type ReportLicenseInventoryParams struct {
+	Since     pgtype.Timestamptz
+	ProjectID pgtype.UUID
+}
+
+type ReportLicenseInventoryRow struct {
+	License    string
+	Ecosystems []string
+	Packages   int64
+	Versions   int64
+	Projects   int64
+}
+
+// Per declared license, the packages and versions in use (fetched on or
+// after @since) and the projects using them; ” is unknown.
+func (q *Queries) ReportLicenseInventory(ctx context.Context, arg ReportLicenseInventoryParams) ([]ReportLicenseInventoryRow, error) {
+	rows, err := q.db.Query(ctx, reportLicenseInventory, arg.Since, arg.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReportLicenseInventoryRow
+	for rows.Next() {
+		var i ReportLicenseInventoryRow
+		if err := rows.Scan(
+			&i.License,
+			&i.Ecosystems,
+			&i.Packages,
+			&i.Versions,
+			&i.Projects,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const reportPendingAge = `-- name: ReportPendingAge :many
 SELECT d.id, v.purl, v.ecosystem, v.version, d.state_since, d.rules
 FROM policy.pv_decisions d

@@ -274,6 +274,7 @@ func (h *harness) seedReports(t *testing.T) {
 		('pkg:pypi/six', '1.17.0', $1, $1::timestamptz - interval '1 day', 'upstream')`, t0)
 	h.exec(t, `UPDATE catalog.versions SET published_at = $1::timestamptz - interval '10 days' WHERE version = '1.3.0'`, t0)
 	h.exec(t, `UPDATE catalog.versions SET published_at = $1::timestamptz - interval '30 days' WHERE version = '1.16.0'`, t0)
+	h.exec(t, `UPDATE catalog.versions SET license = 'MIT' WHERE package_purl = 'pkg:npm/left-pad'`)
 	h.exec(t, `INSERT INTO ledger.usage_summary (project_id, version_id, first_seen, last_seen, build_count)
 		SELECT $1, id, $2, $2, 1 FROM catalog.versions WHERE version = '1.2.0'`, pb, t0)
 	h.exec(t, `INSERT INTO policy.decisions (id, version_id, purl, state, shadow_state, matches, created_at, updated_at)
@@ -355,6 +356,8 @@ func TestReports(t *testing.T) {
 			"team/b,pypi,pkg:pypi/six,1.17.0,403,2,2026-12-25T11:00:00Z,pending,[new-release],pending approval or a requirement",
 			",pypi,pkg:npm/left-pad,1.3.0,401,1,2026-12-25T11:00:00Z,denied,[age no-critical],no valid identity",
 		}},
+		"license-inventory":          {reports.Params{}, []string{"MIT,[npm],1,2,2", "unknown,[pypi],1,1,2"}},
+		"license-inventory, team/b":  {reports.Params{Project: "team/b"}, []string{"MIT,[npm],1,1,1", "unknown,[pypi],1,1,1"}},
 		"usage-by-ecosystem, team/b": {reports.Params{Project: "team/b"}, []string{"team/b,npm,1,1,2026-12-25T12:00:00Z", "team/b,pypi,1,1,2026-12-25T12:00:00Z"}},
 	} {
 		got := run(strings.Split(name, ",")[0], tc.p)
@@ -372,7 +375,7 @@ func TestReports(t *testing.T) {
 	if _, err := h.store.Report(t.Context(), "nope", reports.Params{}); !errors.Is(err, reports.ErrNotFound) {
 		t.Errorf("unknown report: %v", err)
 	}
-	if got := len(h.store.Catalog()); got != 5 {
+	if got := len(h.store.Catalog()); got != 6 {
 		t.Errorf("catalog: %d reports", got)
 	}
 }

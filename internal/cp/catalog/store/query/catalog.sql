@@ -86,3 +86,9 @@ FROM (SELECT unnest(sqlc.arg(versions)::text[]) AS version, unnest(sqlc.arg(publ
 ORDER BY r.version
 ON CONFLICT (package_purl, version) DO NOTHING
 RETURNING id;
+
+-- name: SetLicenses :exec
+-- Records licences the registry declares per version, where they changed.
+UPDATE catalog.versions v SET license = r.license
+FROM (SELECT unnest(sqlc.arg(versions)::text[]) AS version, unnest(sqlc.arg(licenses)::text[]) AS license) AS r
+WHERE v.package_purl = sqlc.arg(package_purl) AND v.version = r.version AND v.license IS DISTINCT FROM r.license;

@@ -99,6 +99,19 @@ var reportList = []entry{
 	},
 	{
 		Info: reports.Info{
+			Name: "license-inventory", Title: "License inventory", Params: []string{pProject, pSince},
+			Description: "Per declared license, the packages and versions in use (fetched on or after since, default the last 90 days) and the projects using them. Licenses are as each registry declares them per version, read by the releases job: npm, Cargo and RubyGems; PyPI and Go versions show as unknown, as do versions not yet read.",
+		},
+		window: 90 * day,
+		columns: []reports.Column{
+			col("license", reports.TypeString, "as declared, usually an SPDX expression; unknown when not known"),
+			col("ecosystems", reports.TypeList, ""), col("packages", reports.TypeInteger, ""),
+			col("versions", reports.TypeInteger, ""), col("projects", reports.TypeInteger, ""),
+		},
+		run: runLicenses,
+	},
+	{
+		Info: reports.Info{
 			Name: "blocked-fetches", Title: "Blocked fetches", Params: []string{pProject, pSince},
 			Description: "Fetches the edges refused (401 or 403) on or after since (default the last 7 days), from the hot ledger, with the version's decision now, which can differ from when it was refused. reason is a best reading: 401 is no valid identity; a version denied or pending now was most likely refused by policy; otherwise the project was not registered, or the version was decided otherwise then.",
 		},
@@ -256,6 +269,22 @@ func runBlocked(ctx context.Context, q *query.Queries, a args) ([][]any, error) 
 	out := make([][]any, len(rows))
 	for i, r := range rows {
 		out[i] = []any{r.Project, r.Ecosystem, r.Purl, r.Version, int64(r.Status), r.Fetches, r.LastAt.Time, r.DecisionNow, r.RulesNow, blockedReason(r)}
+	}
+	return out, nil
+}
+
+func runLicenses(ctx context.Context, q *query.Queries, a args) ([][]any, error) {
+	rows, err := q.ReportLicenseInventory(ctx, query.ReportLicenseInventoryParams{Since: ts(a.since), ProjectID: a.project})
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Report wraps it.
+	}
+	out := make([][]any, len(rows))
+	for i, r := range rows {
+		license := r.License
+		if license == "" {
+			license = "unknown"
+		}
+		out[i] = []any{license, r.Ecosystems, r.Packages, r.Versions, r.Projects}
 	}
 	return out, nil
 }
