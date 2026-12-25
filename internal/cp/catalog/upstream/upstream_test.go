@@ -38,7 +38,7 @@ func TestRegistries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Licences come per version from npm, Cargo and RubyGems only.
+	// Licenses come per version from npm, Cargo and RubyGems only.
 	licensed := map[string]string{"pkg:npm/airlock-fixture-hello": "MIT", "pkg:cargo/airlock-fixture-hello": "MIT", "pkg:gem/airlock-fixture-hello": "MIT"}
 	for pkg, prefix := range map[string]string{
 		"pkg:npm/airlock-fixture-hello":          "",
