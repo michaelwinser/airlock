@@ -33,9 +33,12 @@ func TestDecisionChangedSigned(t *testing.T) {
 	publishNPM(t, name, "1.0.0")
 	waitOK(t, "/npm/"+name+"/-/"+name+"-1.0.0.tgz", time.Now())
 	c := cpClient(t)
-	waitFor(t, "the version's first decision", func() bool {
+	// Its publish time too: recording it decides the version again (cause
+	// release data), which must not race the policy below.
+	waitFor(t, "the version's first decision, and its publish time", func() bool {
 		r, err := c.GetPackageWhyWithResponse(t.Context(), purl)
-		return err == nil && r.JSON200 != nil && r.JSON200.Decision != nil && r.JSON200.Decision.State == gen.DecisionStateAllowed
+		return err == nil && r.JSON200 != nil && r.JSON200.Decision != nil && r.JSON200.Decision.State == gen.DecisionStateAllowed &&
+			r.JSON200.PublishedAt != nil
 	})
 	policyName := fmt.Sprintf("e2e-dch-%d", ns)
 	applyPolicy(t, policyName, `  rules:
