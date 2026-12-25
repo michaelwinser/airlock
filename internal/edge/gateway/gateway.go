@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -52,11 +53,14 @@ type Options struct {
 	Requests    RecordSink
 	// Builds answers Airlock's own build endpoints, BuildPrefix
 	// (ADR-0016); nil answers them as not found.
-	Builds  BuildHandler
-	Log     *slog.Logger
-	Clock   clock.Clock
-	IDs     id.Generator
-	Metrics prometheus.Registerer
+	Builds BuildHandler
+	// TrustedProxies are reverse proxies whose X-Forwarded-For is believed
+	// for the client's address (edge trusted_proxies).
+	TrustedProxies []netip.Prefix
+	Log            *slog.Logger
+	Clock          clock.Clock
+	IDs            id.Generator
+	Metrics        prometheus.Registerer
 }
 
 // BuildPrefix is the path below which the edge answers build endpoints
@@ -83,6 +87,7 @@ type Gateway struct {
 	projects       ProjectCheck
 	builds         BuildHandler
 	helpURL        string
+	proxies        []netip.Prefix
 	classifiers    classify.Registry
 	requests       RecordSink
 	log            *slog.Logger
@@ -107,6 +112,7 @@ func New(opts Options) (*Gateway, error) {
 		projects:       opts.Projects,
 		builds:         opts.Builds,
 		helpURL:        opts.HelpURL,
+		proxies:        opts.TrustedProxies,
 		classifiers:    opts.Classifiers,
 		requests:       opts.Requests,
 		log:            opts.Log,
@@ -178,7 +184,7 @@ func (g *Gateway) finish(r *http.Request, rec *recorder, st *reqState, start tim
 		Ecosystem: st.eco, Method: r.Method, Path: path,
 		Kind: what.Kind, PURL: what.Package, Version: what.Version, Filename: what.Filename,
 		Status: rec.status, Bytes: rec.bytes, DurationMS: float64(elapsed.Microseconds()) / 1000,
-		Outcome: st.outcome, SourceIP: sourceIP(r), UserAgent: r.UserAgent(),
+		Outcome: st.outcome, SourceIP: sourceIP(r, g.proxies), UserAgent: r.UserAgent(),
 	})
 	if err != nil {
 		g.metrics.logErrs.Inc()
@@ -310,12 +316,41 @@ func (g *Gateway) upstreamError(w http.ResponseWriter, r *http.Request, err erro
 	g.refuse(w, st.outcome, st.id, st.eco, "")
 }
 
-// sourceIP is the address of the connection's peer. Forwarded headers are
-// not trusted: the edge is reached directly by CI runners in v1.
-func sourceIP(r *http.Request) string {
+// sourceIP is the client's address: the connection's peer, or, when the
+// peer is a trusted proxy, the nearest address in X-Forwarded-For that is
+// not one (proxies append, so earlier entries are the client's to forge).
+func sourceIP(r *http.Request, trusted []netip.Prefix) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		host = r.RemoteAddr
+	}
+	peer, err := netip.ParseAddr(host)
+	if err != nil || !within(peer, trusted) {
+		return host
+	}
+	var hops []string
+	for _, h := range r.Header.Values("X-Forwarded-For") {
+		hops = append(hops, strings.Split(h, ",")...)
+	}
+	for i := len(hops) - 1; i >= 0; i-- {
+		a, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
+		if err != nil {
+			break // Not an address: what came before cannot be trusted.
+		}
+		if !within(a.Unmap(), trusted) {
+			return a.Unmap().String()
+		}
+		host = a.Unmap().String()
 	}
 	return host
+}
+
+func within(a netip.Addr, prefixes []netip.Prefix) bool {
+	a = a.Unmap()
+	for _, p := range prefixes {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
 }

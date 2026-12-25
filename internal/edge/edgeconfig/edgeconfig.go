@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
@@ -23,11 +24,16 @@ type Config struct {
 	Listen string `yaml:"listen"`
 	// AdminListen serves /healthz, /readyz and /metrics. Keep it off the
 	// network package clients use.
-	AdminListen string     `yaml:"admin_listen"`
-	TLS         TLS        `yaml:"tls"`
-	Engine      Engine     `yaml:"engine"`
-	Identity    Identity   `yaml:"identity"`
-	RequestLog  RequestLog `yaml:"request_log"`
+	AdminListen string `yaml:"admin_listen"`
+	TLS         TLS    `yaml:"tls"`
+	// TrustedProxies are the addresses (CIDRs) of reverse proxies in front
+	// of the edge. A request from one is recorded with the client address
+	// it forwarded (X-Forwarded-For); from anywhere else, with its peer's.
+	// Empty means the edge is reached directly.
+	TrustedProxies []string   `yaml:"trusted_proxies"`
+	Engine         Engine     `yaml:"engine"`
+	Identity       Identity   `yaml:"identity"`
+	RequestLog     RequestLog `yaml:"request_log"`
 	// ControlPlane is where usage events go. With no URL, the edge ships
 	// nothing: requests are only in the request log.
 	ControlPlane ControlPlane `yaml:"control_plane"`
@@ -215,6 +221,9 @@ func (c Config) Validate() error {
 	bad := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
 	c.validateListeners(bad)
 	c.validateTLS(bad)
+	if _, err := c.Proxies(); err != nil {
+		bad("%v", err)
+	}
 	c.validateEngine(bad)
 	c.validateControlPlane(bad)
 	if c.RequestLog.Path == "" {
@@ -227,6 +236,24 @@ func (c Config) Validate() error {
 		return fmt.Errorf("invalid edge config: %w", errors.Join(errs...))
 	}
 	return nil
+}
+
+// Proxies parses TrustedProxies.
+func (c Config) Proxies() ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, s := range c.TrustedProxies {
+		p, err := netip.ParsePrefix(s)
+		if err != nil {
+			if a, aerr := netip.ParseAddr(s); aerr == nil { // A single address.
+				p, err = a.Prefix(a.BitLen())
+			}
+		}
+		if err != nil {
+			return nil, fmt.Errorf("trusted_proxies: %q is not an address or CIDR", s)
+		}
+		out = append(out, p.Masked())
+	}
+	return out, nil
 }
 
 type reporter func(format string, args ...any)

@@ -48,11 +48,12 @@ func TestValidateReportsEverything(t *testing.T) {
 	c.Engine.DialTimeout = 0
 	c.RequestLog.Path = ""
 	c.HelpURL = "docs"
+	c.TrustedProxies = []string{"10.0.0.0/8", "proxy.lan"}
 	err := c.Validate()
 	if err == nil {
 		t.Fatal("no error")
 	}
-	for _, want := range []string{`listen "nope"`, "tls.disabled is set together", "engine.url", "timeouts must be positive", "request_log.path", "help_url"} {
+	for _, want := range []string{`listen "nope"`, "tls.disabled is set together", "engine.url", "timeouts must be positive", "request_log.path", "help_url", `trusted_proxies: "proxy.lan"`} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not mention %q", err, want)
 		}
@@ -142,5 +143,15 @@ func TestScanners(t *testing.T) {
 	}
 	if err := base(ok, ok).Validate(); err == nil || !strings.Contains(err.Error(), "used twice") {
 		t.Errorf("duplicate: %v", err)
+	}
+}
+
+func TestProxies(t *testing.T) {
+	t.Parallel()
+	c := edgeconfig.Default()
+	c.TrustedProxies = []string{"172.16.0.0/12", "192.168.1.10", "fd00::1/8"}
+	got, err := c.Proxies()
+	if err != nil || len(got) != 3 || got[1].String() != "192.168.1.10/32" || got[2].String() != "fd00::/8" {
+		t.Errorf("%v %v", got, err)
 	}
 }

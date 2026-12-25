@@ -100,6 +100,18 @@ func set(v reflect.Value, s string) error {
 			return errors.New("want an integer")
 		}
 		v.SetInt(n)
+	case reflect.Slice:
+		if v.Type().Elem().Kind() != reflect.String {
+			return fmt.Errorf("type %s cannot be set from the environment", v.Type())
+		}
+		// A comma-separated list; empty means none.
+		items := reflect.MakeSlice(v.Type(), 0, 0)
+		for item := range strings.SplitSeq(s, ",") {
+			if item = strings.TrimSpace(item); item != "" {
+				items = reflect.Append(items, reflect.ValueOf(item).Convert(v.Type().Elem()))
+			}
+		}
+		v.Set(items)
 	default:
 		return fmt.Errorf("type %s cannot be set from the environment", v.Type())
 	}
