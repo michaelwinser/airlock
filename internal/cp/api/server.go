@@ -80,6 +80,11 @@ type Options struct {
 	// Clock is the time for what the API records itself; nil is the real
 	// clock.
 	Clock clock.Clock
+	// Accounts and Sessions sign people in (ADR-0020); nil turns sign-in
+	// off. SessionTTL is how long a session lasts (0: 12h).
+	Accounts   identity.Accounts
+	Sessions   identity.Sessions
+	SessionTTL time.Duration
 }
 
 // CatalogRecorder records versions in the catalog and reads them.
@@ -107,28 +112,30 @@ type JobCounter interface {
 
 // server implements gen.StrictServerInterface.
 type server struct {
-	version   string
-	db        Database
-	identity  identity.Service
-	ledger    ledger.Service
-	policy    policy.Service
-	log       *slog.Logger
-	events    *prometheus.CounterVec
-	anomalies *prometheus.CounterVec
-	retention gen.Retention
-	jobs      JobCounter
-	vuln      VulnFeeds
-	reports   vuln.Reports
-	ingest    vuln.Ingester
-	vex       vuln.VEXService
-	exports   reports.Service
-	archive   ledger.Archive
-	dtrack    connectors.DTrack
-	scans     policy.Scans
-	dryRun    DryRunner
-	catalog   CatalogRecorder
-	sbom      sbom.Service
-	clock     clock.Clock
+	version    string
+	db         Database
+	identity   identity.Service
+	ledger     ledger.Service
+	policy     policy.Service
+	log        *slog.Logger
+	events     *prometheus.CounterVec
+	anomalies  *prometheus.CounterVec
+	retention  gen.Retention
+	jobs       JobCounter
+	vuln       VulnFeeds
+	reports    vuln.Reports
+	ingest     vuln.Ingester
+	vex        vuln.VEXService
+	exports    reports.Service
+	archive    ledger.Archive
+	dtrack     connectors.DTrack
+	scans      policy.Scans
+	dryRun     DryRunner
+	catalog    CatalogRecorder
+	sbom       sbom.Service
+	clock      clock.Clock
+	people     people
+	sessionTTL time.Duration
 }
 
 var _ gen.StrictServerInterface = (*server)(nil)
@@ -139,6 +146,10 @@ func Handler(opts Options) http.Handler {
 	s := &server{version: opts.Version, db: opts.Database, identity: opts.Identity, ledger: opts.Ledger, policy: opts.Policy, log: opts.Log, retention: opts.Retention, jobs: opts.Jobs, vuln: opts.Vuln, reports: opts.Reports, ingest: opts.Ingest, vex: opts.VEX, exports: opts.Exports, archive: opts.Archive, dtrack: opts.DTrack, scans: opts.Scans, dryRun: opts.DryRun, catalog: opts.Catalog, sbom: opts.SBOM, clock: opts.Clock}
 	if s.clock == nil {
 		s.clock = clock.Real{}
+	}
+	s.people, s.sessionTTL = people{accounts: opts.Accounts, sessions: opts.Sessions}, opts.SessionTTL
+	if s.sessionTTL <= 0 {
+		s.sessionTTL = defaultSessionTTL
 	}
 	s.events = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "airlock_cp_events_total",
@@ -169,7 +180,7 @@ func Handler(opts Options) http.Handler {
 			p.write(w, r, &badRequest{err})
 		},
 	})
-	return authenticate(opts.AdminToken, opts.Identity, p, limitBody(h))
+	return authenticate(opts.AdminToken, opts.Identity, s.people, p, limitBody(h))
 }
 
 // limitBody caps request bodies, and marks every response uncacheable:

@@ -19,6 +19,7 @@ import (
 var strictBodies = map[string]reflect.Type{
 	"POST /v1/projects":                         reflect.TypeFor[gen.CreateProjectJSONRequestBody](),
 	"POST /v1/edges":                            reflect.TypeFor[gen.CreateEdgeJSONRequestBody](),
+	"POST /v1/sessions":                         reflect.TypeFor[gen.CreateSessionJSONRequestBody](),
 	"PATCH /v1/settings":                        reflect.TypeFor[gen.UpdateSettingsJSONRequestBody](),
 	"PUT /v1/policies/{name}":                   reflect.TypeFor[gen.ApplyPolicyJSONRequestBody](),
 	"POST /v1/policies:dryRun":                  reflect.TypeFor[gen.DryRunPolicyJSONRequestBody](),

@@ -46,6 +46,15 @@ type IdentityProject struct {
 	RegisteredAt pgtype.Timestamptz
 }
 
+type IdentitySession struct {
+	ID        pgtype.UUID
+	Hash      []byte
+	UserName  string
+	CreatedAt pgtype.Timestamptz
+	ExpiresAt pgtype.Timestamptz
+	EndedAt   pgtype.Timestamptz
+}
+
 type IdentityToken struct {
 	ID          pgtype.UUID
 	PrincipalID pgtype.UUID
