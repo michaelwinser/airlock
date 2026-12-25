@@ -85,7 +85,9 @@ func (pp people) principal(r *http.Request, token string) (principal, error) {
 	return principal{kind: principalUser, name: u.Name, user: u, session: sess}, nil
 }
 
-var errSessionEnded = fmt.Errorf("%w: the session has ended or expired; sign in again", errUnauthorized)
+var errSessionEnded = errors.Join(errUnauthorized, errEnded)
+
+var errEnded = errors.New("the session has ended or expired; sign in again")
 
 // authenticate admits requests carrying the admin token, an edge token
 // or a session token, and sign-in requests, which carry none.

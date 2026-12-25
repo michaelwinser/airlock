@@ -108,8 +108,9 @@ func TestSessions(t *testing.T) {
 		return postAs(t, h, "/v1/sessions", "", `{"name":"`+name+`","password":"`+pw+`"}`)
 	}
 
-	if w := signIn("vera", "wrong"); w.Code != 401 || !strings.Contains(w.Body.String(), "wrong name or password") {
-		t.Errorf("wrong password: %d %s", w.Code, w.Body)
+	// A person is told only why, not how to send an API token.
+	if p := decode[gen.Problem](t, signIn("vera", "wrong"), 401); p.Detail == nil || *p.Detail != "wrong name or password" {
+		t.Errorf("wrong password: %+v", p)
 	}
 	if w := signIn("nobody", "vera's password"); w.Code != 401 {
 		t.Errorf("unknown user: %d", w.Code)
@@ -142,8 +143,8 @@ func TestSessions(t *testing.T) {
 	if w := do(t, h, http.MethodDelete, "/v1/sessions/current", vera); w.Code != 204 {
 		t.Fatalf("sign out: %d %s", w.Code, w.Body)
 	}
-	if w := do(t, h, http.MethodGet, "/v1/me", vera); w.Code != 401 || !strings.Contains(w.Body.String(), "sign in again") {
-		t.Errorf("after sign-out: %d %s", w.Code, w.Body)
+	if p := decode[gen.Problem](t, do(t, h, http.MethodGet, "/v1/me", vera), 401); p.Detail == nil || *p.Detail != "the session has ended or expired; sign in again" {
+		t.Errorf("after sign-out: %+v", p)
 	}
 
 	// Removed from the users file, a live session stops working.
