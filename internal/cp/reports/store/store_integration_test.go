@@ -262,6 +262,121 @@ func TestExportDecisionsAndFindings(t *testing.T) {
 	}
 }
 
+// seedReports adds, to seed and seedPolicy: left-pad 1.2.0 used by
+// team/b; publish times (left-pad 1.3.0 newest; six 1.17.0, which nobody
+// used, newer than 1.16.0); six 1.17.0 pending for 5 hours; the two
+// GHSA-1 findings in one group; and refused fetches.
+func (h *harness) seedReports(t *testing.T) {
+	t.Helper()
+	pb := uuidOf(t, projB)
+	h.exec(t, `INSERT INTO catalog.versions (package_purl, version, first_seen_at, published_at, source) VALUES
+		('pkg:npm/left-pad', '1.2.0', $1, $1::timestamptz - interval '20 days', 'usage'),
+		('pkg:pypi/six', '1.17.0', $1, $1::timestamptz - interval '1 day', 'upstream')`, t0)
+	h.exec(t, `UPDATE catalog.versions SET published_at = $1::timestamptz - interval '10 days' WHERE version = '1.3.0'`, t0)
+	h.exec(t, `UPDATE catalog.versions SET published_at = $1::timestamptz - interval '30 days' WHERE version = '1.16.0'`, t0)
+	h.exec(t, `INSERT INTO ledger.usage_summary (project_id, version_id, first_seen, last_seen, build_count)
+		SELECT $1, id, $2, $2, 1 FROM catalog.versions WHERE version = '1.2.0'`, pb, t0)
+	h.exec(t, `INSERT INTO policy.decisions (id, version_id, purl, state, shadow_state, matches, created_at, updated_at)
+		SELECT '01900000-0000-0000-0000-0000000000aa', id, 'pkg:pypi/six@1.17.0', 'pending', 'pending', '[{"rule":"new-release","mode":"enforce"}]', $1::timestamptz - interval '9 hours', $1
+		FROM catalog.versions WHERE version = '1.17.0'`, t0)
+	h.exec(t, `INSERT INTO policy.decision_events (decision_id, from_state, to_state, from_shadow, to_shadow, matches, cause, at) VALUES
+		('01900000-0000-0000-0000-0000000000aa', NULL, 'allowed', NULL, 'allowed', '[]', 'new version', $1::timestamptz - interval '9 hours'),
+		('01900000-0000-0000-0000-0000000000aa', 'allowed', 'pending', 'allowed', 'pending', '[]', 'policy', $1::timestamptz - interval '5 hours'),
+		('01900000-0000-0000-0000-0000000000aa', 'pending', 'pending', 'pending', 'pending', '[]', 'policy', $1::timestamptz - interval '1 hour')`, t0)
+	h.exec(t, `UPDATE vuln.findings SET group_id = (SELECT min(id::text)::uuid FROM vuln.findings WHERE advisory_id = 'GHSA-1') WHERE advisory_id = 'GHSA-1'`)
+	for _, ev := range []struct {
+		project any
+		purl    string
+		status  int
+	}{{pb, "pkg:pypi/six", 403}, {pb, "pkg:pypi/six", 403}, {nil, "pkg:npm/left-pad", 401}} {
+		version := "1.17.0"
+		if ev.status == 401 {
+			version = "1.3.0"
+		}
+		h.exec(t, `INSERT INTO ledger.usage_events (id, at, received_at, edge_id, identity, project_id, ecosystem, kind, purl, version, filename, status, cache, bytes, duration_ms, user_agent, request_id)
+			VALUES (gen_random_uuid(), $1, $1, $2, '', $3, 'pypi', 'artifact', $4, $5, 'f', $6, 'unknown', 0, 1, '', 'r')`,
+			t0.Add(-time.Hour), uuidOf(t, edge), ev.project, ev.purl, version, ev.status)
+	}
+}
+
+// rows renders a report's rows as text, one line each, for comparing.
+func rows(r reports.Report) []string {
+	out := make([]string, len(r.Rows))
+	for i, row := range r.Rows {
+		vals := make([]string, len(row))
+		for j, v := range row {
+			switch x := v.(type) {
+			case time.Time:
+				vals[j] = x.UTC().Format(time.RFC3339)
+			case []string:
+				vals[j] = "[" + strings.Join(x, " ") + "]"
+			default:
+				vals[j] = fmt.Sprint(x)
+			}
+		}
+		out[i] = strings.Join(vals, ",")
+	}
+	return out
+}
+
+func TestReports(t *testing.T) {
+	h := newHarness(t, false) // Reports need no storage.
+	h.seed(t)
+	h.seedPolicy(t)
+	h.seedReports(t)
+	run := func(name string, p reports.Params) []string {
+		t.Helper()
+		r, err := h.store.Report(t.Context(), name, p)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(r.Columns) != len(r.Rows[0]) {
+			t.Fatalf("%s: %d columns, rows of %d", name, len(r.Columns), len(r.Rows[0]))
+		}
+		return rows(r)
+	}
+	for name, tc := range map[string]struct {
+		p    reports.Params
+		want []string
+	}{
+		"usage-by-ecosystem": {reports.Params{}, []string{
+			"team/a,npm,1,1,2026-12-25T13:00:00Z", "team/a,pypi,1,1,2026-12-25T13:00:00Z",
+			"team/b,npm,1,1,2026-12-25T12:00:00Z", "team/b,pypi,1,1,2026-12-25T12:00:00Z",
+		}},
+		"version-drift": {reports.Params{}, []string{
+			"pkg:pypi/six,pypi,1,[1.16.0],1.17.0,2,2",
+			"pkg:npm/left-pad,npm,2,[1.2.0 1.3.0],1.3.0,2,1",
+		}},
+		"pending-age": {reports.Params{}, []string{
+			"d_01J0000000000000000000005A,pkg:pypi/six,pypi,1.17.0,2026-12-25T07:00:00Z,5,[new-release]",
+		}},
+		"exposure": {reports.Params{Since: t0.AddDate(0, 0, -1)}, []string{"2026-12-24T00:00:00Z,0,0,0,0,0", "2026-12-25T00:00:00Z,2,1,0,2,2"}},
+		"blocked-fetches": {reports.Params{}, []string{
+			"team/b,pypi,pkg:pypi/six,1.17.0,403,2,2026-12-25T11:00:00Z,pending,[new-release],pending approval or a requirement",
+			",pypi,pkg:npm/left-pad,1.3.0,401,1,2026-12-25T11:00:00Z,denied,[age no-critical],no valid identity",
+		}},
+		"usage-by-ecosystem, team/b": {reports.Params{Project: "team/b"}, []string{"team/b,npm,1,1,2026-12-25T12:00:00Z", "team/b,pypi,1,1,2026-12-25T12:00:00Z"}},
+	} {
+		got := run(strings.Split(name, ",")[0], tc.p)
+		if strings.Join(got, "\n") != strings.Join(tc.want, "\n") {
+			t.Errorf("%s:\n got %q\nwant %q", name, got, tc.want)
+		}
+	}
+	var invalid *reports.InvalidError
+	if _, err := h.store.Report(t.Context(), "pending-age", reports.Params{Project: "team/a"}); !errors.As(err, &invalid) {
+		t.Errorf("a parameter the report does not take: %v", err)
+	}
+	if _, err := h.store.Report(t.Context(), "exposure", reports.Params{Since: t0, Until: t0.AddDate(0, 0, -1)}); !errors.As(err, &invalid) {
+		t.Errorf("since after until: %v", err)
+	}
+	if _, err := h.store.Report(t.Context(), "nope", reports.Params{}); !errors.Is(err, reports.ErrNotFound) {
+		t.Errorf("unknown report: %v", err)
+	}
+	if got := len(h.store.Catalog()); got != 5 {
+		t.Errorf("catalog: %d reports", got)
+	}
+}
+
 // TestExportPages: a dataset larger than one page is exported whole.
 func TestExportPages(t *testing.T) {
 	h := newHarness(t, true)

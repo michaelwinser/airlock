@@ -66,7 +66,8 @@ CREATE TABLE policy.pv_decisions (
     shadow_state text        NOT NULL,
     rules        text[]      NOT NULL,
     created_at   timestamptz NOT NULL,
-    updated_at   timestamptz NOT NULL
+    updated_at   timestamptz NOT NULL,
+    state_since  timestamptz NOT NULL
 );
 
 CREATE SCHEMA vuln;

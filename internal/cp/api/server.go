@@ -59,8 +59,8 @@ type Options struct {
 	// VEX records VEX statements; nil (vuln disabled) makes those
 	// endpoints say so.
 	VEX vuln.VEXService
-	// Exports writes datasets to storage; nil (no storage.url) makes the
-	// exports endpoints say so.
+	// Exports is the reports module: the report catalog, and exports
+	// (which say so when there is no storage); nil makes both say so.
 	Exports reports.Service
 	// Archive is the ledger archive; nil without storage.
 	Archive ledger.Archive

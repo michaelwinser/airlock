@@ -69,6 +69,7 @@ type PolicyPvDecision struct {
 	Rules       []string
 	CreatedAt   pgtype.Timestamptz
 	UpdatedAt   pgtype.Timestamptz
+	StateSince  pgtype.Timestamptz
 }
 
 type ReportsExport struct {

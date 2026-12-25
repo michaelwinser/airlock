@@ -4,7 +4,7 @@
 version: "2"
 sql:
   - engine: postgresql
-    queries: [exports.sql, datasets.sql]
+    queries: [exports.sql, datasets.sql, reports.sql]
     schema: [published_views.sql, ../../../../../migrations/0030_reports_exports.sql]
     gen:
       go:

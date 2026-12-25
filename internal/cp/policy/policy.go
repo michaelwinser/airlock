@@ -7,7 +7,8 @@
 // the reports module, whose columns are only ever added:
 //   - policy.pv_decisions: id, version_id, purl (versioned), state,
 //     shadow_state, rules (the names of the rules that matched, sorted,
-//     distinct), created_at, updated_at.
+//     distinct), created_at, updated_at, state_since (when it last entered
+//     its state).
 package policy
 
 import (

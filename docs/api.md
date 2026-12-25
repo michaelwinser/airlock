@@ -290,6 +290,28 @@ many events were `accepted` (new) and `duplicates` (already recorded),
 and lists `rejected` events with a reason; resending those cannot
 succeed. Unknown fields are ignored on this endpoint only.
 
+## Reports
+
+`GET /v1/reports` (`airlockctl report`) lists the report catalog: each
+report's name, title, description and the parameters it takes.
+`GET /v1/reports/{name}` (`airlockctl report <name>`) runs one, now, from
+the modules' published views, and returns a table: `columns` (name and
+type: `string`, `integer`, `number`, `time`, `date` or `list`) and `rows`
+(arrays of values in column order; a missing value is `null`). `project`
+(path or `prj_` ID), `since` and `until` (UTC dates, `YYYY-MM-DD`) apply
+where the report takes them; any other is `bad-request`, as is a window
+over 366 days.
+
+| Report | What | Takes |
+|---|---|---|
+| `usage-by-ecosystem` | Per project and ecosystem, the packages and versions it used (default the last 30 days) | project, since |
+| `version-drift` | Packages used in more than one version, or not in their newest known release by publish time (default 90 days) | project, since |
+| `pending-age` | Versions waiting for approval or a requirement, oldest first, with hours waited | |
+| `exposure` | Per day, open findings (once per vulnerability) in versions projects had fetched by then; VEX not applied (default 30 days) | project, since, until |
+| `blocked-fetches` | Fetches refused with 401 or 403 (default 7 days), with the version's decision now and a best reading of why | project, since |
+
+A licence inventory needs licence data in the catalog, which comes next.
+
 ## Exports
 
 `POST /v1/exports` (`airlockctl export create`) starts an export of a
