@@ -36,4 +36,4 @@ Together they add about 350 packages to the build, most of them the AWS SDK v2 t
 
 - ROADMAP: M8 is marked on hold; M9 becomes M9a and M9b.
 - `airlock-cp` gains `storage.*` configuration (docs/configuration.md) and a storage package in the control plane.
-- The archive sweep is the first job that drops ledger data from Postgres, as ADR-0014 decided: it exports, verifies, records the segment, and only then drops a month's partition. The retention defaults are unchanged (`ledger.hot` 90 days, the archive forever).
+- The archive sweep is the first job that drops ledger data from Postgres, as ADR-0014 decided: it exports, verifies, records the segment, and only then drops a month's partition. The retention defaults are unchanged: every `ledger.*` setting defaults to `0` (forever), so the sweep archives only for an operator who sets `ledger.hot`. DESIGN §9.1's suggested 90 days is not made a default (changing a retention default is the owner's decision, ARCH-DATA-9).
