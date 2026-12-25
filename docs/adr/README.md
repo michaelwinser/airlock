@@ -23,3 +23,4 @@ Each record states one accepted decision. They are never edited after acceptance
 | [0017](0017-approvals-and-waivers-over-engine-cooldown.md) | Approvals and waivers work with the engine's cooldown; release data comes from a swappable source | Accepted |
 | [0018](0018-m7-integrations.md) | Third-party integrations in M7: faked Dependency-Track in PR CI, ClamAV reference scanner, Standard Webhooks signing, opt-in VEX in policy | Accepted |
 | [0019](0019-m9-split-storage-and-archive-format.md) | Split M9 into M9a and M9b; exports and the archive through gocloud.dev/blob with the engine's `storage.url` forms; Parquet archives | Accepted |
+| [0020](0020-m9b-local-accounts-roles-and-web-ui.md) | M9b: local accounts and roles first, OIDC later; the web UI as an in-process API client | Accepted |

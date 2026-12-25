@@ -278,7 +278,7 @@ Sizes are relative: S ≈ 1 week, M ≈ 2–3 weeks, L ≈ 4+ weeks. They assume
 
 ## M9: Dashboards, exports and web UI (M→L)
 
-**Split (ADR-0019):** **M9a** is exports, the ledger archive, the report catalogue and `airlockctl top`, with the archive round trip and the export exit criterion. **M9b** is the web UI with SSO and RBAC, with the page and UI-approval exit criteria. Each is accepted with its own demo. Exports and the archive are stored through `gocloud.dev/blob` with the engine's `storage.url` forms, and archives are Parquet.
+**Split (ADR-0019):** **M9a** is exports, the ledger archive, the report catalogue and `airlockctl top`, with the archive round trip and the export exit criterion. **M9b** is the web UI with local accounts and RBAC (ADR-0020; OIDC in M10), with the page and UI-approval exit criteria. Each is accepted with its own demo. Exports and the archive are stored through `gocloud.dev/blob` with the engine's `storage.url` forms, and archives are Parquet.
 
 **Goal:** the control plane's analysis and visibility surface (G8).
 
@@ -294,7 +294,7 @@ Sizes are relative: S ≈ 1 week, M ≈ 2–3 weeks, L ≈ 4+ weeks. They assume
   - blocked-fetch explanations
 - `airlockctl top`: a live text dashboard.
 - Web UI (`html/template` + htmx), read-only first. Then approve, deny and waive actions.
-- Human SSO (OIDC) and RBAC replace the admin token for people.
+- Local accounts (a users file with bcrypt hashes) and RBAC replace the admin token for people; approvals in the UI are attributed to the signed-in approver and checked against the rule's group (ADR-0020). **OIDC moves to M10** (owner, 2026-12-25).
 
 **Exit criteria**
 - e2e: every page renders from fixture data.
@@ -315,6 +315,7 @@ Sizes are relative: S ≈ 1 week, M ≈ 2–3 weeks, L ≈ 4+ weeks. They assume
 - Per-project `identity.mode: asserted | verified`, then an org-wide "verified required" switch.
 - The same wire format as stage 1. Clients only add a secret (the password field, or a token value in place of the name).
 - Optional: CI OIDC exchange, if Forgejo Actions (or the CI in use) issues OIDC tokens.
+- Human sign-in with OIDC (moved from M9b, ADR-0020): another way to get the same session, roles mapped from claims, tested against a fake provider in the repository; a setup checklist for a real provider.
 - Migration tooling: `airlockctl identity audit` lists projects still on asserted identity, with their last-seen time.
 
 **Exit criteria**
