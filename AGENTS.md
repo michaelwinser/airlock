@@ -22,6 +22,7 @@ All new code is Go. Airlock is MIT-licensed. The engine is GPL-3.0 and is used o
 | Doing anything | This file, then [docs/ARCHITECTURE_STANDARDS.md](docs/ARCHITECTURE_STANDARDS.md) and [docs/CODING_STANDARDS.md](docs/CODING_STANDARDS.md) |
 | Implementing a roadmap item | Its milestone in [docs/ROADMAP.md](docs/ROADMAP.md), and the DESIGN sections it references |
 | Touching identity, policy, the ledger or the engine | [docs/DESIGN.md](docs/DESIGN.md) §5, §7, §9 and §11 respectively |
+| Touching the request path (gateway, admission, engine config) | [docs/request-lifecycle.md](docs/request-lifecycle.md) |
 | Asking "why do we need this?" | [docs/PRD.md](docs/PRD.md). Requirement IDs look like `FR-3.4`. |
 
 Standards rules have IDs (`ARCH-PLANE-1`, `CODE-ERR-2`). Cite them in commit messages, PR descriptions and review comments.
