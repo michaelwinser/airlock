@@ -3,7 +3,7 @@
 version: "2"
 sql:
   - engine: postgresql
-    schema: [../../../../../migrations/0002_identity_projects.sql, ../../../../../migrations/0003_identity_builds_edges.sql, ../../../../../migrations/0007_identity_settings.sql, ../../../../../migrations/0016_identity_build_metadata.sql] # Only this module's migrations (ARCH-MOD-3).
+    schema: [../../../../../migrations/0002_identity_projects.sql, ../../../../../migrations/0003_identity_builds_edges.sql, ../../../../../migrations/0007_identity_settings.sql, ../../../../../migrations/0016_identity_build_metadata.sql, ../../../../../migrations/0036_identity_sessions.sql] # Only this module's migrations (ARCH-MOD-3).
     queries: .
     gen:
       go:

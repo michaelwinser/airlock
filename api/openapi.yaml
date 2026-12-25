@@ -689,6 +689,52 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/EdgeToken" }
         default: { $ref: "#/components/responses/Problem" }
+  /v1/sessions:
+    post:
+      operationId: createSession
+      summary: Sign in
+      description: >-
+        Signs a person in with an account from the users file
+        (auth.users_file, ADR-0020) and returns a session token, in this
+        response only; the control plane keeps a hash. Send it as a bearer
+        token until it expires. A wrong name or password is
+        `unauthorized`, without saying which. Audited. Needs no token.
+      tags: [identity]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SessionCreate" }
+      responses:
+        "201":
+          description: Signed in.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/sessions/current:
+    delete:
+      operationId: endSession
+      summary: Sign out
+      description: Ends the session whose token the request carries. Audited.
+      tags: [identity]
+      responses:
+        "204": { description: Signed out. }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/me:
+    get:
+      operationId: getMe
+      summary: Who the request's token is
+      description: The admin token, an edge, or a signed-in person with their roles now.
+      tags: [identity]
+      responses:
+        "200":
+          description: The caller.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        default: { $ref: "#/components/responses/Problem" }
   /v1/dataplane/snapshot:
     get:
       operationId: getSnapshot
@@ -1116,6 +1162,29 @@ components:
           type: array
           description: Each problem, when there are several, such as in a policy document.
           items: { type: string }
+    SessionCreate:
+      type: object
+      additionalProperties: false
+      required: [name, password]
+      properties:
+        name: { type: string, maxLength: 64 }
+        password: { type: string, maxLength: 72 }
+    Session:
+      type: object
+      required: [token, user, roles, expires_at]
+      properties:
+        token: { type: string, description: "The session token (als_…), shown once." }
+        user: { type: string }
+        roles: { type: array, items: { type: string }, description: "viewer, developer, policy-admin, admin or approver:<group>." }
+        expires_at: { type: string, format: date-time }
+    Me:
+      type: object
+      required: [kind, name, roles]
+      properties:
+        kind: { type: string, enum: [admin, edge, user] }
+        name: { type: string, description: "The person's or edge's name; admin for the admin token." }
+        roles: { type: array, items: { type: string }, description: "What the caller may do: admin for the admin token, none for an edge." }
+        expires_at: { type: string, format: date-time, description: "When a person's session ends." }
     PolicyApply:
       type: object
       additionalProperties: false

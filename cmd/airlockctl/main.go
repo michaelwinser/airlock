@@ -16,6 +16,7 @@ func main() {
 	}
 	os.Exit(cli.Run(os.Args[1:], cli.Env{
 		Stdout: os.Stdout,
+		Stdin:  os.Stdin,
 		Stderr: os.Stderr,
 		Lookup: os.LookupEnv,
 		Home:   home,

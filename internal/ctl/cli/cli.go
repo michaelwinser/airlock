@@ -24,7 +24,9 @@ type Lookup func(string) (string, bool)
 // Env is what a command may touch outside its arguments.
 type Env struct {
 	Stdout, Stderr io.Writer
-	Lookup         Lookup
+	// Stdin is standard input, for commands that read it; nil is empty.
+	Stdin  io.Reader
+	Lookup Lookup
 	// Home is the user's home directory, or "" if unknown.
 	Home string
 	// Getwd returns the working directory, for relative paths in flags.
@@ -94,6 +96,6 @@ func newRoot(env Env) *cobra.Command {
 	root.SetErr(env.Stderr)
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageError{err} })
 	root.AddCommand(newSetup(env), newCI(env), newStatus(env), newProject(env), newEdge(env), newPackage(env), newUsage(env), newBuild(env), newAnomaly(env), newSettings(env), newVulns(env), newFindings(env), newAdvisory(env), newPolicy(env), newDecision(env), newWhy(env), newSBOM(env),
-		newPending(env), newDecide(env, true), newDecide(env, false), newRequest(env), newWaiver(env), newVEX(env), newDTrack(env), newExport(env), newLedger(env), newReport(env), newTop(env))
+		newPending(env), newDecide(env, true), newDecide(env, false), newRequest(env), newWaiver(env), newVEX(env), newDTrack(env), newExport(env), newLedger(env), newReport(env), newTop(env), newAuth(env))
 	return root
 }

@@ -10,9 +10,26 @@ do not know.
 
 ## Authentication
 
-Every `/v1` request needs `Authorization: Bearer <token>`. In M2 the only
-token is the admin token (`auth.admin_token`, docs/configuration.md); roles
-and per-user tokens come later (DESIGN §10).
+Every `/v1` request needs `Authorization: Bearer <token>`, except signing
+in. A token is one of:
+
+- the **admin token** (`auth.admin_token`, docs/configuration.md): every
+  permission, for automation and the CLI;
+- an **edge token** (`alk_edge_…`): only the data-plane endpoints;
+- a person's **session token** (`als_…`, ADR-0020): `POST /v1/sessions`
+  with `{"name", "password"}` of an account in the users file
+  (`auth.users_file`) returns one, valid for `auth.session_ttl` (12h by
+  default) or until `DELETE /v1/sessions/current`. A wrong name or
+  password is `unauthorized` without saying which. What a person may do
+  is their roles' (DESIGN §10), read from the users file on each request,
+  so a role removed there is gone at once; a session of a user removed
+  from the file stops working. Until each operation names its role (next
+  in M9b), people may read (`GET`) and sign out; everything else still
+  takes the admin token.
+
+`GET /v1/me` says who a token is: `admin`, an edge, or a person with
+their roles and when their session ends. Signing in and out is audited
+(`session.start`, `session.end`).
 
 ## Status
 

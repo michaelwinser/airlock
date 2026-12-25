@@ -264,9 +264,14 @@ type Database struct {
 
 // Auth is how API callers authenticate.
 type Auth struct {
-	// AdminToken is a bearer token with every permission. It is the only
-	// API credential until roles and tokens arrive (DESIGN §10).
+	// AdminToken is a bearer token with every permission, for automation
+	// and the CLI.
 	AdminToken secret.String `yaml:"admin_token"`
+	// UsersFile lists the people who may sign in, with bcrypt password
+	// hashes and roles (ADR-0020); empty turns sign-in off.
+	UsersFile string `yaml:"users_file"`
+	// SessionTTL is how long a sign-in lasts.
+	SessionTTL config.Duration `yaml:"session_ttl"`
 }
 
 // minTokenLen keeps admin tokens out of guessing range: 32 characters of
@@ -288,6 +293,7 @@ func Default() Config {
 		},
 		DTrack:  DTrack{PullEvery: config.Duration(time.Hour), UploadDelay: config.Duration(time.Minute)},
 		Storage: Storage{LinkTTL: config.Duration(15 * time.Minute)},
+		Auth:    Auth{SessionTTL: config.Duration(12 * time.Hour)},
 	}
 }
 
@@ -338,6 +344,9 @@ func (c Config) Validate() error {
 	errs = append(errs, c.Upstream.validate()...)
 	errs = append(errs, c.DTrack.validate(c.Vuln.Enabled)...)
 	errs = append(errs, c.Storage.validate()...)
+	if d := c.Auth.SessionTTL.D(); d < 5*time.Minute || d > 30*24*time.Hour {
+		bad("auth.session_ttl %s is out of range (5m to 30d)", d)
+	}
 	if n := len(c.Auth.AdminToken.Reveal()); n < minTokenLen {
 		bad("auth.admin_token must be at least %d characters (it has %d)", minTokenLen, n)
 	}

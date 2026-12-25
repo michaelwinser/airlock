@@ -38,6 +38,8 @@ import (
 	"github.com/michaelwinser/airlock/internal/cp/catalog/upstream"
 	"github.com/michaelwinser/airlock/internal/cp/connectors"
 	"github.com/michaelwinser/airlock/internal/cp/cpconfig"
+	"github.com/michaelwinser/airlock/internal/cp/identity"
+	"github.com/michaelwinser/airlock/internal/cp/identity/accounts"
 	identitystore "github.com/michaelwinser/airlock/internal/cp/identity/store"
 	"github.com/michaelwinser/airlock/internal/cp/jobs"
 	"github.com/michaelwinser/airlock/internal/cp/ledger"
@@ -180,6 +182,10 @@ func Run(ctx context.Context, opts Options) error {
 	if err != nil {
 		return fmt.Errorf("jobs: %w", err)
 	}
+	accts, err := peopleAccounts(cfg.Auth, opts.Log)
+	if err != nil {
+		return err
+	}
 	mux := http.NewServeMux()
 	mux.Handle("/v1/", api.Handler(api.Options{
 		Version: buildinfo.Get().Version, AdminToken: cfg.Auth.AdminToken,
@@ -187,7 +193,7 @@ func Run(ctx context.Context, opts Options) error {
 		Policy: policies, DryRun: dryRunner{decider, ledgers}, Catalog: catalog, Log: opts.Log,
 		SBOM: sboms, DTrack: dtrackOption(dt), Scans: policies,
 		Metrics: reg, Retention: retention(cfg.Ledger), Jobs: jobCounter{pool}, Vuln: vulns.feeds(), Reports: vulns.reports(), Ingest: vulns.ingester(), VEX: vulns.vexService(), Exports: exports, Archive: archives,
-		Clock: opts.Clock,
+		Clock: opts.Clock, Accounts: accts, Sessions: idents, SessionTTL: cfg.Auth.SessionTTL.D(),
 	}))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "ok\n") // Liveness only; nothing to do on a failed write.
@@ -528,6 +534,19 @@ func archiveModule(pool *pgxpool.Pool, blobs *blobstore.Store, queue *jobs.Queue
 	}
 	a := archive.New(archive.Options{Pool: pool, Blobs: blobs, Queue: queue, Clock: opts.Clock, IDs: ids, Log: opts.Log, Hot: cfg.Hot.D()})
 	return a, a.Kinds()
+}
+
+// peopleAccounts opens the users file (ADR-0020); nil, and sign-in off,
+// without one.
+func peopleAccounts(c cpconfig.Auth, log *slog.Logger) (identity.Accounts, error) {
+	if c.UsersFile == "" {
+		return nil, nil
+	}
+	f, err := accounts.Open(c.UsersFile, log)
+	if err != nil {
+		return nil, fmt.Errorf("auth.users_file: %w", err)
+	}
+	return f, nil
 }
 
 // exportsModule is the reports module: the report catalog, and exports,
