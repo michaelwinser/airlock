@@ -231,6 +231,28 @@ func (q *Queries) LockScheduler(ctx context.Context) (bool, error) {
 	return pg_try_advisory_xact_lock, err
 }
 
+const release = `-- name: Release :execrows
+UPDATE jobs.queue SET locked_until = NULL, updated_at = $1
+WHERE jobs.queue.id = $2 AND jobs.queue.attempts = $3
+`
+
+type ReleaseParams struct {
+	Now     pgtype.Timestamptz
+	JobID   pgtype.UUID
+	Attempt int32
+}
+
+// Gives up a claim without counting it as a failure (the worker is
+// shutting down), so that another worker can claim the job at once rather
+// than after the lease.
+func (q *Queries) Release(ctx context.Context, arg ReleaseParams) (int64, error) {
+	result, err := q.db.Exec(ctx, release, arg.Now, arg.JobID, arg.Attempt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const retry = `-- name: Retry :execrows
 UPDATE jobs.queue SET locked_until = NULL, run_at = $1, last_error = $2, updated_at = $3
 WHERE jobs.queue.id = $4 AND jobs.queue.attempts = $5
