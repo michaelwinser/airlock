@@ -40,6 +40,7 @@ import (
 	"github.com/michaelwinser/airlock/internal/cp/cpconfig"
 	identitystore "github.com/michaelwinser/airlock/internal/cp/identity/store"
 	"github.com/michaelwinser/airlock/internal/cp/jobs"
+	"github.com/michaelwinser/airlock/internal/cp/ledger"
 	"github.com/michaelwinser/airlock/internal/cp/ledger/archive"
 	ledgerstore "github.com/michaelwinser/airlock/internal/cp/ledger/store"
 	"github.com/michaelwinser/airlock/internal/cp/policy"
@@ -161,7 +162,8 @@ func Run(ctx context.Context, opts Options) error {
 	}
 	ledgers := ledgerstore.New(pool, opts.Clock, idents, catalog)
 	ledgers.SetHot(cfg.Ledger.Hot.D())
-	kinds = append(kinds, archiveKinds(pool, store, ids, cfg.Ledger, opts)...)
+	archives, archiveJobs := archiveModule(pool, store, queue, ids, cfg.Ledger, opts)
+	kinds = append(kinds, archiveJobs...)
 	sboms := sbomexport.New(sbomexport.Options{
 		Ledger: ledgers, Decisions: policies, Clock: opts.Clock, IDs: ids, Tool: "airlock-" + buildinfo.Get().Version,
 	})
@@ -184,7 +186,7 @@ func Run(ctx context.Context, opts Options) error {
 		Database: database{pool}, Identity: idents, Ledger: ledgers,
 		Policy: policies, DryRun: dryRunner{decider, ledgers}, Catalog: catalog, Log: opts.Log,
 		SBOM: sboms, DTrack: dtrackOption(dt), Scans: policies,
-		Metrics: reg, Retention: retention(cfg.Ledger), Jobs: jobCounter{pool}, Vuln: vulns.feeds(), Reports: vulns.reports(), Ingest: vulns.ingester(), VEX: vulns.vexService(), Exports: exports,
+		Metrics: reg, Retention: retention(cfg.Ledger), Jobs: jobCounter{pool}, Vuln: vulns.feeds(), Reports: vulns.reports(), Ingest: vulns.ingester(), VEX: vulns.vexService(), Exports: exports, Archive: archives,
 		Clock: opts.Clock,
 	}))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -518,13 +520,14 @@ func releasesModule(cfg cpconfig.Upstream, cat catalog.Service, opts Options) ([
 	}).Kinds(), nil
 }
 
-// archiveKinds is the ledger archive sweep, when ledger.hot is set (which
-// configuration checks needs storage).
-func archiveKinds(pool *pgxpool.Pool, blobs *blobstore.Store, ids id.Generator, cfg cpconfig.Ledger, opts Options) []jobs.Kind {
-	if cfg.Hot.D() <= 0 || blobs == nil {
-		return nil
+// archiveModule is the ledger archive: the sweep (which acts only with
+// ledger.hot set) and rehydrating. Nil without storage.
+func archiveModule(pool *pgxpool.Pool, blobs *blobstore.Store, queue *jobs.Queue, ids id.Generator, cfg cpconfig.Ledger, opts Options) (ledger.Archive, []jobs.Kind) {
+	if blobs == nil {
+		return nil, nil
 	}
-	return []jobs.Kind{archive.New(archive.Options{Pool: pool, Blobs: blobs, Clock: opts.Clock, IDs: ids, Log: opts.Log, Hot: cfg.Hot.D()}).Kind()}
+	a := archive.New(archive.Options{Pool: pool, Blobs: blobs, Queue: queue, Clock: opts.Clock, IDs: ids, Log: opts.Log, Hot: cfg.Hot.D()})
+	return a, a.Kinds()
 }
 
 // exportsModule is the reports module's exports. Its job always runs, so

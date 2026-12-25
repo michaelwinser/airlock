@@ -34,13 +34,17 @@ import (
 	"github.com/michaelwinser/airlock/internal/cp/audit"
 	"github.com/michaelwinser/airlock/internal/cp/blobstore"
 	"github.com/michaelwinser/airlock/internal/cp/jobs"
+	"github.com/michaelwinser/airlock/internal/cp/ledger"
 	"github.com/michaelwinser/airlock/internal/cp/ledger/store/query"
 	"github.com/michaelwinser/airlock/internal/shared/clock"
 	"github.com/michaelwinser/airlock/internal/shared/id"
 )
 
-// Kind is the sweep's job.
-const Kind = "ledger.archive"
+// Kinds of job.
+const (
+	Kind          = "ledger.archive"   // the sweep
+	KindRehydrate = "ledger.rehydrate" // loading a month back
+)
 
 // Every is how often the sweep runs.
 const Every = 6 * time.Hour
@@ -55,6 +59,7 @@ type Options struct {
 	Clock clock.Clock
 	IDs   id.Generator
 	Log   *slog.Logger
+	Queue *jobs.Queue
 	// Hot is ledger.hot: months wholly older than this are archived.
 	Hot time.Duration
 	// TempDir holds a file while it is verified; "" is the system's.
@@ -67,29 +72,27 @@ type Archiver struct{ opts Options }
 // New returns an Archiver.
 func New(opts Options) *Archiver { return &Archiver{opts: opts} }
 
-// Kind is the sweep's scheduled job.
-func (a *Archiver) Kind() jobs.Kind {
-	return jobs.Kind{Name: Kind, Timeout: 30 * time.Minute, MaxAttempts: 3, Backoff: 5 * time.Minute, Every: Every, Handle: func(ctx context.Context, _ jobs.Job) error {
-		_, err := a.Sweep(ctx)
-		return err
-	}}
-}
-
-// Segment is an archived month.
-type Segment struct {
-	Period     time.Time // the month's first day, UTC
-	Key        string
-	Rows       int64
-	Bytes      int64
-	SHA256     string
-	ArchivedAt time.Time
+// Kinds are the sweep, scheduled, and rehydrating a month.
+func (a *Archiver) Kinds() []jobs.Kind {
+	return []jobs.Kind{
+		{Name: Kind, Timeout: 30 * time.Minute, MaxAttempts: 3, Backoff: 5 * time.Minute, Every: Every, Handle: func(ctx context.Context, _ jobs.Job) error {
+			if err := a.expire(ctx); err != nil {
+				return err
+			}
+			_, err := a.Sweep(ctx)
+			return err
+		}},
+		{Name: KindRehydrate, Timeout: 30 * time.Minute, MaxAttempts: rehydrateAttempts, Backoff: time.Minute, Handle: a.load},
+	}
 }
 
 var partitionName = regexp.MustCompile(`^usage_events_(\d{4})_(\d{2})$`)
 
+var _ ledger.Archive = (*Archiver)(nil)
+
 // Sweep archives every month due, oldest first, and returns what it
 // archived. It stops at the first month that fails.
-func (a *Archiver) Sweep(ctx context.Context) ([]Segment, error) {
+func (a *Archiver) Sweep(ctx context.Context) ([]ledger.Segment, error) {
 	if a.opts.Hot <= 0 {
 		return nil, nil
 	}
@@ -98,7 +101,7 @@ func (a *Archiver) Sweep(ctx context.Context) ([]Segment, error) {
 		return nil, fmt.Errorf("list ledger partitions: %w", err)
 	}
 	cutoff := a.opts.Clock.Now().UTC().Add(-a.opts.Hot)
-	var out []Segment
+	var out []ledger.Segment
 	for _, name := range names {
 		m := partitionName.FindStringSubmatch(name)
 		if m == nil {
@@ -125,21 +128,21 @@ func Key(month time.Time) string {
 	return "ledger/usage_events/month=" + m + "/usage_events-" + m + ".parquet"
 }
 
-func (a *Archiver) archive(ctx context.Context, month time.Time, partition string) (Segment, error) {
+func (a *Archiver) archive(ctx context.Context, month time.Time, partition string) (ledger.Segment, error) {
 	// The partition's name matched partitionName, so it is safe in SQL.
 	q := query.New(a.opts.Pool)
 	if _, err := q.ArchiveSegment(ctx, date(month)); err == nil {
-		return Segment{}, errors.New("the month is recorded as archived but its partition exists: refusing to touch it; investigate before dropping " + partition)
+		return ledger.Segment{}, errors.New("the month is recorded as archived but its partition exists: refusing to touch it; investigate before dropping " + partition)
 	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return Segment{}, fmt.Errorf("read segment: %w", err)
+		return ledger.Segment{}, fmt.Errorf("read segment: %w", err)
 	}
-	seg := Segment{Period: month, Key: Key(month)}
+	seg := ledger.Segment{Period: month, Key: Key(month)}
 	wrote, err := a.write(ctx, month, &seg)
 	if err != nil {
-		return Segment{}, err
+		return ledger.Segment{}, err
 	}
 	if err := a.verify(ctx, seg, wrote); err != nil {
-		return Segment{}, err
+		return ledger.Segment{}, err
 	}
 	seg.ArchivedAt = a.opts.Clock.Now().UTC()
 	err = pgx.BeginFunc(ctx, a.opts.Pool, func(tx pgx.Tx) error {
@@ -174,13 +177,13 @@ func (a *Archiver) archive(ctx context.Context, month time.Time, partition strin
 		return nil
 	})
 	if err != nil {
-		return Segment{}, err //nolint:wrapcheck // Says what failed.
+		return ledger.Segment{}, err //nolint:wrapcheck // Says what failed.
 	}
 	return seg, nil
 }
 
 // write streams the month's events into storage.
-func (a *Archiver) write(ctx context.Context, month time.Time, seg *Segment) (summary, error) {
+func (a *Archiver) write(ctx context.Context, month time.Time, seg *ledger.Segment) (summary, error) {
 	pr, pw := io.Pipe()
 	file := sha256.New()
 	w := newWriter(io.MultiWriter(pw, file))
@@ -228,7 +231,7 @@ func (a *Archiver) events(ctx context.Context, month time.Time, w *writer) error
 
 // verify reads the stored file back, through storage, and checks it is
 // the file written and holds the events read.
-func (a *Archiver) verify(ctx context.Context, seg Segment, wrote summary) error {
+func (a *Archiver) verify(ctx context.Context, seg ledger.Segment, wrote summary) error {
 	f, size, sum, err := a.fetch(ctx, seg.Key)
 	if err != nil {
 		return err
@@ -267,19 +270,6 @@ func (a *Archiver) fetch(ctx context.Context, key string) (*os.File, int64, stri
 		return nil, 0, "", fmt.Errorf("read %s back: %w", key, err)
 	}
 	return f, n, hex.EncodeToString(h.Sum(nil)), nil
-}
-
-// Segments lists the archived months.
-func (a *Archiver) Segments(ctx context.Context) ([]Segment, error) {
-	rows, err := query.New(a.opts.Pool).ArchiveSegments(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("list archive segments: %w", err)
-	}
-	out := make([]Segment, len(rows))
-	for i, r := range rows {
-		out[i] = Segment{Period: r.Period.Time, Key: r.Key, Rows: r.Rows, Bytes: r.Bytes, SHA256: r.Sha256, ArchivedAt: r.ArchivedAt.Time}
-	}
-	return out, nil
 }
 
 func ts(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: true} }

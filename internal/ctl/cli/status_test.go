@@ -106,7 +106,7 @@ func TestStatusDetail(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	got := airlockctl(t, map[string]string{"AIRLOCK_SERVER": srv.URL, "AIRLOCK_TOKEN": testToken}, "status")
-	want := "Retention      hot 90d, archive forever, daily forever, builds forever, summary forever (nothing is pruned before the archive, M9)\n" +
+	want := "Retention      hot 90d, archive forever, daily forever, builds forever, summary forever (older months move to the archive: airlockctl ledger archive)\n" +
 		"Jobs           4 queued, 2 failed (vuln.sync 2; see the control plane's log)\n" +
 		"Advisories     12 from OSV\n" +
 		"               npm synced 2026-12-23T12:00:00Z\n" +

@@ -137,6 +137,16 @@ apply.
   before. A project's first network is its baseline. IDs are `anm_` and the
   ID of the event that raised it.
 
+- `GET /v1/ledger/archive` (`airlockctl ledger retention`, `ledger
+  archive`): the tiers' retention and every month the archive sweep moved
+  to storage (docs/archive.md), with rows, bytes, SHA-256 and any
+  rehydrated copy.
+- `POST /v1/ledger/archive/{month}/rehydrate` with `{"ttl_days": 1..30}`
+  (default 7; `airlockctl ledger rehydrate 2026-09 --ttl 3d --wait`):
+  queues loading the month into `ledger.rehydrated_YYYY_MM` and answers
+  202. Asking again for a loaded month extends it. A month not archived is
+  `not-found`; without storage, `bad-request`.
+
 Only artifact downloads that succeeded count (DESIGN §9, "As built in M2"),
 except for anomalies, which any shipped event with a project and a source
 IP can raise. In M2 edges ship package downloads only.

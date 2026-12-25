@@ -161,7 +161,7 @@ func finishExport(ctx context.Context, env Env, c *apiClient, exportID string, e
 	if err != nil {
 		return err
 	}
-	if e.State == gen.Failed {
+	if e.State == gen.ExportStateFailed {
 		return fmt.Errorf("export %s failed: %s", e.Id, deref(e.Error))
 	}
 	if ef.download != "" {
@@ -187,7 +187,7 @@ func getExport(ctx context.Context, c *apiClient, exportID string, wait bool) (*
 			return nil, nil, apiError(c.server, resp.StatusCode(), resp.Body)
 		}
 		e := resp.JSON200
-		if !wait || (e.State != gen.Queued && e.State != gen.Running) {
+		if !wait || (e.State != gen.ExportStateQueued && e.State != gen.ExportStateRunning) {
 			return e, resp.Body, nil
 		}
 		select {
