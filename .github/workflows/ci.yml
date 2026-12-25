@@ -84,6 +84,6 @@ jobs:
       - name: demo/m*.sh on fixtures
         env:
           DEMO_UPSTREAM: fixtures
-        run: for d in demo/m[0-9]*.sh; do "$d"; done
+        run: for d in demo/m[0-9]*.sh demo/mf[0-9]*.sh; do "$d"; done
       - if: always()
         run: make reset

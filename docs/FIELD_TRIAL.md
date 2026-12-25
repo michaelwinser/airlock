@@ -47,6 +47,19 @@ first. It provides:
 Done when: a demo brings a clean Docker host from nothing to a fetch through
 the edge, by following the guide, and an upgrade keeps the data.
 
+*As built:* `deploy/selfhost/` (README.md there), run with `airlock.sh`;
+`make demo M=f0` (demo/mf0.sh) checks it end to end. Two choices worth
+knowing:
+
+- The edge serves plain HTTP behind the proxy. The control plane keeps
+  TLS, with the bundle's own CA, because the edge only sends its token
+  over HTTPS. The proxy trusts that CA for the hop to the control plane.
+- `trusted_proxies` (new edge setting) is empty by default, and should name
+  the proxy exactly.
+
+The control plane's image now also carries `airlockctl`, for
+`airlock.sh ctl`.
+
 ### F1: dogfooding
 
 - This machine's Go module downloads for this repository go through the
