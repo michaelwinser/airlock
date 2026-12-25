@@ -127,3 +127,68 @@ func TestWebPagesRender(t *testing.T) {
 		t.Errorf("a report for the project: %d", code)
 	}
 }
+
+// TestWebApproval is an M9b exit criterion: a UI approval unblocks an
+// install. A version waits for the security group; a viewer and a
+// developer are refused when they try to decide, by the API's own role
+// and group checks; alice, an approver for security, approves it on the
+// pending page, and npm then installs it, the approval attributed to her.
+func TestWebApproval(t *testing.T) {
+	if mode() != "fixtures" {
+		t.Skip("publishes a package to the fixture registry")
+	}
+	ns := time.Now().UnixNano()
+	name := fmt.Sprintf("airlock-fixture-web-%d", ns)
+	purl := "pkg:npm/" + name + "@1.0.0"
+	path := "/npm/" + name + "/-/" + name + "-1.0.0.tgz"
+	publishNPM(t, name, "1.0.0")
+	const revision = "airlock_edge_snapshot_revision"
+	before := edgeMetric(t, revision)
+	applyPolicy(t, fmt.Sprintf("e2e-web-%d", ns), `  rules:
+    - name: approve-web
+      when: 'pkg.name.startsWith("airlock-fixture-web-")'
+      effect: require
+      require: { approval: { group: security } }
+      mode: enforce
+`)
+	waitFor(t, "the edge to hold the policy", func() bool { return edgeMetric(t, revision) > before })
+	if code, body := fetchWith(t, path, "e2e/web~b1"); code != 403 || !strings.Contains(body, "pending approval") {
+		t.Fatalf("%s: %d %q; want refused as pending approval", path, code, body)
+	}
+	c := cpClient(t)
+	waitFor(t, "an open approval request", func() bool {
+		r, err := c.GetApprovalWithResponse(t.Context(), purl)
+		return err == nil && r.JSON200 != nil
+	})
+	decide := url.Values{"purl": {purl}, "decision": {"approve"}, "back": {"/ui/pending"}}
+
+	for _, who := range []string{"vera", "dev"} {
+		b := signIn(t, who)
+		_, page := b.get("/ui/pending")
+		if !strings.Contains(page, purl) || strings.Contains(page, `action="/ui/approvals/decide"`) {
+			t.Errorf("%s's pending page: want the request, without a decide form", who)
+		}
+		if code, page := b.post("/ui/approvals/decide", decide); code != 403 || !strings.Contains(page, "Not done") {
+			t.Errorf("%s approving: HTTP %d, want 403", who, code)
+		}
+	}
+
+	alice := signIn(t, "alice")
+	_, page := alice.get("/ui/pending")
+	if !strings.Contains(page, `action="/ui/approvals/decide"`) {
+		t.Fatal("alice's pending page has no decide form")
+	}
+	start := time.Now()
+	code, page := alice.post("/ui/approvals/decide", decide)
+	if code != 200 || !strings.Contains(page, "Approved "+purl) {
+		t.Fatalf("alice approving: %d\n%s", code, page)
+	}
+	waitOK(t, path, start)
+	if got, err := install(t, installCase{client: "npm", pkg: name, version: "1.0.0"}, "e2e/web~i1"); err != nil || got != "1.0.0" {
+		t.Errorf("npm install after the UI approval: %q %v", got, err)
+	}
+	r, err := c.GetApprovalWithResponse(t.Context(), purl)
+	if err != nil || r.JSON200 == nil || r.JSON200.DecidedBy == nil || *r.JSON200.DecidedBy != "alice" {
+		t.Errorf("the approval: %v %s; want decided by alice", err, r.Body)
+	}
+}

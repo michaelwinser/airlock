@@ -24,6 +24,7 @@ type fakeAPI struct {
 	live   map[string]bool // session tokens
 	calls  []string
 	report map[string]string // name: columns and rows JSON
+	bodies []string          // what the actions sent
 }
 
 func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -53,6 +54,27 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case r.Method == http.MethodPost && r.URL.Path == "/v1/approvals:decide":
+		var b struct{ Purl, Decision, By string }
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		f.bodies = append(f.bodies, b.Decision+" "+b.Purl+" by "+b.By)
+		if strings.Contains(b.Purl, "other-group") {
+			problem(403, "alice is not an approver for platform")
+			return
+		}
+		_, _ = io.WriteString(w, `{"id":"apr_1","purl":"`+b.Purl+`","state":"approved","rules":[],"groups":[],"opened_at":"2026-12-25T07:00:00Z"}`)
+	case r.Method == http.MethodPost && r.URL.Path == "/v1/waivers":
+		var b struct {
+			Purl, By  string
+			Rules     []string
+			ExpiresAt time.Time `json:"expires_at"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		f.bodies = append(f.bodies, "waive "+b.Purl+" "+strings.Join(b.Rules, "+")+" by "+b.By+" until "+b.ExpiresAt.Format(time.DateOnly))
+		w.WriteHeader(201)
+		_, _ = io.WriteString(w, `{"id":"wvr_1","purl":"`+b.Purl+`","rules":[],"reason":"r","created_by":"alice","created_at":"2026-12-25T07:00:00Z","expires_at":"2026-12-25T07:00:00Z","state":"active"}`)
+	case r.URL.Path == "/v1/waivers":
+		_, _ = io.WriteString(w, `{"items":[{"id":"wvr_1","purl":"pkg:npm/hello@2.0.0","rules":["org/approve-majors"],"reason":"hotfix","created_by":"pat","created_at":"2026-12-25T07:00:00Z","expires_at":"2027-01-24T07:00:00Z","state":"active"}]}`)
 	case r.URL.Path == "/v1/me":
 		_, _ = io.WriteString(w, `{"kind":"user","name":"alice","roles":["approver:security"],"expires_at":"2026-12-26T00:00:00Z"}`)
 	case r.Method == http.MethodDelete && r.URL.Path == "/v1/sessions/current":
@@ -293,5 +315,76 @@ func TestPages(t *testing.T) {
 	resp = get(t, c, srv.URL+"/ui/reports/nope")
 	if b := body(t, resp); resp.StatusCode != 404 || !strings.Contains(b, "no report nope") {
 		t.Errorf("unknown report: %d", resp.StatusCode)
+	}
+}
+
+func TestActions(t *testing.T) {
+	t.Parallel()
+	api, srv, c := signedIn(t)
+	csrf := csrfFor("als_alice")
+	// alice approves for security: the pending page offers her the form.
+	resp := get(t, c, srv.URL+"/ui/pending")
+	defer func() { _ = resp.Body.Close() }()
+	if b := body(t, resp); !strings.Contains(b, `action="/ui/approvals/decide"`) {
+		t.Errorf("no decide form for an approver of the group:\n%s", b)
+	}
+	resp = post(t, c, srv.URL+"/ui/approvals/decide", url.Values{"csrf": {csrf}, "purl": {"pkg:npm/hello@2.0.0"}, "decision": {"approve"}, "back": {"/ui/pending"}})
+	_ = resp.Body.Close()
+	if loc := resp.Header.Get("Location"); resp.StatusCode != 303 || !strings.HasPrefix(loc, "/ui/pending?done=Approved+pkg") {
+		t.Errorf("approve: %d %s", resp.StatusCode, loc)
+	}
+	// The API's refusal, with its reason and a way back.
+	resp = post(t, c, srv.URL+"/ui/approvals/decide", url.Values{"csrf": {csrf}, "purl": {"pkg:npm/other-group@1.0.0"}, "decision": {"deny"}, "back": {"/ui/pending"}})
+	if b := body(t, resp); resp.StatusCode != 403 || !strings.Contains(b, "not an approver for platform") || !strings.Contains(b, `href="/ui/pending"`) {
+		t.Errorf("refused: %d\n%s", resp.StatusCode, b)
+	}
+	// No form without the CSRF token, and no leaving /ui/.
+	resp = post(t, c, srv.URL+"/ui/approvals/decide", url.Values{"purl": {"pkg:npm/hello@2.0.0"}, "decision": {"approve"}})
+	_ = resp.Body.Close()
+	if resp.StatusCode != 403 {
+		t.Errorf("no CSRF token: %d", resp.StatusCode)
+	}
+	resp = post(t, c, srv.URL+"/ui/waivers", url.Values{"csrf": {csrf}, "purl": {"pkg:npm/hello@2.0.0"}, "rules": {"org/a, org/b"}, "days": {"30"}, "reason": {"r"}, "back": {"https://evil.example/"}})
+	_ = resp.Body.Close()
+	if loc := resp.Header.Get("Location"); resp.StatusCode != 303 || !strings.HasPrefix(loc, "/ui/?done=Waived") {
+		t.Errorf("waive: %d %s", resp.StatusCode, loc)
+	}
+	resp = post(t, c, srv.URL+"/ui/waivers", url.Values{"csrf": {csrf}, "purl": {"p"}, "rules": {"r"}, "days": {"0"}})
+	if b := body(t, resp); resp.StatusCode != 400 || !strings.Contains(b, "1 to 365 days") {
+		t.Errorf("bad days: %d", resp.StatusCode)
+	}
+	api.mu.Lock()
+	got := strings.Join(api.bodies, "\n")
+	api.mu.Unlock()
+	want := "approve pkg:npm/hello@2.0.0 by alice\ndeny pkg:npm/other-group@1.0.0 by alice\nwaive pkg:npm/hello@2.0.0 org/a+org/b by alice until " + t0.Add(30*24*time.Hour).Format(time.DateOnly)
+	if got != want {
+		t.Errorf("sent:\n%s\nwant:\n%s", got, want)
+	}
+	// alice is no policy admin: the waivers page has no revoke button.
+	list := get(t, c, srv.URL+"/ui/waivers")
+	defer func() { _ = list.Body.Close() }()
+	if b := body(t, list); !strings.Contains(b, "hotfix") || strings.Contains(b, "Revoke") {
+		t.Errorf("waivers page for a non-admin:\n%s", b)
+	}
+}
+
+func TestViewerCan(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		roles                  []string
+		groups                 []string
+		decide, request, waive bool
+	}{
+		{[]string{"viewer"}, nil, false, false, false},
+		{[]string{"developer"}, nil, false, true, false},
+		{[]string{"approver:security"}, []string{"security"}, true, false, false},
+		{[]string{"approver:security"}, []string{"platform"}, false, false, false},
+		{[]string{"policy-admin"}, []string{"security"}, false, true, true},
+		{[]string{"admin"}, []string{"platform"}, true, true, true},
+	} {
+		v := viewer{Name: "x", Roles: c.roles}
+		if v.CanDecide(c.groups) != c.decide || v.CanRequest() != c.request || v.CanWaive() != c.waive {
+			t.Errorf("%v on %v: decide %v request %v waive %v", c.roles, c.groups, v.CanDecide(c.groups), v.CanRequest(), v.CanWaive())
+		}
 	}
 }

@@ -37,10 +37,13 @@ type pages struct {
 }
 
 var funcs = template.FuncMap{
-	"cell":  cellText,
-	"when":  when,
-	"str":   str,
-	"list":  func(s ...string) []string { return s },
+	"cell": cellText,
+	"when": when,
+	"str":  str,
+	"list": func(s ...string) []string { return s },
+	"decideForm": func(purl, back, csrf string) decideData {
+		return decideData{PURL: purl, Back: back, CSRF: csrf}
+	},
 	"join":  strings.Join,
 	"isNum": func(t gen.ReportColumnType) bool { return t == gen.Integer || t == gen.Number },
 }
@@ -89,6 +92,8 @@ func (p *pages) render(w http.ResponseWriter, r *http.Request, status int, name 
 	w.WriteHeader(status)
 	_, _ = b.WriteTo(w) // Nothing to do if the client has gone.
 }
+
+type decideData struct{ PURL, Back, CSRF string }
 
 type statusData struct{ Heading, Detail string }
 
