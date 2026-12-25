@@ -164,6 +164,15 @@ func (q *Queries) CountMonth(ctx context.Context, arg CountMonthParams) (int64, 
 	return count, err
 }
 
+const deleteRehydration = `-- name: DeleteRehydration :exec
+DELETE FROM ledger.rehydrations WHERE period = $1
+`
+
+func (q *Queries) DeleteRehydration(ctx context.Context, period pgtype.Date) error {
+	_, err := q.db.Exec(ctx, deleteRehydration, period)
+	return err
+}
+
 const eventPartitions = `-- name: EventPartitions :many
 
 SELECT c.relname::text AS name
@@ -197,6 +206,30 @@ func (q *Queries) EventPartitions(ctx context.Context) ([]string, error) {
 	return items, nil
 }
 
+const expiredRehydrations = `-- name: ExpiredRehydrations :many
+SELECT period FROM ledger.rehydrations WHERE expires_at <= $1 ORDER BY period
+`
+
+func (q *Queries) ExpiredRehydrations(ctx context.Context, now pgtype.Timestamptz) ([]pgtype.Date, error) {
+	rows, err := q.db.Query(ctx, expiredRehydrations, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.Date
+	for rows.Next() {
+		var period pgtype.Date
+		if err := rows.Scan(&period); err != nil {
+			return nil, err
+		}
+		items = append(items, period)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const insertArchiveSegment = `-- name: InsertArchiveSegment :exec
 INSERT INTO ledger.archive_segments (period, key, rows, bytes, sha256, ids_sha256, archived_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -221,6 +254,115 @@ func (q *Queries) InsertArchiveSegment(ctx context.Context, arg InsertArchiveSeg
 		arg.Sha256,
 		arg.IdsSha256,
 		arg.ArchivedAt,
+	)
+	return err
+}
+
+const rehydration = `-- name: Rehydration :one
+SELECT period, state, rows, error, requested_by, requested_at, ready_at, expires_at FROM ledger.rehydrations WHERE period = $1
+`
+
+func (q *Queries) Rehydration(ctx context.Context, period pgtype.Date) (LedgerRehydration, error) {
+	row := q.db.QueryRow(ctx, rehydration, period)
+	var i LedgerRehydration
+	err := row.Scan(
+		&i.Period,
+		&i.State,
+		&i.Rows,
+		&i.Error,
+		&i.RequestedBy,
+		&i.RequestedAt,
+		&i.ReadyAt,
+		&i.ExpiresAt,
+	)
+	return i, err
+}
+
+const rehydrations = `-- name: Rehydrations :many
+SELECT period, state, rows, error, requested_by, requested_at, ready_at, expires_at FROM ledger.rehydrations ORDER BY period
+`
+
+func (q *Queries) Rehydrations(ctx context.Context) ([]LedgerRehydration, error) {
+	rows, err := q.db.Query(ctx, rehydrations)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LedgerRehydration
+	for rows.Next() {
+		var i LedgerRehydration
+		if err := rows.Scan(
+			&i.Period,
+			&i.State,
+			&i.Rows,
+			&i.Error,
+			&i.RequestedBy,
+			&i.RequestedAt,
+			&i.ReadyAt,
+			&i.ExpiresAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const requestRehydration = `-- name: RequestRehydration :one
+INSERT INTO ledger.rehydrations (period, state, requested_by, requested_at, expires_at)
+VALUES ($1, 'queued', $2, $3, $4)
+ON CONFLICT (period) DO UPDATE SET
+    expires_at   = GREATEST(ledger.rehydrations.expires_at, EXCLUDED.expires_at),
+    requested_by = EXCLUDED.requested_by,
+    requested_at = EXCLUDED.requested_at,
+    state        = CASE WHEN ledger.rehydrations.state = 'failed' THEN 'queued' ELSE ledger.rehydrations.state END,
+    error        = CASE WHEN ledger.rehydrations.state = 'failed' THEN '' ELSE ledger.rehydrations.error END
+RETURNING state = 'queued' AS load
+`
+
+type RequestRehydrationParams struct {
+	Period      pgtype.Date
+	RequestedBy string
+	RequestedAt pgtype.Timestamptz
+	ExpiresAt   pgtype.Timestamptz
+}
+
+// Queues a load, or extends a month that is loading or loaded; returns
+// whether a load is needed.
+func (q *Queries) RequestRehydration(ctx context.Context, arg RequestRehydrationParams) (bool, error) {
+	row := q.db.QueryRow(ctx, requestRehydration,
+		arg.Period,
+		arg.RequestedBy,
+		arg.RequestedAt,
+		arg.ExpiresAt,
+	)
+	var load bool
+	err := row.Scan(&load)
+	return load, err
+}
+
+const setRehydrationState = `-- name: SetRehydrationState :exec
+UPDATE ledger.rehydrations SET state = $1, rows = $2, error = $3, ready_at = $4 WHERE period = $5
+`
+
+type SetRehydrationStateParams struct {
+	State   string
+	Rows    int64
+	Error   string
+	ReadyAt pgtype.Timestamptz
+	Period  pgtype.Date
+}
+
+func (q *Queries) SetRehydrationState(ctx context.Context, arg SetRehydrationStateParams) error {
+	_, err := q.db.Exec(ctx, setRehydrationState,
+		arg.State,
+		arg.Rows,
+		arg.Error,
+		arg.ReadyAt,
+		arg.Period,
 	)
 	return err
 }

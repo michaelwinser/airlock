@@ -66,6 +66,17 @@ type LedgerProjectNetwork struct {
 	LastSeen  pgtype.Timestamptz
 }
 
+type LedgerRehydration struct {
+	Period      pgtype.Date
+	State       string
+	Rows        int64
+	Error       string
+	RequestedBy string
+	RequestedAt pgtype.Timestamptz
+	ReadyAt     pgtype.Timestamptz
+	ExpiresAt   pgtype.Timestamptz
+}
+
 type LedgerUsageDaily struct {
 	Day       pgtype.Date
 	ProjectID pgtype.UUID

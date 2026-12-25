@@ -55,13 +55,21 @@ func newStatus(env Env) *cobra.Command {
 	return cmd
 }
 
+// retentionNote says what the retention settings do so far (M9a).
+func retentionNote(r gen.Retention) string {
+	if r.HotDays == 0 {
+		return "nothing leaves PostgreSQL"
+	}
+	return "older months move to the archive: airlockctl ledger archive"
+}
+
 // statusDetail is the ledger's retention and the edges, when reported.
 func statusDetail(st *gen.Status) string {
 	var b strings.Builder
 	if st.Ledger != nil {
 		r := st.Ledger.Retention
-		fmt.Fprintf(&b, "Retention      hot %s, archive %s, daily %s, builds %s, summary %s (nothing is pruned before the archive, M9)\n",
-			days(r.HotDays), days(r.ArchiveDays), days(r.DailyDays), days(r.BuildsDays), days(r.SummaryDays))
+		fmt.Fprintf(&b, "Retention      hot %s, archive %s, daily %s, builds %s, summary %s (%s)\n",
+			days(r.HotDays), days(r.ArchiveDays), days(r.DailyDays), days(r.BuildsDays), days(r.SummaryDays), retentionNote(r))
 	}
 	b.WriteString(jobsLine(st.Jobs))
 	b.WriteString(vulnLines(st.Vuln))

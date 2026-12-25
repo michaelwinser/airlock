@@ -31,3 +31,31 @@ SELECT period, key, rows, bytes, sha256, ids_sha256, archived_at FROM ledger.arc
 -- name: InsertArchiveSegment :exec
 INSERT INTO ledger.archive_segments (period, key, rows, bytes, sha256, ids_sha256, archived_at)
 VALUES (@period, @key, @rows, @bytes, @sha256, @ids_sha256, @archived_at);
+
+-- name: Rehydrations :many
+SELECT period, state, rows, error, requested_by, requested_at, ready_at, expires_at FROM ledger.rehydrations ORDER BY period;
+
+-- name: Rehydration :one
+SELECT period, state, rows, error, requested_by, requested_at, ready_at, expires_at FROM ledger.rehydrations WHERE period = @period;
+
+-- name: RequestRehydration :one
+-- Queues a load, or extends a month that is loading or loaded; returns
+-- whether a load is needed.
+INSERT INTO ledger.rehydrations (period, state, requested_by, requested_at, expires_at)
+VALUES (@period, 'queued', @requested_by, @requested_at, @expires_at)
+ON CONFLICT (period) DO UPDATE SET
+    expires_at   = GREATEST(ledger.rehydrations.expires_at, EXCLUDED.expires_at),
+    requested_by = EXCLUDED.requested_by,
+    requested_at = EXCLUDED.requested_at,
+    state        = CASE WHEN ledger.rehydrations.state = 'failed' THEN 'queued' ELSE ledger.rehydrations.state END,
+    error        = CASE WHEN ledger.rehydrations.state = 'failed' THEN '' ELSE ledger.rehydrations.error END
+RETURNING state = 'queued' AS load;
+
+-- name: SetRehydrationState :exec
+UPDATE ledger.rehydrations SET state = @state, rows = @rows, error = @error, ready_at = sqlc.narg(ready_at) WHERE period = @period;
+
+-- name: ExpiredRehydrations :many
+SELECT period FROM ledger.rehydrations WHERE expires_at <= @now ORDER BY period;
+
+-- name: DeleteRehydration :exec
+DELETE FROM ledger.rehydrations WHERE period = @period;

@@ -469,6 +469,47 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/UsageList" }
         default: { $ref: "#/components/responses/Problem" }
+  /v1/ledger/archive:
+    get:
+      operationId: getLedgerArchive
+      summary: Retention settings and the archived months
+      description: >-
+        The tiers' retention (as /v1/status gives it) and every month the
+        archive sweep moved out of PostgreSQL (docs/archive.md), with its
+        rehydrated copy if there is one.
+      tags: [ledger]
+      responses:
+        "200":
+          description: The archive.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LedgerArchive" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/ledger/archive/{month}/rehydrate:
+    post:
+      operationId: rehydrateMonth
+      summary: Load an archived month back into PostgreSQL for a while
+      description: >-
+        Queues a job that loads the month's archive file into its own table,
+        ledger.rehydrated_YYYY_MM (not the hot ledger: reports and exports
+        do not see it), after checking the file against what the sweep
+        recorded. The table is dropped when it expires; the archive file is
+        kept. Asking again for a loaded month extends it. Audited as
+        ledger.rehydrate.
+      tags: [ledger]
+      parameters:
+        - { name: month, in: path, required: true, description: "YYYY-MM.", schema: { type: string } }
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RehydrateRequest" }
+      responses:
+        "202":
+          description: The month, its copy queued or extended.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ArchiveSegment" }
+        default: { $ref: "#/components/responses/Problem" }
   /v1/projects/{project}/builds:
     get:
       operationId: listProjectBuilds
@@ -2015,11 +2056,52 @@ components:
       required: [retention]
       properties:
         retention: { $ref: "#/components/schemas/Retention" }
+    LedgerArchive:
+      type: object
+      required: [retention, months]
+      properties:
+        retention: { $ref: "#/components/schemas/Retention" }
+        months:
+          type: array
+          description: Archived months, oldest first.
+          items: { $ref: "#/components/schemas/ArchiveSegment" }
+    ArchiveSegment:
+      type: object
+      required: [month, rows, bytes, sha256, archived_at]
+      properties:
+        month: { type: string, description: "YYYY-MM." }
+        rows: { type: integer, format: int64 }
+        bytes: { type: integer, format: int64 }
+        sha256: { type: string, description: "Hex SHA-256 of the archive file." }
+        archived_at: { type: string, format: date-time }
+        rehydrated: { $ref: "#/components/schemas/Rehydration" }
+    Rehydration:
+      type: object
+      required: [state, table, requested_by, requested_at, expires_at]
+      properties:
+        state: { type: string, enum: [queued, loading, ready, failed] }
+        table: { type: string, description: "Such as ledger.rehydrated_2026_09." }
+        rows: { type: integer, format: int64, description: "Rows loaded, once ready." }
+        error: { type: string, description: "Why loading failed." }
+        requested_by: { type: string }
+        requested_at: { type: string, format: date-time }
+        ready_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time, description: "When the table is dropped." }
+    RehydrateRequest:
+      type: object
+      properties:
+        ttl_days:
+          type: integer
+          minimum: 1
+          maximum: 30
+          default: 7
+          description: Days to keep the table, from now.
     Retention:
       type: object
       description: >-
-        How long each tier keeps data, in days; 0 means forever. Nothing is
-        pruned before the archive ships (M9).
+        How long each tier keeps data, in days; 0 means forever. From M9a
+        hot_days moves older months to the archive (docs/archive.md); the
+        other tiers are not yet pruned.
       required: [hot_days, archive_days, daily_days, builds_days, summary_days]
       properties:
         hot_days: { type: integer, format: int64 }

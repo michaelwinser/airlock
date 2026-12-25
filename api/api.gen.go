@@ -307,22 +307,22 @@ func (e ExportFormat) Valid() bool {
 
 // Defines values for ExportState.
 const (
-	Done    ExportState = "done"
-	Failed  ExportState = "failed"
-	Queued  ExportState = "queued"
-	Running ExportState = "running"
+	ExportStateDone    ExportState = "done"
+	ExportStateFailed  ExportState = "failed"
+	ExportStateQueued  ExportState = "queued"
+	ExportStateRunning ExportState = "running"
 )
 
 // Valid indicates whether the value is a known member of the ExportState enum.
 func (e ExportState) Valid() bool {
 	switch e {
-	case Done:
+	case ExportStateDone:
 		return true
-	case Failed:
+	case ExportStateFailed:
 		return true
-	case Queued:
+	case ExportStateQueued:
 		return true
-	case Running:
+	case ExportStateRunning:
 		return true
 	default:
 		return false
@@ -479,6 +479,30 @@ func (e PolicyFailMode) Valid() bool {
 	case PolicyFailModeClosed:
 		return true
 	case PolicyFailModeOpen:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RehydrationState.
+const (
+	RehydrationStateFailed  RehydrationState = "failed"
+	RehydrationStateLoading RehydrationState = "loading"
+	RehydrationStateQueued  RehydrationState = "queued"
+	RehydrationStateReady   RehydrationState = "ready"
+)
+
+// Valid indicates whether the value is a known member of the RehydrationState enum.
+func (e RehydrationState) Valid() bool {
+	switch e {
+	case RehydrationStateFailed:
+		return true
+	case RehydrationStateLoading:
+		return true
+	case RehydrationStateQueued:
+		return true
+	case RehydrationStateReady:
 		return true
 	default:
 		return false
@@ -1063,6 +1087,20 @@ type ApprovalRequest struct {
 // ApprovalRequestState defines model for ApprovalRequest.State.
 type ApprovalRequestState string
 
+// ArchiveSegment defines model for ArchiveSegment.
+type ArchiveSegment struct {
+	ArchivedAt time.Time `json:"archived_at"`
+	Bytes      int64     `json:"bytes"`
+
+	// Month YYYY-MM.
+	Month      string       `json:"month"`
+	Rehydrated *Rehydration `json:"rehydrated,omitempty"`
+	Rows       int64        `json:"rows"`
+
+	// Sha256 Hex SHA-256 of the archive file.
+	Sha256 string `json:"sha256"`
+}
+
 // Build defines model for Build.
 type Build struct {
 	// FirstAt First artifact fetched; absent if none was.
@@ -1505,9 +1543,18 @@ type JobStatus struct {
 	Queued int64  `json:"queued"`
 }
 
+// LedgerArchive defines model for LedgerArchive.
+type LedgerArchive struct {
+	// Months Archived months, oldest first.
+	Months []ArchiveSegment `json:"months"`
+
+	// Retention How long each tier keeps data, in days; 0 means forever. From M9a hot_days moves older months to the archive (docs/archive.md); the other tiers are not yet pruned.
+	Retention Retention `json:"retention"`
+}
+
 // LedgerStatus defines model for LedgerStatus.
 type LedgerStatus struct {
-	// Retention How long each tier keeps data, in days; 0 means forever. Nothing is pruned before the archive ships (M9).
+	// Retention How long each tier keeps data, in days; 0 means forever. From M9a hot_days moves older months to the archive (docs/archive.md); the other tiers are not yet pruned.
 	Retention Retention `json:"retention"`
 }
 
@@ -1650,6 +1697,34 @@ type ProjectRefName struct {
 	Path string `json:"path"`
 }
 
+// RehydrateRequest defines model for RehydrateRequest.
+type RehydrateRequest struct {
+	// TtlDays Days to keep the table, from now.
+	TtlDays *int `json:"ttl_days,omitempty"`
+}
+
+// Rehydration defines model for Rehydration.
+type Rehydration struct {
+	// Error Why loading failed.
+	Error *string `json:"error,omitempty"`
+
+	// ExpiresAt When the table is dropped.
+	ExpiresAt   time.Time  `json:"expires_at"`
+	ReadyAt     *time.Time `json:"ready_at,omitempty"`
+	RequestedAt time.Time  `json:"requested_at"`
+	RequestedBy string     `json:"requested_by"`
+
+	// Rows Rows loaded, once ready.
+	Rows  *int64           `json:"rows,omitempty"`
+	State RehydrationState `json:"state"`
+
+	// Table Such as ledger.rehydrated_2026_09.
+	Table string `json:"table"`
+}
+
+// RehydrationState defines model for Rehydration.State.
+type RehydrationState string
+
 // Rejection defines model for Rejection.
 type Rejection struct {
 	Id     string `json:"id"`
@@ -1665,7 +1740,7 @@ type Rescan struct {
 	Scanner string `json:"scanner"`
 }
 
-// Retention How long each tier keeps data, in days; 0 means forever. Nothing is pruned before the archive ships (M9).
+// Retention How long each tier keeps data, in days; 0 means forever. From M9a hot_days moves older months to the archive (docs/archive.md); the other tiers are not yet pruned.
 type Retention struct {
 	ArchiveDays int64 `json:"archive_days"`
 	BuildsDays  int64 `json:"builds_days"`
@@ -2332,6 +2407,9 @@ type CreateEdgeJSONRequestBody = EdgeCreate
 // CreateExportJSONRequestBody defines body for CreateExport for application/json ContentType.
 type CreateExportJSONRequestBody = ExportCreate
 
+// RehydrateMonthJSONRequestBody defines body for RehydrateMonth for application/json ContentType.
+type RehydrateMonthJSONRequestBody = RehydrateRequest
+
 // ApplyPolicyJSONRequestBody defines body for ApplyPolicy for application/json ContentType.
 type ApplyPolicyJSONRequestBody = PolicyApply
 
@@ -2625,6 +2703,31 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /v1/findings:ingest (the `IngestFindings` operationId).
 	IngestFindingsWithBody(ctx context.Context, params *IngestFindingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetLedgerArchive Retention settings and the archived months
+	//
+	// The tiers' retention (as /v1/status gives it) and every month the archive sweep moved out of PostgreSQL (docs/archive.md), with its rehydrated copy if there is one.
+	//
+	// Corresponds with GET /v1/ledger/archive (the `GetLedgerArchive` operationId).
+	GetLedgerArchive(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RehydrateMonthWithBody Load an archived month back into PostgreSQL for a while
+	//
+	// Queues a job that loads the month's archive file into its own table, ledger.rehydrated_YYYY_MM (not the hot ledger: reports and exports do not see it), after checking the file against what the sweep recorded. The table is dropped when it expires; the archive file is kept. Asking again for a loaded month extends it. Audited as ledger.rehydrate.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/ledger/archive/{month}/rehydrate (the `RehydrateMonth` operationId).
+	RehydrateMonthWithBody(ctx context.Context, month string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RehydrateMonth Load an archived month back into PostgreSQL for a while
+	//
+	// Queues a job that loads the month's archive file into its own table, ledger.rehydrated_YYYY_MM (not the hot ledger: reports and exports do not see it), after checking the file against what the sweep recorded. The table is dropped when it expires; the archive file is kept. Asking again for a loaded month extends it. Audited as ledger.rehydrate.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/ledger/archive/{month}/rehydrate (the `RehydrateMonth` operationId).
+	RehydrateMonth(ctx context.Context, month string, body RehydrateMonthJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetPackageDecision The decision on a package version
 	//
@@ -3322,6 +3425,61 @@ func (c *Client) ListFindings(ctx context.Context, params *ListFindingsParams, r
 // Corresponds with POST /v1/findings:ingest (the `IngestFindings` operationId).
 func (c *Client) IngestFindingsWithBody(ctx context.Context, params *IngestFindingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewIngestFindingsRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetLedgerArchive Retention settings and the archived months
+//
+// The tiers' retention (as /v1/status gives it) and every month the archive sweep moved out of PostgreSQL (docs/archive.md), with its rehydrated copy if there is one.
+//
+// Corresponds with GET /v1/ledger/archive (the `GetLedgerArchive` operationId).
+func (c *Client) GetLedgerArchive(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetLedgerArchiveRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RehydrateMonthWithBody Load an archived month back into PostgreSQL for a while
+//
+// Queues a job that loads the month's archive file into its own table, ledger.rehydrated_YYYY_MM (not the hot ledger: reports and exports do not see it), after checking the file against what the sweep recorded. The table is dropped when it expires; the archive file is kept. Asking again for a loaded month extends it. Audited as ledger.rehydrate.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/ledger/archive/{month}/rehydrate (the `RehydrateMonth` operationId).
+func (c *Client) RehydrateMonthWithBody(ctx context.Context, month string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRehydrateMonthRequestWithBody(c.Server, month, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RehydrateMonth Load an archived month back into PostgreSQL for a while
+//
+// Queues a job that loads the month's archive file into its own table, ledger.rehydrated_YYYY_MM (not the hot ledger: reports and exports do not see it), after checking the file against what the sweep recorded. The table is dropped when it expires; the archive file is kept. Asking again for a loaded month extends it. Audited as ledger.rehydrate.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/ledger/archive/{month}/rehydrate (the `RehydrateMonth` operationId).
+func (c *Client) RehydrateMonth(ctx context.Context, month string, body RehydrateMonthJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRehydrateMonthRequest(c.Server, month, body)
 	if err != nil {
 		return nil, err
 	}
@@ -4965,6 +5123,80 @@ func NewIngestFindingsRequestWithBody(server string, params *IngestFindingsParam
 	return req, nil
 }
 
+// NewGetLedgerArchiveRequest constructs an http.Request for the GetLedgerArchive method
+func NewGetLedgerArchiveRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/ledger/archive"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewRehydrateMonthRequest calls the generic RehydrateMonth builder with application/json body
+func NewRehydrateMonthRequest(server string, month string, body RehydrateMonthJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRehydrateMonthRequestWithBody(server, month, "application/json", bodyReader)
+}
+
+// NewRehydrateMonthRequestWithBody constructs an http.Request for the RehydrateMonth method, with any body, and a specified content type
+func NewRehydrateMonthRequestWithBody(server string, month string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "month", month, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/ledger/archive/" + pathParam0 + "/rehydrate"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewGetPackageDecisionRequest constructs an http.Request for the GetPackageDecision method
 func NewGetPackageDecisionRequest(server string, purl string) (*http.Request, error) {
 	var err error
@@ -6397,6 +6629,33 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/findings:ingest (the `IngestFindings` operationId).
 	IngestFindingsWithBodyWithResponse(ctx context.Context, params *IngestFindingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*IngestFindingsResponse, error)
 
+	// GetLedgerArchiveWithResponse Retention settings and the archived months
+	//
+	// The tiers' retention (as /v1/status gives it) and every month the archive sweep moved out of PostgreSQL (docs/archive.md), with its rehydrated copy if there is one.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/ledger/archive (the `GetLedgerArchive` operationId).
+	GetLedgerArchiveWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetLedgerArchiveResponse, error)
+
+	// RehydrateMonthWithBodyWithResponse Load an archived month back into PostgreSQL for a while
+	//
+	// Queues a job that loads the month's archive file into its own table, ledger.rehydrated_YYYY_MM (not the hot ledger: reports and exports do not see it), after checking the file against what the sweep recorded. The table is dropped when it expires; the archive file is kept. Asking again for a loaded month extends it. Audited as ledger.rehydrate.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/ledger/archive/{month}/rehydrate (the `RehydrateMonth` operationId).
+	RehydrateMonthWithBodyWithResponse(ctx context.Context, month string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RehydrateMonthResponse, error)
+
+	// RehydrateMonthWithResponse Load an archived month back into PostgreSQL for a while
+	//
+	// Queues a job that loads the month's archive file into its own table, ledger.rehydrated_YYYY_MM (not the hot ledger: reports and exports do not see it), after checking the file against what the sweep recorded. The table is dropped when it expires; the archive file is kept. Asking again for a loaded month extends it. Audited as ledger.rehydrate.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/ledger/archive/{month}/rehydrate (the `RehydrateMonth` operationId).
+	RehydrateMonthWithResponse(ctx context.Context, month string, body RehydrateMonthJSONRequestBody, reqEditors ...RequestEditorFn) (*RehydrateMonthResponse, error)
+
 	// GetPackageDecisionWithResponse The decision on a package version
 	//
 	// The decision on one version, named by a package URL with a version (pkg:npm/lodash@4.17.21), with every change to it. A version the control plane has never seen has no decision: not-found.
@@ -7697,6 +7956,102 @@ func (r IngestFindingsResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r IngestFindingsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetLedgerArchiveResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *LedgerArchive
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetLedgerArchiveResponse) GetJSON200() *LedgerArchive {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetLedgerArchiveResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetLedgerArchiveResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetLedgerArchiveResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetLedgerArchiveResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetLedgerArchiveResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RehydrateMonthResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *ArchiveSegment
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON202 returns the response for an HTTP 202 `application/json` response
+func (r RehydrateMonthResponse) GetJSON202() *ArchiveSegment {
+	return r.JSON202
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r RehydrateMonthResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RehydrateMonthResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RehydrateMonthResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RehydrateMonthResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RehydrateMonthResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -9285,6 +9640,51 @@ func (c *ClientWithResponses) IngestFindingsWithBodyWithResponse(ctx context.Con
 	return ParseIngestFindingsResponse(rsp)
 }
 
+// GetLedgerArchiveWithResponse Retention settings and the archived months
+//
+// The tiers' retention (as /v1/status gives it) and every month the archive sweep moved out of PostgreSQL (docs/archive.md), with its rehydrated copy if there is one.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/ledger/archive (the `GetLedgerArchive` operationId).
+func (c *ClientWithResponses) GetLedgerArchiveWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetLedgerArchiveResponse, error) {
+	rsp, err := c.GetLedgerArchive(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetLedgerArchiveResponse(rsp)
+}
+
+// RehydrateMonthWithBodyWithResponse Load an archived month back into PostgreSQL for a while
+//
+// Queues a job that loads the month's archive file into its own table, ledger.rehydrated_YYYY_MM (not the hot ledger: reports and exports do not see it), after checking the file against what the sweep recorded. The table is dropped when it expires; the archive file is kept. Asking again for a loaded month extends it. Audited as ledger.rehydrate.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/ledger/archive/{month}/rehydrate (the `RehydrateMonth` operationId).
+func (c *ClientWithResponses) RehydrateMonthWithBodyWithResponse(ctx context.Context, month string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RehydrateMonthResponse, error) {
+	rsp, err := c.RehydrateMonthWithBody(ctx, month, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRehydrateMonthResponse(rsp)
+}
+
+// RehydrateMonthWithResponse Load an archived month back into PostgreSQL for a while
+//
+// Queues a job that loads the month's archive file into its own table, ledger.rehydrated_YYYY_MM (not the hot ledger: reports and exports do not see it), after checking the file against what the sweep recorded. The table is dropped when it expires; the archive file is kept. Asking again for a loaded month extends it. Audited as ledger.rehydrate.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/ledger/archive/{month}/rehydrate (the `RehydrateMonth` operationId).
+func (c *ClientWithResponses) RehydrateMonthWithResponse(ctx context.Context, month string, body RehydrateMonthJSONRequestBody, reqEditors ...RequestEditorFn) (*RehydrateMonthResponse, error) {
+	rsp, err := c.RehydrateMonth(ctx, month, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRehydrateMonthResponse(rsp)
+}
+
 // GetPackageDecisionWithResponse The decision on a package version
 //
 // The decision on one version, named by a package URL with a version (pkg:npm/lodash@4.17.21), with every change to it. A version the control plane has never seen has no decision: not-found.
@@ -10488,6 +10888,72 @@ func ParseIngestFindingsResponse(rsp *http.Response) (*IngestFindingsResponse, e
 	return response, nil
 }
 
+// ParseGetLedgerArchiveResponse parses an HTTP response from a GetLedgerArchiveWithResponse call
+func ParseGetLedgerArchiveResponse(rsp *http.Response) (*GetLedgerArchiveResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetLedgerArchiveResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest LedgerArchive
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRehydrateMonthResponse parses an HTTP response from a RehydrateMonthWithResponse call
+func ParseRehydrateMonthResponse(rsp *http.Response) (*RehydrateMonthResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RehydrateMonthResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest ArchiveSegment
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetPackageDecisionResponse parses an HTTP response from a GetPackageDecisionWithResponse call
 func ParseGetPackageDecisionResponse(rsp *http.Response) (*GetPackageDecisionResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -11381,6 +11847,12 @@ type ServerInterface interface {
 	// IngestFindings Store a vulnerability report from another tool
 	// (POST /v1/findings:ingest)
 	IngestFindings(w http.ResponseWriter, r *http.Request, params IngestFindingsParams)
+	// GetLedgerArchive Retention settings and the archived months
+	// (GET /v1/ledger/archive)
+	GetLedgerArchive(w http.ResponseWriter, r *http.Request)
+	// RehydrateMonth Load an archived month back into PostgreSQL for a while
+	// (POST /v1/ledger/archive/{month}/rehydrate)
+	RehydrateMonth(w http.ResponseWriter, r *http.Request, month string)
 	// GetPackageDecision The decision on a package version
 	// (GET /v1/packages/{purl}/decision)
 	GetPackageDecision(w http.ResponseWriter, r *http.Request, purl string)
@@ -12181,6 +12653,46 @@ func (siw *ServerInterfaceWrapper) IngestFindings(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.IngestFindings(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetLedgerArchive operation middleware
+func (siw *ServerInterfaceWrapper) GetLedgerArchive(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetLedgerArchive(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RehydrateMonth operation middleware
+func (siw *ServerInterfaceWrapper) RehydrateMonth(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "month" -------------
+	var month string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "month", r.PathValue("month"), &month, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "month", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RehydrateMonth(w, r, month)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -13077,6 +13589,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects/{project}", wrapper.GetProject)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/packages/{purl}/users", wrapper.ListPackageUsers)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects/{project}/usage", wrapper.ListProjectUsage)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/ledger/archive", wrapper.GetLedgerArchive)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/ledger/archive/{month}/rehydrate", wrapper.RehydrateMonth)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects/{project}/builds", wrapper.ListProjectBuilds)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects/{project}/sbom", wrapper.GetProjectSbom)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/anomalies", wrapper.ListAnomalies)
@@ -13959,6 +14473,84 @@ type IngestFindingsdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response IngestFindingsdefaultApplicationProblemPlusJSONResponse) VisitIngestFindingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetLedgerArchiveRequestObject struct {
+}
+
+type GetLedgerArchiveResponseObject interface {
+	VisitGetLedgerArchiveResponse(w http.ResponseWriter) error
+}
+
+type GetLedgerArchive200JSONResponse LedgerArchive
+
+func (response GetLedgerArchive200JSONResponse) VisitGetLedgerArchiveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetLedgerArchivedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetLedgerArchivedefaultApplicationProblemPlusJSONResponse) VisitGetLedgerArchiveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RehydrateMonthRequestObject struct {
+	Month string `json:"month"`
+	Body  *RehydrateMonthJSONRequestBody
+}
+
+type RehydrateMonthResponseObject interface {
+	VisitRehydrateMonthResponse(w http.ResponseWriter) error
+}
+
+type RehydrateMonth202JSONResponse ArchiveSegment
+
+func (response RehydrateMonth202JSONResponse) VisitRehydrateMonthResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RehydrateMonthdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RehydrateMonthdefaultApplicationProblemPlusJSONResponse) VisitRehydrateMonthResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -15022,6 +15614,12 @@ type StrictServerInterface interface {
 	// IngestFindings Store a vulnerability report from another tool
 	// (POST /v1/findings:ingest)
 	IngestFindings(ctx context.Context, request IngestFindingsRequestObject) (IngestFindingsResponseObject, error)
+	// GetLedgerArchive Retention settings and the archived months
+	// (GET /v1/ledger/archive)
+	GetLedgerArchive(ctx context.Context, request GetLedgerArchiveRequestObject) (GetLedgerArchiveResponseObject, error)
+	// RehydrateMonth Load an archived month back into PostgreSQL for a while
+	// (POST /v1/ledger/archive/{month}/rehydrate)
+	RehydrateMonth(ctx context.Context, request RehydrateMonthRequestObject) (RehydrateMonthResponseObject, error)
 	// GetPackageDecision The decision on a package version
 	// (GET /v1/packages/{purl}/decision)
 	GetPackageDecision(ctx context.Context, request GetPackageDecisionRequestObject) (GetPackageDecisionResponseObject, error)
@@ -15704,6 +16302,66 @@ func (sh *strictHandler) IngestFindings(w http.ResponseWriter, r *http.Request, 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(IngestFindingsResponseObject); ok {
 		if err := validResponse.VisitIngestFindingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetLedgerArchive operation middleware
+func (sh *strictHandler) GetLedgerArchive(w http.ResponseWriter, r *http.Request) {
+	var request GetLedgerArchiveRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetLedgerArchive(ctx, request.(GetLedgerArchiveRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetLedgerArchive")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetLedgerArchiveResponseObject); ok {
+		if err := validResponse.VisitGetLedgerArchiveResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RehydrateMonth operation middleware
+func (sh *strictHandler) RehydrateMonth(w http.ResponseWriter, r *http.Request, month string) {
+	var request RehydrateMonthRequestObject
+
+	request.Month = month
+
+	var body RehydrateMonthJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RehydrateMonth(ctx, request.(RehydrateMonthRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RehydrateMonth")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RehydrateMonthResponseObject); ok {
+		if err := validResponse.VisitRehydrateMonthResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

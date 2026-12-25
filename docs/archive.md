@@ -66,9 +66,27 @@ zstd; a row group holds up to 100,000 rows.
 The archive holds source IPs and user agents, which exports leave out:
 grant access to the storage accordingly.
 
+## Rehydrating a month
+
+`airlockctl ledger archive` lists the archived months. To query one with
+SQL again:
+
+```
+airlockctl ledger rehydrate 2026-09 --ttl 3d --wait
+psql … -c "SELECT purl, version, count(*) FROM ledger.rehydrated_2026_09 WHERE identity LIKE 'team-a/%' GROUP BY 1, 2"
+```
+
+A job fetches the file, checks its size and SHA-256 against what the
+sweep recorded, loads it into `ledger.rehydrated_2026_09` (the columns of
+`ledger.usage_events`) in one transaction, and checks the loaded rows'
+count and IDs against the record too, so the table is complete or absent.
+After three failed attempts the month shows as `failed`, with why. The
+table is not part of the hot ledger: reports, exports and "who used X?"
+do not read it. It is dropped when its TTL (1 to 30 days) ends; asking
+again extends it. Rehydrating and its expiry are audited
+(`ledger.rehydrate`, `ledger.rehydrate.expire`).
+
 ## Not yet
 
 `ledger.archive` (how long archive files are kept) is recorded but nothing
-is deleted from the archive. `airlockctl ledger rehydrate`, which loads an
-archived month back for forensic queries, and `airlockctl ledger
-retention` come next in M9a.
+is deleted from the archive.

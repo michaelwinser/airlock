@@ -658,6 +658,7 @@ audit.log(id, at, actor, action, target, before jsonb, after jsonb)
 **As built in M9a (archive):**
 - The sweep (`internal/cp/ledger/archive`, job `ledger.archive`, every 6 hours) runs only with `ledger.hot` set, which needs `storage.url` and is at least 30 days. A month (UTC) is due once it ended more than `ledger.hot` ago. It is written as one Parquet file (parquet-go, zstd), read back through storage and checked (SHA-256 of the file; row count and a hash of the IDs in order), then recorded in `ledger.archive_segments` and its partition dropped in one transaction that counts the rows again under a lock. Audited as `ledger.archive`. docs/archive.md documents the layout for external readers.
 - Ingest refuses events older than `ledger.hot` (when shorter than the 90-day window), so a swept month gets no more events.
+- Rehydrating (`POST /v1/ledger/archive/{month}/rehydrate`, job `ledger.rehydrate`) loads a month into its own table, `ledger.rehydrated_YYYY_MM`, not a partition of `usage_events`, so it never becomes hot again (the sweep would move it, and reports would count it twice). `ledger.rehydrations` (migration 0032) tracks state and expiry; the sweep job drops expired copies. `airlockctl ledger retention` shows the settings; they are set in configuration, not through the API.
 - The schema above has `archive_segments(period, tier, uri, …)`; as built it is `(period, key, rows, bytes, sha256, ids_sha256, archived_at)`, raw events being the only tier archived.
 
 ### 9.1 Ledger volume, tiers and retention

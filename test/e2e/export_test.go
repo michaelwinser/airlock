@@ -80,9 +80,9 @@ func exportFile(t *testing.T, c *gen.ClientWithResponses, req gen.ExportCreate) 
 			return false
 		}
 		e = resp.JSON200
-		return e.State == gen.Done || e.State == gen.Failed
+		return e.State == gen.ExportStateDone || e.State == gen.ExportStateFailed
 	})
-	if e.State != gen.Done || len(e.Files) != 1 {
+	if e.State != gen.ExportStateDone || len(e.Files) != 1 {
 		t.Fatalf("export %+v", e)
 	}
 	return e.Files[0]
