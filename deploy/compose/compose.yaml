@@ -63,8 +63,12 @@ services:
       # How long raw events stay in PostgreSQL before the archive sweep moves
       # them (docs/archive.md); 0 keeps them. demo/m9a.sh sets 30d.
       AIRLOCK_LEDGER_HOT: ${AIRLOCK_LEDGER_HOT:-0}
+      # People who may sign in to the web UI (/ui/; ADR-0020): development
+      # accounts, passwords in docs/configuration.md.
+      AIRLOCK_AUTH_USERS_FILE: /etc/airlock/users.yaml
     volumes:
       - ./cp.yaml:/etc/airlock/cp.yaml:ro
+      - ./users.yaml:/etc/airlock/users.yaml:ro
       - ./.certs:/etc/airlock/tls:ro
       - cpstorage:/var/lib/airlock/storage
     ports:

@@ -1,0 +1,19 @@
+# Development accounts for the web UI (ADR-0020). Development only: each
+# password is <name>-dev-password (docs/configuration.md). Hashes from
+# airlockctl auth hash-password.
+users:
+  - name: ada
+    password_hash: "$2a$12$LG8b6N.N3mNiYo5BQ6DQHOkQAOxU8.xf92gk0HVJfA9mYkMdABfa2"
+    roles: [admin]
+  - name: alice
+    password_hash: "$2a$12$YBG3vLh8M9It40VdDVycVeJwxDL2EF4hTRTgZz/cy5YC5Su2I3AvG"
+    roles: [approver:security]
+  - name: dev
+    password_hash: "$2a$12$GqkZ.tsZx24Xezo06FfbUe8aXeu87p1ZmuO2cQzfF.Zz1Km5pSwty"
+    roles: [developer]
+  - name: pat
+    password_hash: "$2a$12$JmjmyCgXVhvyWeEN0VCvgOAnqP5X0tiQgtyspX7KhldswHkQoOreu"
+    roles: [policy-admin]
+  - name: vera
+    password_hash: "$2a$12$2SKDysZKjJcco80MS3gAHunp3yFuOjVbmF1Aw0Sy020KtElneTRiW"
+    roles: [viewer]

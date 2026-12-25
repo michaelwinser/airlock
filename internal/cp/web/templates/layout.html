@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · Airlock</title>
+<link rel="stylesheet" href="/ui/static/airlock.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/ui/">Airlock</a>
+  {{if .Viewer.Name}}
+  <nav>
+    <a href="/ui/"{{if eq .Nav "overview"}} aria-current="page"{{end}}>Overview</a>
+  </nav>
+  <form class="who" method="post" action="/ui/logout">
+    <span title="{{join .Viewer.Roles ", "}}">{{.Viewer.Name}}</span>
+    <input type="hidden" name="csrf" value="{{.Viewer.CSRF}}">
+    <button type="submit" class="link">Sign out</button>
+  </form>
+  {{end}}
+</header>
+<main>
+{{if .Flash}}<p class="flash" role="status">{{.Flash}}</p>{{end}}
+{{template "content" .}}
+</main>
+</body>
+</html>

@@ -1,0 +1,15 @@
+{{define "report"}}
+{{if .Rows}}
+<div class="scroll">
+<table>
+  <thead><tr>{{range .Columns}}<th scope="col"{{if isNum .Type}} class="num"{{end}}{{if .Description}} title="{{.Description}}"{{end}}>{{.Name}}</th>{{end}}</tr></thead>
+  <tbody>
+  {{range $row := .Rows}}<tr>{{range $i, $c := $.Columns}}<td{{if isNum $c.Type}} class="num"{{end}}>{{cell (index $row $i) $c.Type}}</td>{{end}}</tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{else}}
+<p class="empty">Nothing to report.</p>
+{{end}}
+{{end}}
