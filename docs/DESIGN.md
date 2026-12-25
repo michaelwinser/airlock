@@ -189,6 +189,8 @@ Server-rendered Go `html/template` plus htmx, embedded in `airlock-cp` with `//g
 
 **As built in M9b (pages):** read-only pages for FR-9.4: the pending queue (`/ui/pending`), projects and each project's versions and builds (`/ui/projects/…`), a package's decision, matches, history, users and findings (`/ui/package?purl=…`), findings with filters (`/ui/findings`), and every report in the catalog with its parameters as a form (`/ui/reports/…`). Each is one to three `/v1` calls; lists page with the API's cursors.
 
+**As built in M9b (actions):** FR-9.5's forms post to `/ui/approvals/decide`, `/ui/approvals/request`, `/ui/waivers` and `/ui/waivers/{id}/revoke`, each a `/v1` call with `by` set to the signed-in name. Forms are shown only to people whose roles allow them (an approver of the request's group, a developer to ask, a policy admin to waive), but the API's checks decide: a refusal is shown with its reason and a link back. Success redirects to the form's page with what was done; the redirect stays under `/ui/`.
+
 ---
 
 ## 5. Identity and attribution

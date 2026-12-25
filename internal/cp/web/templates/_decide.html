@@ -1,0 +1,10 @@
+{{define "decide"}}
+<form method="post" action="/ui/approvals/decide" class="decide">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <input type="hidden" name="purl" value="{{.PURL}}">
+  <input type="hidden" name="back" value="{{.Back}}">
+  <input name="reason" placeholder="reason (needed to deny)" aria-label="Reason for {{.PURL}}">
+  <button type="submit" name="decision" value="approve">Approve</button>
+  <button type="submit" name="decision" value="deny" class="danger">Deny</button>
+</form>
+{{end}}

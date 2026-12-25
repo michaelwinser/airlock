@@ -34,16 +34,6 @@ type viewer struct {
 	CSRF      string
 }
 
-// Has reports whether the person holds role exactly.
-func (v viewer) Has(role string) bool {
-	for _, r := range v.Roles {
-		if r == role {
-			return true
-		}
-	}
-	return false
-}
-
 type viewerKey struct{}
 
 func viewerOf(ctx context.Context) viewer {

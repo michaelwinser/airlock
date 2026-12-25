@@ -16,6 +16,28 @@
   <tbody>{{range .}}<tr><td>{{.Rule}}</td><td>{{.Effect}}</td><td>{{.Mode}}</td><td>{{with .Satisfied}}{{.}}{{else}}–{{end}}</td><td>{{join .Evidence "; "}}{{with .Error}} <span class="bad">{{.}}</span>{{end}}</td></tr>{{end}}</tbody>
 </table></div>
 {{else}}<p class="hint">No rule matched.</p>{{end}}
+{{if and (eq (print .State) "pending") $.Viewer.CanRequest}}
+<form method="post" action="/ui/approvals/request" class="inline">
+  <input type="hidden" name="csrf" value="{{$.Viewer.CSRF}}">
+  <input type="hidden" name="purl" value="{{.Purl}}">
+  <input type="hidden" name="back" value="/ui/package?purl={{.Purl}}">
+  <label>Why it is needed <input name="reason" required size="40"></label>
+  <button type="submit" class="secondary">Ask for approval</button>
+</form>
+{{end}}
+{{if and (ne (print .State) "allowed") $.Viewer.CanWaive}}
+<details><summary>Add a waiver</summary>
+<form method="post" action="/ui/waivers" class="inline">
+  <input type="hidden" name="csrf" value="{{$.Viewer.CSRF}}">
+  <input type="hidden" name="purl" value="{{.Purl}}">
+  <input type="hidden" name="back" value="/ui/package?purl={{.Purl}}">
+  <label>Rules <input name="rules" required value="{{range $i, $m := .Matches}}{{if $i}}, {{end}}{{$m.Rule}}{{end}}"></label>
+  <label>Days <input name="days" type="number" min="1" max="365" value="30" required></label>
+  <label>Reason <input name="reason" required size="32"></label>
+  <button type="submit" class="secondary">Waive</button>
+</form>
+</details>
+{{end}}
 {{else}}<p class="empty">Not decided yet: the catalog has not seen this version.</p>{{end}}
 <dl class="facts">
   <div><dt>Published</dt><dd>{{when .PublishedAt}}</dd></div>

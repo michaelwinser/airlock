@@ -48,3 +48,7 @@ button.danger { background: var(--bad); border-color: var(--bad); }
 .state-pending { color: var(--accent); border-color: var(--accent); }
 h3 { font-size: 1rem; margin: 1.5rem 0 .5rem; }
 .banner { border: 1px solid var(--bad); padding: .6rem .9rem; border-radius: 4px; }
+.decide { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
+.decide input { min-width: 12rem; }
+details { margin: 1rem 0; }
+summary { cursor: pointer; color: var(--accent); }

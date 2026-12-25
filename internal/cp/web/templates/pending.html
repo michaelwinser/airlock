@@ -3,7 +3,7 @@
 <p class="hint">Versions a rule wants approved before builds may fetch them, oldest first.</p>
 {{with .Data.Items}}
 <div class="scroll"><table>
-  <thead><tr><th scope="col">Version</th><th scope="col">Rules</th><th scope="col">Approvers</th><th scope="col">Asked by</th><th scope="col">Opened</th></tr></thead>
+  <thead><tr><th scope="col">Version</th><th scope="col">Rules</th><th scope="col">Approvers</th><th scope="col">Asked by</th><th scope="col">Opened</th><th scope="col">Decide</th></tr></thead>
   <tbody>
   {{range .}}<tr>
     <td><a href="/ui/package?purl={{.Purl}}">{{.Purl}}</a></td>
@@ -11,6 +11,7 @@
     <td>{{if .Groups}}{{join .Groups ", "}}{{else}}any approver{{end}}</td>
     <td>{{str .RequestedBy}}{{with .Reason}}<br><span class="hint">{{.}}</span>{{end}}</td>
     <td>{{when .OpenedAt}}</td>
+    <td>{{if $.Viewer.CanDecide .Groups}}{{template "decide" (decideForm .Purl "/ui/pending" $.Viewer.CSRF)}}{{else}}<span class="hint">needs {{if .Groups}}approver:{{join .Groups " or approver:"}}{{else}}an approver{{end}}</span>{{end}}</td>
   </tr>{{end}}
   </tbody>
 </table></div>
