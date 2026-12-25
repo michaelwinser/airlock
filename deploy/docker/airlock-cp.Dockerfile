@@ -11,7 +11,11 @@ RUN CGO_ENABLED=0 go build -trimpath \
       -o /airlock-cp ./cmd/airlock-cp
 
 FROM alpine:3.22
-RUN apk upgrade --no-cache && adduser -D -u 1000 airlock
+RUN apk upgrade --no-cache && adduser -D -u 1000 airlock \
+ && mkdir -p /var/lib/airlock/storage && chown airlock /var/lib/airlock/storage
+# Exports and ledger archives, with storage.url: file:///var/lib/airlock/storage
+# (a volume there inherits the directory's owner).
+VOLUME /var/lib/airlock/storage
 USER airlock
 COPY --from=build /airlock-cp /usr/local/bin/airlock-cp
 EXPOSE 8444

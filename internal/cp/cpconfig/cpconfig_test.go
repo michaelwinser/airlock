@@ -164,3 +164,37 @@ func TestDTrack(t *testing.T) {
 		}
 	}
 }
+
+func TestStorage(t *testing.T) {
+	t.Parallel()
+	vars := func(extra map[string]string) map[string]string {
+		m := map[string]string{
+			"AIRLOCK_TLS_DISABLED": "true", "AIRLOCK_DATABASE_URL": "postgres://db/x", "AIRLOCK_AUTH_ADMIN_TOKEN": token,
+			"AIRLOCK_SNAPSHOT_SIGNING_KEY_FILE": "/k.pem",
+		}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
+	c, err := cpconfig.Load("", env(vars(nil)))
+	if err != nil || c.Storage.Enabled() || c.Storage.LinkTTL.D() != 15*time.Minute {
+		t.Fatalf("off by default: %+v %v", c.Storage, err)
+	}
+	for _, u := range []string{"file:///var/lib/airlock/storage", "s3://bucket", "s3://bucket?endpoint=http://s3:9000&use_path_style=true"} {
+		if c, err := cpconfig.Load("", env(vars(map[string]string{"AIRLOCK_STORAGE_URL": u}))); err != nil || !c.Storage.Enabled() {
+			t.Errorf("%s: %v", u, err)
+		}
+	}
+	for name, extra := range map[string]map[string]string{
+		"scheme":   {"AIRLOCK_STORAGE_URL": "gs://user:s3cr3t@bucket"},
+		"relative": {"AIRLOCK_STORAGE_URL": "file://data/x"},
+		"bucket":   {"AIRLOCK_STORAGE_URL": "s3:///x"},
+		"ttl":      {"AIRLOCK_STORAGE_LINK_TTL": "10s"},
+	} {
+		_, err := cpconfig.Load("", env(vars(extra)))
+		if err == nil || strings.Contains(err.Error(), "s3cr3t") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
