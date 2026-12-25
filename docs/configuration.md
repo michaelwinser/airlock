@@ -18,6 +18,7 @@ Durations take Go syntax (`90s`, `2m`, `1h30m`) or whole days (`7d`).
 | `tls.cert_file` | none | PEM certificate served on `listen`. Required unless `tls.disabled`. |
 | `tls.key_file` | none | Its private key. |
 | `tls.disabled` | `false` | Serve plain HTTP on `listen`, for an edge behind a TLS-terminating proxy. Clients still need HTTPS end to end: Go sends credentials over nothing else. |
+| `trusted_proxies` | none | Addresses or CIDRs of reverse proxies in front of the edge (`AIRLOCK_TRUSTED_PROXIES`, comma-separated). A request from one is recorded with the client address it forwarded: the nearest `X-Forwarded-For` entry that is not itself a trusted proxy. Requests from anywhere else are recorded with their peer's address, whatever they send. |
 | `engine.url` | `http://127.0.0.1:8080` | The engine's internal address. No path. |
 | `engine.response_header_timeout` | `2m` | How long to wait for the engine to start answering. A cache miss includes the engine's upstream fetch, so keep it generous. Bodies then stream without a deadline. |
 | `engine.dial_timeout` | `5s` | Connection timeout to the engine. |
@@ -80,7 +81,7 @@ refuses it on a cache miss.
 | `status`, `bytes` | The response status and body size; status 499 when the client went away first. |
 | `duration_ms` | Time to the end of the response body. |
 | `outcome` | `forwarded`, `no_identity`, `invalid_identity`, `unregistered_project`, `not_found`, `method_not_allowed`, `upstream_error` or `client_closed`. |
-| `source_ip`, `user_agent` | The connection's peer and the client's `User-Agent`. Forwarded headers are not trusted in v1. |
+| `source_ip`, `user_agent` | The client's address (the connection's peer, or the forwarded address when the peer is in `trusted_proxies`) and its `User-Agent`. |
 
 ### Metrics
 

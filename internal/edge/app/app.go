@@ -98,8 +98,12 @@ func Run(ctx context.Context, opts Options) error {
 	if ship != nil { // Build uploads reach the control plane only through the shipper.
 		buildUploads = builds.New(builds.Options{Ship: ship.Notice, Clock: opts.Clock, IDs: id.NewULID(opts.Clock), Log: opts.Log, Metrics: reg})
 	}
+	proxies, err := cfg.Proxies()
+	if err != nil {
+		return err //nolint:wrapcheck // Validated already; says which key.
+	}
 	gw, err := gateway.New(gateway.Options{
-		Engine: engineURL, Transport: transport, AllowAnonymous: cfg.Identity.AllowAnonymous, Projects: projects,
+		TrustedProxies: proxies, Engine: engineURL, Transport: transport, AllowAnonymous: cfg.Identity.AllowAnonymous, Projects: projects,
 		HelpURL: cfg.HelpURL, Classifiers: builtin.Registry(), Requests: sinks, Builds: buildUploads, Log: opts.Log,
 		Clock: opts.Clock, IDs: id.NewULID(opts.Clock), Metrics: reg,
 	})

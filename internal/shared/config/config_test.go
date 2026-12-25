@@ -18,8 +18,9 @@ type sample struct {
 	Identity struct {
 		AllowAnonymous bool `yaml:"allow_anonymous"`
 	} `yaml:"identity"`
-	Workers int    `yaml:"workers"`
-	Ignored string `yaml:"-"`
+	Workers int      `yaml:"workers"`
+	Proxies []string `yaml:"proxies"`
+	Ignored string   `yaml:"-"`
 }
 
 func defaults() sample {
@@ -67,6 +68,16 @@ func TestLoad(t *testing.T) {
 				s.Timeout = config.Duration(90 * time.Second)
 				s.Workers = 8
 			},
+		},
+		{
+			name: "a list from the environment", file: "proxies: [10.0.0.0/8]\n",
+			env:  map[string]string{"AIRLOCK_PROXIES": " 192.168.1.0/24, ,fd00::/8"},
+			want: func(s *sample) { s.Proxies = []string{"192.168.1.0/24", "fd00::/8"} },
+		},
+		{
+			name: "an empty list from the environment", file: "proxies: [10.0.0.0/8]\n",
+			env:  map[string]string{"AIRLOCK_PROXIES": ""},
+			want: func(s *sample) { s.Proxies = []string{} },
 		},
 	}
 	for _, tc := range tests {
