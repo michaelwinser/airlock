@@ -28,6 +28,7 @@ type page struct {
 	Nav    string // the nav item to mark current
 	Viewer viewer
 	Flash  string // a result to confirm, from ?done=
+	Error  string // a refusal to show above the page
 	Data   any
 }
 
@@ -38,6 +39,8 @@ type pages struct {
 var funcs = template.FuncMap{
 	"cell":  cellText,
 	"when":  when,
+	"str":   str,
+	"list":  func(s ...string) []string { return s },
 	"join":  strings.Join,
 	"isNum": func(t gen.ReportColumnType) bool { return t == gen.Integer || t == gen.Number },
 }
@@ -126,10 +129,38 @@ func cellText(v any, typ gen.ReportColumnType) string {
 	return fmt.Sprint(v)
 }
 
-// when is a time as the UI shows it, in UTC.
-func when(t time.Time) string {
+// when is a time (or a *time.Time) as the UI shows it, in UTC.
+func when(v any) string {
+	var t time.Time
+	switch x := v.(type) {
+	case time.Time:
+		t = x
+	case *time.Time:
+		if x != nil {
+			t = *x
+		}
+	}
 	if t.IsZero() {
 		return "–"
 	}
 	return t.UTC().Format("2006-01-02 15:04 UTC")
+}
+
+// str is an optional string, or a dash.
+func str(v any) string {
+	switch x := v.(type) {
+	case *string:
+		if x != nil && *x != "" {
+			return *x
+		}
+	case string:
+		if x != "" {
+			return x
+		}
+	case *float32:
+		if x != nil {
+			return strconv.FormatFloat(float64(*x), 'f', 1, 32)
+		}
+	}
+	return "–"
 }

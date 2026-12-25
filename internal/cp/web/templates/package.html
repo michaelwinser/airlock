@@ -1,0 +1,42 @@
+{{define "content"}}
+<h1>Packages</h1>
+<form method="get" action="/ui/package" class="inline">
+  <label>Package URL <input name="purl" value="{{.Data.PURL}}" placeholder="pkg:npm/lodash@4.17.21" size="48"></label>
+  <button type="submit">Look up</button>
+</form>
+<p class="hint">With a version, its decision and why; without, every version's users.</p>
+{{if .Data.PURL}}
+{{with .Data.Why}}
+<h2>{{.Purl}}</h2>
+{{with .Decision}}
+<p><span class="state state-{{.State}}">{{.State}}</span>{{if ne (print .ShadowState) (print .State)}} <span class="hint">(would be {{.ShadowState}} with monitor rules enforced)</span>{{end}} · decided {{when .UpdatedAt}}</p>
+{{with .Matches}}
+<div class="scroll"><table>
+  <thead><tr><th scope="col">Rule</th><th scope="col">Effect</th><th scope="col">Mode</th><th scope="col">Satisfied</th><th scope="col">Evidence</th></tr></thead>
+  <tbody>{{range .}}<tr><td>{{.Rule}}</td><td>{{.Effect}}</td><td>{{.Mode}}</td><td>{{with .Satisfied}}{{.}}{{else}}–{{end}}</td><td>{{join .Evidence "; "}}{{with .Error}} <span class="bad">{{.}}</span>{{end}}</td></tr>{{end}}</tbody>
+</table></div>
+{{else}}<p class="hint">No rule matched.</p>{{end}}
+{{else}}<p class="empty">Not decided yet: the catalog has not seen this version.</p>{{end}}
+<dl class="facts">
+  <div><dt>Published</dt><dd>{{when .PublishedAt}}</dd></div>
+  {{with .CooldownUntil}}<div><dt>In cooldown until</dt><dd>{{when .}}</dd></div>{{end}}
+</dl>
+{{with .History}}
+<h3>History</h3>
+<div class="scroll"><table>
+  <thead><tr><th scope="col">When</th><th scope="col">From</th><th scope="col">To</th><th scope="col">Cause</th></tr></thead>
+  <tbody>{{range .}}<tr><td>{{when .At}}</td><td>{{with .FromState}}{{.}}{{else}}–{{end}}</td><td>{{.ToState}}</td><td>{{.Cause}}</td></tr>{{end}}</tbody>
+</table></div>
+{{end}}
+{{end}}
+<h2>Used by</h2>
+{{with .Data.Users}}
+<div class="scroll"><table>
+  <thead><tr><th scope="col">Project</th><th scope="col">Version</th><th scope="col">Last used</th><th scope="col" class="num">Builds</th></tr></thead>
+  <tbody>{{range .}}<tr><td><a href="/ui/projects/{{.Project.Path}}">{{.Project.Path}}</a></td><td><a href="/ui/package?purl={{.Purl}}@{{.Version}}">{{.Version}}</a></td><td>{{when .LastSeen}}</td><td class="num">{{.BuildCount}}</td></tr>{{end}}</tbody>
+</table></div>
+{{else}}<p class="empty">No project has used it.</p>{{end}}
+<h2>Findings</h2>
+{{template "findings" .Data.Findings}}
+{{end}}
+{{end}}

@@ -1,0 +1,25 @@
+{{define "content"}}
+{{with .Data.Project}}
+<h1>{{.Path}}</h1>
+<p class="hint">{{.Id}} · {{if .RegisteredAt}}registered {{when .RegisteredAt}}{{else}}observed, not registered{{end}} · <a href="/ui/findings?project={{.Path}}">findings</a></p>
+{{end}}
+<h2>Versions used</h2>
+{{with .Data.Usage}}
+<div class="scroll"><table>
+  <thead><tr><th scope="col">Version</th><th scope="col">First used</th><th scope="col">Last used</th><th scope="col" class="num">Builds</th><th scope="col">Last build</th></tr></thead>
+  <tbody>
+  {{range .}}<tr><td><a href="/ui/package?purl={{.Purl}}@{{.Version}}">{{.Purl}}@{{.Version}}</a></td><td>{{when .FirstSeen}}</td><td>{{when .LastSeen}}</td><td class="num">{{.BuildCount}}</td><td>{{with .LastBuild}}{{.Name}}{{else}}–{{end}}</td></tr>{{end}}
+  </tbody>
+</table></div>
+{{if $.Data.More}}<p class="hint">The most recently used are shown; airlockctl usage lists them all.</p>{{end}}
+{{else}}<p class="empty">Nothing used yet.</p>{{end}}
+<h2>Builds</h2>
+{{with .Data.Builds}}
+<div class="scroll"><table>
+  <thead><tr><th scope="col">Build</th><th scope="col">Branch</th><th scope="col">Commit</th><th scope="col" class="num">Versions</th><th scope="col">Last fetch</th></tr></thead>
+  <tbody>
+  {{range .}}<tr><td>{{.Name}}</td><td>{{with .Metadata}}{{str .Branch}}{{else}}–{{end}}</td><td>{{with .Metadata}}{{str .Commit}}{{else}}–{{end}}</td><td class="num">{{.Versions}}</td><td>{{when .LastAt}}</td></tr>{{end}}
+  </tbody>
+</table></div>
+{{else}}<p class="empty">No builds yet.</p>{{end}}
+{{end}}

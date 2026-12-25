@@ -1,0 +1,16 @@
+{{define "content"}}
+<h1>{{.Data.Info.Title}}</h1>
+<p class="hint">{{.Data.Info.Description}}</p>
+{{if .Data.Info.Params}}
+<form method="get" class="inline">
+  {{if .Data.Takes "project"}}<label>Project <input name="project" value="{{.Data.Project}}" placeholder="all projects"></label>{{end}}
+  {{if .Data.Takes "since"}}<label>Since <input name="since" type="date" value="{{.Data.Since}}"></label>{{end}}
+  {{if .Data.Takes "until"}}<label>Until <input name="until" type="date" value="{{.Data.Until}}"></label>{{end}}
+  <button type="submit">Run</button>
+</form>
+{{end}}
+{{with .Data.Report}}
+<p class="hint">{{with .Project}}{{.}} · {{end}}{{if .Since}}{{.Since}} to {{.Until}} · {{end}}generated {{when .GeneratedAt}}</p>
+{{template "report" .}}
+{{end}}
+{{end}}

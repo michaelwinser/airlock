@@ -38,3 +38,13 @@ button.link { background: none; border: none; color: var(--accent); padding: 0; 
 button.secondary { background: none; color: var(--accent); }
 button.danger { background: var(--bad); border-color: var(--bad); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.inline { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; margin: .5rem 0 1rem; }
+.catalog { display: grid; gap: 1rem; }
+.catalog dt { font-weight: 600; }
+.catalog dd { margin: .2rem 0 0; color: var(--muted); }
+.state, .sev { display: inline-block; padding: .05rem .5rem; border-radius: 999px; font-size: .85rem; border: 1px solid var(--line); }
+.state-allowed { color: var(--ok); border-color: var(--ok); }
+.state-denied, .sev-critical, .sev-high { color: var(--bad); border-color: var(--bad); }
+.state-pending { color: var(--accent); border-color: var(--accent); }
+h3 { font-size: 1rem; margin: 1.5rem 0 .5rem; }
+.banner { border: 1px solid var(--bad); padding: .6rem .9rem; border-radius: 4px; }
