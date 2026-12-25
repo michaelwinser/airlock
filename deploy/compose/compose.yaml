@@ -60,6 +60,9 @@ services:
       # here rather than in cp.yaml, which an older control plane would refuse
       # (test/compat runs one with this file).
       AIRLOCK_STORAGE_URL: file:///var/lib/airlock/storage
+      # How long raw events stay in PostgreSQL before the archive sweep moves
+      # them (docs/archive.md); 0 keeps them. demo/m9a.sh sets 30d.
+      AIRLOCK_LEDGER_HOT: ${AIRLOCK_LEDGER_HOT:-0}
     volumes:
       - ./cp.yaml:/etc/airlock/cp.yaml:ro
       - ./.certs:/etc/airlock/tls:ro
