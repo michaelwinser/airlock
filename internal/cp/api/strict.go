@@ -28,6 +28,7 @@ var strictBodies = map[string]reflect.Type{
 	"POST /v1/waivers/{id}/revoke": reflect.TypeFor[gen.RevokeWaiverJSONRequestBody](),
 	"POST /v1/vex":                 reflect.TypeFor[gen.AddVEXJSONRequestBody](),
 	"POST /v1/vex/{id}/revoke":     reflect.TypeFor[gen.RevokeVEXJSONRequestBody](),
+	"POST /v1/exports":             reflect.TypeFor[gen.CreateExportJSONRequestBody](),
 }
 
 // lenientBodies are operations whose bodies may carry fields this

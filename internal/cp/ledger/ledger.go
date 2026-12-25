@@ -6,6 +6,16 @@
 //
 // Ingest is idempotent on event ID: edges deliver at least once. Only
 // events that are new update the rollups, in the same transaction.
+//
+// Published views (ARCH-MOD-4; migration 0028), a stable contract for
+// the reports module, whose columns are only ever added:
+//   - ledger.pv_usage_events: every fetch still in PostgreSQL (id, at,
+//     edge_id, identity, project_id, build_id, ecosystem, kind, purl,
+//     version, version_id, filename, status, cache, bytes, duration_ms,
+//     request_id). Source IPs and user agents are not published.
+//   - ledger.pv_usage_summary: one row per project and version it used
+//     (project_id, version_id, first_seen, last_seen, build_count,
+//     last_build_id).
 package ledger
 
 import (

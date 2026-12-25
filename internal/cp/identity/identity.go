@@ -12,6 +12,11 @@
 //
 // Edge tokens are random, shown once when issued, and stored only as
 // SHA-256 hashes (DESIGN §5.3).
+//
+// Published views (ARCH-MOD-4; migration 0027), a stable contract for
+// the reports module, whose columns are only ever added:
+//   - identity.pv_projects: id, path, created_at.
+//   - identity.pv_builds: id, project_id, name, created_at.
 package identity
 
 import (

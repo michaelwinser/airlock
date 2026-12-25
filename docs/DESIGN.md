@@ -633,6 +633,9 @@ vuln.findings(id, advisory_id, version_purl, source, state, first_seen_at, resol
 vuln.vex_statements(id, advisory, package_purl, versions, status, justification, detail,
                      author, source, created_at, revoked_at, revoked_by)
 
+reports.exports(id, dataset, format, project_id, project, since, until, state, error,
+                files jsonb, by_actor, created_at, finished_at)
+
 jobs.queue(id, kind, key UNIQUE NULL, payload, run_at, attempts, locked_until, last_error)
 audit.log(id, at, actor, action, target, before jsonb, after jsonb)
 ```
@@ -646,6 +649,11 @@ audit.log(id, at, actor, action, target, before jsonb, after jsonb)
 - The ledger refers to identity and catalog rows by ID, with no foreign keys across modules (ARCH-MOD-3).
 - Monthly `usage_events` partitions are created by the ingest as events for a new month arrive.
 - Ingest rejects events older than 90 days (the default hot window) or more than an hour in the future.
+
+**As built in M9a (exports):**
+- `POST /v1/exports` records a `reports.exports` row and queues a `reports.export` job in one transaction (audited as `export.create`). The job streams the dataset a page at a time (keyset order, 5000 rows) to storage (`storage.url`, ADR-0019) at `exports/<id>/<dataset>.<format>`, counting rows and hashing on the way, then records the file. `GET /v1/exports/{id}` signs fresh download links (`storage.link_ttl`).
+- Datasets so far: `usage` (one row per project and version, the rows of `/v1/projects/{p}/usage`) and `events` (the hot ledger, without source IPs or user agents). Decisions, findings and SBOM bundles follow.
+- Reports read other modules only through published views (ARCH-MOD-4): `identity.pv_projects`, `identity.pv_builds`, `ledger.pv_usage_events`, `ledger.pv_usage_summary` and `catalog.pv_versions` (migrations 0027-0029), each documented as a contract in its module's package. sqlc sees them as `internal/cp/reports/store/query/published_views.sql`, which an integration test checks against the database.
 
 ### 9.1 Ledger volume, tiers and retention
 

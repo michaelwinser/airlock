@@ -280,6 +280,24 @@ many events were `accepted` (new) and `duplicates` (already recorded),
 and lists `rejected` events with a reason; resending those cannot
 succeed. Unknown fields are ignored on this endpoint only.
 
+## Exports
+
+`POST /v1/exports` (`airlockctl export create`) starts an export of a
+dataset, `usage` (one row per project and version it used, as
+`/v1/projects/{project}/usage` lists them) or `events` (every fetch still
+in the hot ledger; `since` and `until` bound it), as `csv` (the default)
+or `jsonl`, optionally for one `project`. It answers 202 with the export,
+`queued`; a background job writes it to storage (`storage.url`,
+docs/configuration.md). Without storage the endpoints answer
+`bad-request`. `GET /v1/exports/{id}` (`airlockctl export show`) gives its
+state and, once `done`, each file's name, rows, bytes, SHA-256 and a
+download link valid for `storage.link_ttl` (15 minutes by default); each
+read signs fresh links. A link is a path under `/downloads/` to resolve
+against the API's address, or with S3 storage a presigned URL; it needs no
+token, and an expired or altered one answers 403. `GET /v1/exports` lists
+the newest 100 without their files. `airlockctl export create --download
+<dir>` waits, downloads, and checks each file's SHA-256.
+
 ## Lists
 
 List endpoints return `{"items": [...], "next_cursor": "..."}`. Pass
@@ -291,7 +309,7 @@ page. `limit` is 1 to 500 (default 100). Cursors are opaque (ARCH-API-8).
 IDs are ULIDs with a type prefix (ARCH-DATA-6): `prj_` for projects,
 `bld_` for builds, `edg_` for edges, `tok_` for tokens, `anm_` for
 anomalies, `d_` for decisions, `apr_` for approval requests, `w_` for
-waivers and `fnd_` for findings. Wherever an endpoint takes a
+waivers, `fnd_` for findings and `exp_` for exports. Wherever an endpoint takes a
 project, it also takes the project's path, with `/` written as `%2F`; an
 edge is named by its name.
 

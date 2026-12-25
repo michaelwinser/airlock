@@ -39,6 +39,9 @@ func (f *serverFlags) register(cmd *cobra.Command) {
 type apiClient struct {
 	*gen.ClientWithResponses
 	server string
+	// transport carries the client's TLS settings, for downloads, which
+	// send no token: their links are credentials themselves.
+	transport http.RoundTripper
 }
 
 func (f *serverFlags) client(env Env) (*apiClient, error) {
@@ -69,10 +72,8 @@ func (f *serverFlags) client(env Env) (*apiClient, error) {
 			return nil, err
 		}
 	}
-	hc := &http.Client{
-		Timeout:   requestTimeout,
-		Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, TLSClientConfig: tlsCfg},
-	}
+	tr := &http.Transport{Proxy: http.ProxyFromEnvironment, TLSClientConfig: tlsCfg}
+	hc := &http.Client{Timeout: requestTimeout, Transport: tr}
 	server := strings.TrimSuffix(u.String(), "/")
 	c, err := gen.NewClientWithResponses(server, gen.WithHTTPClient(hc),
 		gen.WithRequestEditorFn(func(_ context.Context, r *http.Request) error {
@@ -82,7 +83,7 @@ func (f *serverFlags) client(env Env) (*apiClient, error) {
 	if err != nil {
 		return nil, fmt.Errorf("api client: %w", err)
 	}
-	return &apiClient{ClientWithResponses: c, server: server}, nil
+	return &apiClient{ClientWithResponses: c, server: server, transport: tr}, nil
 }
 
 func loopback(host string) bool {

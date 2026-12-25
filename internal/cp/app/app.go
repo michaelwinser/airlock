@@ -46,6 +46,8 @@ import (
 	"github.com/michaelwinser/airlock/internal/cp/policy/index"
 	policystore "github.com/michaelwinser/airlock/internal/cp/policy/store"
 	"github.com/michaelwinser/airlock/internal/cp/postgres"
+	"github.com/michaelwinser/airlock/internal/cp/reports"
+	reportsstore "github.com/michaelwinser/airlock/internal/cp/reports/store"
 	sbomexport "github.com/michaelwinser/airlock/internal/cp/sbom/export"
 	"github.com/michaelwinser/airlock/internal/cp/vuln"
 	"github.com/michaelwinser/airlock/internal/cp/vuln/ingest"
@@ -164,6 +166,8 @@ func Run(ctx context.Context, opts Options) error {
 	if dt != nil {
 		kinds = append(kinds, dt.Kinds()...)
 	}
+	exports, exportKinds := exportsModule(pool, queue, ids, store, cfg.Storage, opts)
+	kinds = append(kinds, exportKinds...)
 	runner, err := jobs.NewRunner(jobs.RunnerOptions{
 		Pool: pool, Clock: opts.Clock, Queue: queue, Log: opts.Log,
 		Workers: cfg.Jobs.Workers, Poll: cfg.Jobs.PollInterval.D(), Metrics: reg,
@@ -177,7 +181,7 @@ func Run(ctx context.Context, opts Options) error {
 		Database: database{pool}, Identity: idents, Ledger: ledgers,
 		Policy: policies, DryRun: dryRunner{decider, ledgers}, Catalog: catalog, Log: opts.Log,
 		SBOM: sboms, DTrack: dtrackOption(dt), Scans: policies,
-		Metrics: reg, Retention: retention(cfg.Ledger), Jobs: jobCounter{pool}, Vuln: vulns.feeds(), Reports: vulns.reports(), Ingest: vulns.ingester(), VEX: vulns.vexService(),
+		Metrics: reg, Retention: retention(cfg.Ledger), Jobs: jobCounter{pool}, Vuln: vulns.feeds(), Reports: vulns.reports(), Ingest: vulns.ingester(), VEX: vulns.vexService(), Exports: exports,
 		Clock: opts.Clock,
 	}))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -509,6 +513,17 @@ func releasesModule(cfg cpconfig.Upstream, cat catalog.Service, opts Options) ([
 	return upstream.NewPoller(upstream.Options{
 		Catalog: cat, Source: src, Clock: opts.Clock, Log: opts.Log, Every: cfg.PollEvery.D(), Window: cfg.Window.D(),
 	}).Kinds(), nil
+}
+
+// exportsModule is the reports module's exports. Its job always runs, so
+// an export queued before storage.url was unset fails rather than waits;
+// the API offers exports only with storage.
+func exportsModule(pool *pgxpool.Pool, queue *jobs.Queue, ids id.Generator, blobs *blobstore.Store, cfg cpconfig.Storage, opts Options) (reports.Service, []jobs.Kind) {
+	s := reportsstore.New(reportsstore.Options{Pool: pool, Queue: queue, Clock: opts.Clock, IDs: ids, Blobs: blobs, LinkTTL: cfg.LinkTTL.D()})
+	if blobs == nil {
+		return nil, s.Kinds()
+	}
+	return s, s.Kinds()
 }
 
 // openStorage opens storage.url, or returns nil when it is not set, with
