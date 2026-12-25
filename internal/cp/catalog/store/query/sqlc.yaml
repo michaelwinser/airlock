@@ -4,7 +4,7 @@ version: "2"
 sql:
   - engine: postgresql
     queries: [catalog.sql]
-    schema: [../../../../../migrations/0004_catalog.sql, ../../../../../migrations/0021_catalog_releases.sql, ../../../../../migrations/0025_catalog_artifact_paths.sql] # Only this module's migrations (ARCH-MOD-3).
+    schema: [../../../../../migrations/0004_catalog.sql, ../../../../../migrations/0021_catalog_releases.sql, ../../../../../migrations/0025_catalog_artifact_paths.sql, ../../../../../migrations/0035_catalog_licenses.sql] # Only this module's migrations (ARCH-MOD-3).
     gen:
       go:
         package: query

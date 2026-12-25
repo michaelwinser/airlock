@@ -58,10 +58,31 @@ func TestExportMatchesAPI(t *testing.T) {
 	if body := download(t, f); events == 0 || f.Rows != int64(events) || strings.Count(body, "\n") != events {
 		t.Errorf("events export: %d rows; the ledger holds %d\n%s", f.Rows, events, body)
 	}
+	checkDecisionsExport(t, c, project, usage)
 	resp := get(t, edgeClient(t), cpURL()+f.Url+"x", "")
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Errorf("an altered link: HTTP %d, want 403", resp.StatusCode)
+	}
+}
+
+// checkDecisionsExport: one row per version the project used, each as
+// the decision API has it.
+func checkDecisionsExport(t *testing.T, c *gen.ClientWithResponses, project string, usage []gen.Usage) {
+	t.Helper()
+	f := exportFile(t, c, gen.ExportCreate{Dataset: gen.ExportCreateDatasetDecisions, Project: &project})
+	body := download(t, f)
+	if f.Rows != int64(len(usage)) {
+		t.Errorf("decisions export: %d rows for the project's %d versions\n%s", f.Rows, len(usage), body)
+	}
+	for _, u := range usage {
+		d, err := c.GetPackageDecisionWithResponse(t.Context(), u.Purl+"@"+u.Version)
+		if err != nil || d.JSON200 == nil {
+			t.Fatalf("decision %s@%s: %v", u.Purl, u.Version, err)
+		}
+		if row := d.JSON200.Decision.Id + "," + u.Purl + ",npm," + u.Version + "," + string(d.JSON200.Decision.State) + ","; !strings.Contains(body, row) {
+			t.Errorf("decisions export lacks %q:\n%s", row, body)
+		}
 	}
 }
 

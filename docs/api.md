@@ -290,13 +290,52 @@ many events were `accepted` (new) and `duplicates` (already recorded),
 and lists `rejected` events with a reason; resending those cannot
 succeed. Unknown fields are ignored on this endpoint only.
 
+## Reports
+
+`GET /v1/reports` (`airlockctl report`) lists the report catalog: each
+report's name, title, description and the parameters it takes.
+`GET /v1/reports/{name}` (`airlockctl report <name>`) runs one, now, from
+the modules' published views, and returns a table: `columns` (name and
+type: `string`, `integer`, `number`, `time`, `date` or `list`) and `rows`
+(arrays of values in column order; a missing value is `null`). `project`
+(path or `prj_` ID), `since` and `until` (UTC dates, `YYYY-MM-DD`) apply
+where the report takes them; any other is `bad-request`, as is a window
+over 366 days.
+
+| Report | What | Takes |
+|---|---|---|
+| `usage-by-ecosystem` | Per project and ecosystem, the packages and versions it used (default the last 30 days) | project, since |
+| `version-drift` | Packages used in more than one version, or not in their newest known release by publish time (default 90 days) | project, since |
+| `pending-age` | Versions waiting for approval or a requirement, oldest first, with hours waited | |
+| `exposure` | Per day, open findings (once per vulnerability) in versions projects had fetched by then; VEX not applied (default 30 days) | project, since, until |
+| `license-inventory` | Per declared license, the packages, versions and projects in use (default 90 days); `unknown` where the registry does not declare one per version (PyPI and Go) | project, since |
+| `blocked-fetches` | Fetches refused with 401 or 403 (default 7 days), with the version's decision now and a best reading of why | project, since |
+
+`airlockctl top` is a live text dashboard built from `GET /v1/status` and
+four reports (today's usage, exposure, the pending queue and blocked
+fetches), redrawn every `--interval` (default 2s); `--once` prints one
+frame without terminal codes.
+
+Licenses come from the releases job (`upstream`, docs/configuration.md),
+which records the license each registry declares per version: npm, Cargo
+and RubyGems do; PyPI and the Go module proxy declare one only for a
+package's latest release, which does not say what older versions were
+under, so their versions show as `unknown`. A license is recorded as
+declared, not checked or normalized; policy rules do not read it yet.
+
 ## Exports
 
 `POST /v1/exports` (`airlockctl export create`) starts an export of a
 dataset, `usage` (one row per project and version it used, as
 `/v1/projects/{project}/usage` lists them) or `events` (every fetch still
-in the hot ledger; `since` and `until` bound it), as `csv` (the default)
-or `jsonl`, optionally for one `project`. It answers 202 with the export,
+in the hot ledger; `since` and `until` bound it), `decisions` (one row
+per decided version: state, the state with monitor rules enforced, the
+rules that matched) or `findings` (one row per finding, any source, open
+or resolved, as stored: VEX statements are not applied, so it can list
+findings `/v1/findings` hides), as `csv` (the default) or `jsonl`,
+optionally for one `project` (for decisions and findings, the versions
+it used). In CSV a list is joined with `;`; in JSON lines it is an array,
+and a missing value is `null`. It answers 202 with the export,
 `queued`; a background job writes it to storage (`storage.url`,
 docs/configuration.md). Without storage the endpoints answer
 `bad-request`. `GET /v1/exports/{id}` (`airlockctl export show`) gives its

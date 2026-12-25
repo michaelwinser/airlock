@@ -45,9 +45,9 @@ func TestPoll(t *testing.T) {
 	src := fakeSource{
 		"pkg:npm/lodash": {
 			{Version: "4.17.20", PublishedAt: t0.Add(-400 * day)}, // Old: not added.
-			{Version: "4.17.21", PublishedAt: t0.Add(-300 * day)},
-			{Version: "4.18.0", PublishedAt: t0.Add(-2 * day)}, // New: added.
-			{Version: "5.0.0-rc.1"},                            // Publish time unknown: not added.
+			{Version: "4.17.21", PublishedAt: t0.Add(-300 * day), License: "MIT"},
+			{Version: "4.18.0", PublishedAt: t0.Add(-2 * day), License: "MIT OR Apache-2.0"}, // New: added, with its license.
+			{Version: "5.0.0-rc.1"}, // Publish time unknown: not added.
 		},
 		"pkg:npm/old": {{Version: "2.0.0", PublishedAt: t0.Add(-time.Hour)}}, // Not used within the window.
 	}
@@ -71,9 +71,12 @@ func TestPoll(t *testing.T) {
 	if len(added) != 1 || len(added[0]) != 1 || len(published) != 1 || !slices.Equal(published[0], []int64{ids[catalog.VersionKey{Package: "pkg:npm/lodash", Version: "4.17.21"}]}) {
 		t.Errorf("added %v, published %v; want 4.18.0 added and 4.17.21's time recorded", added, published)
 	}
-	var source string
-	if err := pool.QueryRow(ctx, `SELECT source FROM catalog.versions WHERE version = '4.18.0'`).Scan(&source); err != nil || source != "upstream" {
-		t.Errorf("source %q %v", source, err)
+	var source, license string
+	if err := pool.QueryRow(ctx, `SELECT source, license FROM catalog.versions WHERE version = '4.18.0'`).Scan(&source, &license); err != nil || source != "upstream" || license != "MIT OR Apache-2.0" {
+		t.Errorf("source %q, license %q, %v", source, license, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT license FROM catalog.pv_versions WHERE version = '4.17.21'`).Scan(&license); err != nil || license != "MIT" {
+		t.Errorf("4.17.21's license %q %v", license, err)
 	}
 
 	// Not due again yet: only the package that failed is read, and fails.

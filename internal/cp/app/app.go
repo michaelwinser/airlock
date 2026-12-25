@@ -530,14 +530,12 @@ func archiveModule(pool *pgxpool.Pool, blobs *blobstore.Store, queue *jobs.Queue
 	return a, a.Kinds()
 }
 
-// exportsModule is the reports module's exports. Its job always runs, so
-// an export queued before storage.url was unset fails rather than waits;
-// the API offers exports only with storage.
+// exportsModule is the reports module: the report catalog, and exports,
+// which need storage (without it they say so). The export job always
+// runs, so an export queued before storage.url was unset fails rather
+// than waits.
 func exportsModule(pool *pgxpool.Pool, queue *jobs.Queue, ids id.Generator, blobs *blobstore.Store, cfg cpconfig.Storage, opts Options) (reports.Service, []jobs.Kind) {
 	s := reportsstore.New(reportsstore.Options{Pool: pool, Queue: queue, Clock: opts.Clock, IDs: ids, Blobs: blobs, LinkTTL: cfg.LinkTTL.D()})
-	if blobs == nil {
-		return nil, s.Kinds()
-	}
 	return s, s.Kinds()
 }
 

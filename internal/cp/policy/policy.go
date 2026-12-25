@@ -2,6 +2,13 @@
 // policy documents, the decisions they produce, and the snapshot edges
 // enforce them by, which it compiles and signs. Approvals, waivers and
 // asynchronous requirements arrive in M6.
+//
+// Published views (ARCH-MOD-4; migration 0033), a stable contract for
+// the reports module, whose columns are only ever added:
+//   - policy.pv_decisions: id, version_id, purl (versioned), state,
+//     shadow_state, rules (the names of the rules that matched, sorted,
+//     distinct), created_at, updated_at, state_since (when it last entered
+//     its state).
 package policy
 
 import (

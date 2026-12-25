@@ -2,14 +2,16 @@
 // the packages, versions and artifacts the edges have served. In M2 it is
 // filled from usage events; from M6 the releases job (catalog/upstream)
 // adds each version's publish time and new releases read from upstream.
-// Licenses and provenance come later. This root package holds the Service interface and its types
+// From M9a it also records each version's declared license. Provenance
+// comes later. This root package holds the Service interface and its types
 // (ARCH-MOD-1); catalog/store implements it on PostgreSQL.
 //
 // Published views (ARCH-MOD-4; migration 0029), a stable contract for
 // the reports module, whose columns are only ever added:
 //   - catalog.pv_versions: id, purl (versionless), ecosystem, version,
 //     first_seen_at, published_at (NULL while unknown), source (usage or
-//     upstream).
+//     upstream), license (as the registry declares it; empty while
+//     unknown; migration 0035).
 package catalog
 
 import (
@@ -52,6 +54,9 @@ type Version struct {
 type Release struct {
 	Version     string
 	PublishedAt time.Time // zero if the registry does not say
+	// License is the version's license as the registry declares it (an
+	// SPDX expression, usually); empty if it does not say per version.
+	License string
 }
 
 // Upstream reads what registries have released (ADR-0017). Its

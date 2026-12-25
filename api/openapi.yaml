@@ -957,6 +957,39 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/VEXStatement" }
         default: { $ref: "#/components/responses/Problem" }
+  /v1/reports:
+    get:
+      operationId: listReports
+      summary: The report catalog
+      tags: [reports]
+      responses:
+        "200":
+          description: Every report, with the parameters it takes.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReportCatalog" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/reports/{name}:
+    get:
+      operationId: getReport
+      summary: Run a report
+      description: >-
+        A report is a table: typed columns and rows, computed now from the
+        modules' published views. /v1/reports lists them and the parameters
+        each takes; a parameter a report does not take is refused.
+      tags: [reports]
+      parameters:
+        - { name: name, in: path, required: true, description: "Such as version-drift.", schema: { type: string } }
+        - { name: project, in: query, description: "Only this project, by path or prj_ ID.", schema: { type: string } }
+        - { name: since, in: query, description: "From this date (UTC, YYYY-MM-DD); each report has a default.", schema: { type: string } }
+        - { name: until, in: query, description: "To this date (UTC, YYYY-MM-DD), inclusive; default today.", schema: { type: string } }
+      responses:
+        "200":
+          description: The report.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Report" }
+        default: { $ref: "#/components/responses/Problem" }
   /v1/exports:
     get:
       operationId: listExports
@@ -1300,16 +1333,69 @@ components:
       required: [by]
       properties:
         by: { type: string, description: Your name, for the audit log. }
+    ReportCatalog:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ReportInfo" }
+    ReportInfo:
+      type: object
+      required: [name, title, description, params]
+      properties:
+        name: { type: string }
+        title: { type: string }
+        description: { type: string }
+        params:
+          type: array
+          description: The query parameters it takes (project, since, until).
+          items: { type: string }
+    Report:
+      type: object
+      required: [name, title, description, generated_at, columns, rows]
+      properties:
+        name: { type: string }
+        title: { type: string }
+        description: { type: string }
+        generated_at: { type: string, format: date-time }
+        since: { type: string, format: date, description: "The window's first day, when the report has one." }
+        until: { type: string, format: date, description: "The window's last day, when the report has one." }
+        project: { type: string, description: "The project's path, when limited to one." }
+        columns:
+          type: array
+          items: { $ref: "#/components/schemas/ReportColumn" }
+        rows:
+          type: array
+          description: >-
+            One array per row, its values in column order: a string, an
+            integer, a number, a time (RFC 3339) or date (YYYY-MM-DD) as a
+            string, a list of strings, or null.
+          items:
+            type: array
+            items: {}
+    ReportColumn:
+      type: object
+      required: [name, type]
+      properties:
+        name: { type: string }
+        type: { type: string, enum: [string, integer, number, time, date, list] }
+        description: { type: string }
     ExportCreate:
       type: object
       required: [dataset]
       properties:
         dataset:
           type: string
-          enum: [usage, events]
+          enum: [usage, events, decisions, findings]
           description: >-
             usage: one row per project and version it used (first and last
             seen, builds). events: one row per fetch in the hot ledger.
+            decisions: one row per decided version (state, the state with
+            monitor rules enforced, the rules that matched). findings: one
+            row per finding, any source, open or resolved, as stored (VEX
+            statements are not applied). With project, decisions and
+            findings are limited to the versions the project used.
         format:
           type: string
           enum: [csv, jsonl]

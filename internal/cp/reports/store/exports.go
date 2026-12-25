@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -117,6 +118,10 @@ func (s *Store) dataset(ctx context.Context, e query.ReportsExport, w rowWriter)
 		return s.usage(ctx, e.ProjectID, w)
 	case reports.DatasetEvents:
 		return s.events(ctx, e, w)
+	case reports.DatasetDecisions:
+		return s.decisions(ctx, e.ProjectID, w)
+	case reports.DatasetFindings:
+		return s.findings(ctx, e.ProjectID, w)
 	}
 	return 0, fmt.Errorf("unknown dataset %q", e.Dataset)
 }
@@ -200,8 +205,77 @@ func (s *Store) events(ctx context.Context, e query.ReportsExport, w rowWriter) 
 	}
 }
 
+var decisionColumns = []string{"decision", "purl", "ecosystem", "version", "state", "monitor_state", "rules", "updated_at"}
+
+func (s *Store) decisions(ctx context.Context, project pgtype.UUID, w rowWriter) (int64, error) {
+	if err := w.header(decisionColumns); err != nil {
+		return 0, err
+	}
+	q := query.New(s.opts.Pool)
+	var (
+		n     int64
+		after = query.DecisionsPageParams{ProjectID: project, Lim: page}
+	)
+	for {
+		rows, err := q.DecisionsPage(ctx, after)
+		if err != nil {
+			return n, fmt.Errorf("read decisions: %w", err)
+		}
+		for _, r := range rows {
+			if err := w.row([]any{"d_" + postgres.ULID(r.ID), r.Purl, r.Ecosystem, r.Version, r.State, r.ShadowState, r.Rules, r.UpdatedAt.Time}); err != nil {
+				return n, err
+			}
+			n++
+		}
+		if len(rows) < page {
+			return n, nil
+		}
+		after.AfterVersion = rows[len(rows)-1].VersionID
+	}
+}
+
+var findingColumns = []string{
+	"finding", "advisory", "aliases", "severity", "cvss", "purl", "version", "source", "state", "first_seen", "resolved_at", "resolved_reason", "summary",
+}
+
+func (s *Store) findings(ctx context.Context, project pgtype.UUID, w rowWriter) (int64, error) {
+	if err := w.header(findingColumns); err != nil {
+		return 0, err
+	}
+	q := query.New(s.opts.Pool)
+	var (
+		n     int64
+		after = query.FindingsPageParams{ProjectID: project, AfterID: pgtype.UUID{Valid: true}, Lim: page}
+	)
+	for {
+		rows, err := q.FindingsPage(ctx, after)
+		if err != nil {
+			return n, fmt.Errorf("read findings: %w", err)
+		}
+		for _, r := range rows {
+			var cvss *float32
+			if r.CvssScore.Valid {
+				cvss = &r.CvssScore.Float32
+			}
+			if err := w.row([]any{
+				"fnd_" + postgres.ULID(r.ID), r.AdvisoryID, r.Aliases, r.Severity, cvss, r.PackagePurl, r.Version, r.Source, r.State,
+				r.FirstSeenAt.Time, r.ResolvedAt.Time, r.ResolvedReason, r.Summary,
+			}); err != nil {
+				return n, err
+			}
+			n++
+		}
+		if len(rows) < page {
+			return n, nil
+		}
+		after.AfterID = rows[len(rows)-1].ID
+	}
+}
+
 // rowWriter writes a dataset in one format: a header, then rows of
-// strings, integers and times (RFC 3339, UTC).
+// strings, integers, times (RFC 3339, UTC; zero is empty or null),
+// optional numbers (*float32, at their precision) and lists of strings (in CSV, joined with
+// ";").
 type rowWriter interface {
 	header(cols []string) error
 	row(vals []any) error
@@ -229,6 +303,12 @@ func (c *csvWriter) row(vals []any) error {
 			rec[i] = strconv.FormatInt(x, 10)
 		case time.Time:
 			rec[i] = formatTime(x)
+		case *float32:
+			if x != nil {
+				rec[i] = strconv.FormatFloat(float64(*x), 'f', -1, 32)
+			}
+		case []string:
+			rec[i] = strings.Join(x, ";")
 		}
 	}
 	return c.w.Write(rec) //nolint:wrapcheck // Pipe errors say what failed.
@@ -265,6 +345,18 @@ func (j *jsonlWriter) row(vals []any) error {
 			} else {
 				b = strconv.AppendQuote(b, formatTime(x))
 			}
+		case *float32:
+			if x == nil {
+				b = append(b, "null"...)
+			} else {
+				b = strconv.AppendFloat(b, float64(*x), 'f', -1, 32)
+			}
+		case []string:
+			if x == nil {
+				x = []string{}
+			}
+			enc, _ := json.Marshal(x) // A []string always encodes.
+			b = append(b, enc...)
 		}
 	}
 	b = append(b, '}', '\n')

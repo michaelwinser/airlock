@@ -206,6 +206,180 @@ func TestExportEvents(t *testing.T) {
 	}
 }
 
+// seedPolicy decides both versions (left-pad denied by two rules, one in
+// monitor mode; six allowed with matches stored as JSON null) and records
+// findings: two on left-pad (one resolved, one external), one on six.
+func (h *harness) seedPolicy(t *testing.T) {
+	t.Helper()
+	h.exec(t, `INSERT INTO policy.decisions (id, version_id, purl, state, shadow_state, matches, created_at, updated_at)
+		SELECT gen_random_uuid(), id, package_purl || '@' || version,
+		       CASE WHEN version = '1.3.0' THEN 'denied' ELSE 'allowed' END, CASE WHEN version = '1.3.0' THEN 'denied' ELSE 'allowed' END,
+		       CASE WHEN version = '1.3.0' THEN '[{"rule":"no-critical","mode":"enforce"},{"rule":"age","mode":"monitor"},{"rule":"age","mode":"monitor"}]'::jsonb ELSE 'null'::jsonb END,
+		       $1, $1
+		FROM catalog.versions`, t0)
+	h.exec(t, `INSERT INTO vuln.advisories (id, modified, summary, severity, cvss_score, aliases, doc, ingested_at, updated_at) VALUES
+		('GHSA-1', $1, 'Prototype pollution, "quoted"', 'critical', 9.8, '{CVE-2026-1}', '{}', $1, $1),
+		('GHSA-2', $1, 'Old bug', 'low', NULL, '{}', '{}', $1, $1)`, t0)
+	h.exec(t, `INSERT INTO vuln.findings (id, advisory_id, version_id, package_purl, version, source, state, first_seen_at, resolved_at, resolved_reason, updated_at)
+		SELECT gen_random_uuid(), a, v.id, v.package_purl, v.version, src, st, $1, CASE WHEN st = 'resolved' THEN $1::timestamptz END, CASE WHEN st = 'resolved' THEN 'withdrawn' END, $1
+		FROM catalog.versions v, (VALUES ('GHSA-1', 'osv', 'open', '1.3.0'), ('GHSA-2', 'osv', 'resolved', '1.3.0'), ('GHSA-1', 'dtrack', 'open', '1.3.0'), ('GHSA-2', 'osv', 'open', '1.16.0')) x(a, src, st, ver)
+		WHERE v.version = x.ver`, t0)
+}
+
+func TestExportDecisionsAndFindings(t *testing.T) {
+	h := newHarness(t, true)
+	h.seed(t)
+	h.seedPolicy(t)
+	e := h.run(t, reports.ExportRequest{Dataset: reports.DatasetDecisions})
+	body := string(h.read(t, e.Files[0]))
+	if e.Files[0].Rows != 2 || !regexp.MustCompile(`(?m)^d_[0-9A-Z]{26},pkg:npm/left-pad,npm,1\.3\.0,denied,denied,age;no-critical,2026-12-25T12:00:00Z$`).MatchString(body) ||
+		!strings.Contains(body, ",pkg:pypi/six,pypi,1.16.0,allowed,allowed,,") {
+		t.Errorf("decisions csv:\n%s", body)
+	}
+	// team/b used only six.
+	e = h.run(t, reports.ExportRequest{Dataset: reports.DatasetFindings, Format: reports.FormatJSONL, Project: "team/b"})
+	lines := strings.Split(strings.TrimSpace(string(h.read(t, e.Files[0]))), "\n")
+	var row map[string]any
+	if e.Files[0].Rows != 1 || json.Unmarshal([]byte(lines[0]), &row) != nil || row["advisory"] != "GHSA-2" || row["cvss"] != nil || row["resolved_at"] != nil {
+		t.Errorf("team/b findings: %q", lines)
+	}
+	e = h.run(t, reports.ExportRequest{Dataset: reports.DatasetFindings})
+	recs, err := csv.NewReader(strings.NewReader(string(h.read(t, e.Files[0])))).ReadAll()
+	if err != nil || e.Files[0].Rows != 4 || len(recs) != 5 {
+		t.Fatalf("findings: %d rows, %v %q", e.Files[0].Rows, err, recs)
+	}
+	var critical, resolved int
+	for _, r := range recs[1:] {
+		if r[1] == "GHSA-1" && r[2] == "CVE-2026-1" && r[3] == "critical" && r[4] == "9.8" && r[12] == `Prototype pollution, "quoted"` {
+			critical++
+		}
+		if r[8] == "resolved" && r[10] == "2026-12-25T12:00:00Z" && r[11] == "withdrawn" {
+			resolved++
+		}
+	}
+	if critical != 2 || resolved != 1 {
+		t.Errorf("findings csv: %d critical (osv and dtrack), %d resolved:\n%q", critical, resolved, recs)
+	}
+}
+
+// seedReports adds, to seed and seedPolicy: left-pad 1.2.0 used by
+// team/b; publish times (left-pad 1.3.0 newest; six 1.17.0, which nobody
+// used, newer than 1.16.0); six 1.17.0 pending for 5 hours; the two
+// GHSA-1 findings in one group; and refused fetches.
+func (h *harness) seedReports(t *testing.T) {
+	t.Helper()
+	pb := uuidOf(t, projB)
+	h.exec(t, `INSERT INTO catalog.versions (package_purl, version, first_seen_at, published_at, source) VALUES
+		('pkg:npm/left-pad', '1.2.0', $1, $1::timestamptz - interval '20 days', 'usage'),
+		('pkg:pypi/six', '1.17.0', $1, $1::timestamptz - interval '1 day', 'upstream')`, t0)
+	h.exec(t, `UPDATE catalog.versions SET published_at = $1::timestamptz - interval '10 days' WHERE version = '1.3.0'`, t0)
+	h.exec(t, `UPDATE catalog.versions SET published_at = $1::timestamptz - interval '30 days' WHERE version = '1.16.0'`, t0)
+	h.exec(t, `UPDATE catalog.versions SET license = 'MIT' WHERE package_purl = 'pkg:npm/left-pad'`)
+	h.exec(t, `INSERT INTO ledger.usage_summary (project_id, version_id, first_seen, last_seen, build_count)
+		SELECT $1, id, $2, $2, 1 FROM catalog.versions WHERE version = '1.2.0'`, pb, t0)
+	h.exec(t, `INSERT INTO policy.decisions (id, version_id, purl, state, shadow_state, matches, created_at, updated_at)
+		SELECT '01900000-0000-0000-0000-0000000000aa', id, 'pkg:pypi/six@1.17.0', 'pending', 'pending', '[{"rule":"new-release","mode":"enforce"}]', $1::timestamptz - interval '9 hours', $1
+		FROM catalog.versions WHERE version = '1.17.0'`, t0)
+	h.exec(t, `INSERT INTO policy.decision_events (decision_id, from_state, to_state, from_shadow, to_shadow, matches, cause, at) VALUES
+		('01900000-0000-0000-0000-0000000000aa', NULL, 'allowed', NULL, 'allowed', '[]', 'new version', $1::timestamptz - interval '9 hours'),
+		('01900000-0000-0000-0000-0000000000aa', 'allowed', 'pending', 'allowed', 'pending', '[]', 'policy', $1::timestamptz - interval '5 hours'),
+		('01900000-0000-0000-0000-0000000000aa', 'pending', 'pending', 'pending', 'pending', '[]', 'policy', $1::timestamptz - interval '1 hour')`, t0)
+	h.exec(t, `UPDATE vuln.findings SET group_id = (SELECT min(id::text)::uuid FROM vuln.findings WHERE advisory_id = 'GHSA-1') WHERE advisory_id = 'GHSA-1'`)
+	for _, ev := range []struct {
+		project any
+		purl    string
+		status  int
+	}{{pb, "pkg:pypi/six", 403}, {pb, "pkg:pypi/six", 403}, {nil, "pkg:npm/left-pad", 401}} {
+		version := "1.17.0"
+		if ev.status == 401 {
+			version = "1.3.0"
+		}
+		h.exec(t, `INSERT INTO ledger.usage_events (id, at, received_at, edge_id, identity, project_id, ecosystem, kind, purl, version, filename, status, cache, bytes, duration_ms, user_agent, request_id)
+			VALUES (gen_random_uuid(), $1, $1, $2, '', $3, 'pypi', 'artifact', $4, $5, 'f', $6, 'unknown', 0, 1, '', 'r')`,
+			t0.Add(-time.Hour), uuidOf(t, edge), ev.project, ev.purl, version, ev.status)
+	}
+}
+
+// rows renders a report's rows as text, one line each, for comparing.
+func rows(r reports.Report) []string {
+	out := make([]string, len(r.Rows))
+	for i, row := range r.Rows {
+		vals := make([]string, len(row))
+		for j, v := range row {
+			switch x := v.(type) {
+			case time.Time:
+				vals[j] = x.UTC().Format(time.RFC3339)
+			case []string:
+				vals[j] = "[" + strings.Join(x, " ") + "]"
+			default:
+				vals[j] = fmt.Sprint(x)
+			}
+		}
+		out[i] = strings.Join(vals, ",")
+	}
+	return out
+}
+
+func TestReports(t *testing.T) {
+	h := newHarness(t, false) // Reports need no storage.
+	h.seed(t)
+	h.seedPolicy(t)
+	h.seedReports(t)
+	run := func(name string, p reports.Params) []string {
+		t.Helper()
+		r, err := h.store.Report(t.Context(), name, p)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(r.Columns) != len(r.Rows[0]) {
+			t.Fatalf("%s: %d columns, rows of %d", name, len(r.Columns), len(r.Rows[0]))
+		}
+		return rows(r)
+	}
+	for name, tc := range map[string]struct {
+		p    reports.Params
+		want []string
+	}{
+		"usage-by-ecosystem": {reports.Params{}, []string{
+			"team/a,npm,1,1,2026-12-25T13:00:00Z", "team/a,pypi,1,1,2026-12-25T13:00:00Z",
+			"team/b,npm,1,1,2026-12-25T12:00:00Z", "team/b,pypi,1,1,2026-12-25T12:00:00Z",
+		}},
+		"version-drift": {reports.Params{}, []string{
+			"pkg:pypi/six,pypi,1,[1.16.0],1.17.0,2,2",
+			"pkg:npm/left-pad,npm,2,[1.2.0 1.3.0],1.3.0,2,1",
+		}},
+		"pending-age": {reports.Params{}, []string{
+			"d_01J0000000000000000000005A,pkg:pypi/six,pypi,1.17.0,2026-12-25T07:00:00Z,5,[new-release]",
+		}},
+		"exposure": {reports.Params{Since: t0.AddDate(0, 0, -1)}, []string{"2026-12-24T00:00:00Z,0,0,0,0,0", "2026-12-25T00:00:00Z,2,1,0,2,2"}},
+		"blocked-fetches": {reports.Params{}, []string{
+			"team/b,pypi,pkg:pypi/six,1.17.0,403,2,2026-12-25T11:00:00Z,pending,[new-release],pending approval or a requirement",
+			",pypi,pkg:npm/left-pad,1.3.0,401,1,2026-12-25T11:00:00Z,denied,[age no-critical],no valid identity",
+		}},
+		"license-inventory":          {reports.Params{}, []string{"MIT,[npm],1,2,2", "unknown,[pypi],1,1,2"}},
+		"license-inventory, team/b":  {reports.Params{Project: "team/b"}, []string{"MIT,[npm],1,1,1", "unknown,[pypi],1,1,1"}},
+		"usage-by-ecosystem, team/b": {reports.Params{Project: "team/b"}, []string{"team/b,npm,1,1,2026-12-25T12:00:00Z", "team/b,pypi,1,1,2026-12-25T12:00:00Z"}},
+	} {
+		got := run(strings.Split(name, ",")[0], tc.p)
+		if strings.Join(got, "\n") != strings.Join(tc.want, "\n") {
+			t.Errorf("%s:\n got %q\nwant %q", name, got, tc.want)
+		}
+	}
+	var invalid *reports.InvalidError
+	if _, err := h.store.Report(t.Context(), "pending-age", reports.Params{Project: "team/a"}); !errors.As(err, &invalid) {
+		t.Errorf("a parameter the report does not take: %v", err)
+	}
+	if _, err := h.store.Report(t.Context(), "exposure", reports.Params{Since: t0, Until: t0.AddDate(0, 0, -1)}); !errors.As(err, &invalid) {
+		t.Errorf("since after until: %v", err)
+	}
+	if _, err := h.store.Report(t.Context(), "nope", reports.Params{}); !errors.Is(err, reports.ErrNotFound) {
+		t.Errorf("unknown report: %v", err)
+	}
+	if got := len(h.store.Catalog()); got != 6 {
+		t.Errorf("catalog: %d reports", got)
+	}
+}
+
 // TestExportPages: a dataset larger than one page is exported whole.
 func TestExportPages(t *testing.T) {
 	h := newHarness(t, true)
@@ -260,7 +434,7 @@ func TestPublishedViews(t *testing.T) {
 	if len(tables) == 0 {
 		t.Fatal("no declarations")
 	}
-	col := regexp.MustCompile(`^\s*(\w+)\s+(\w+)`)
+	col := regexp.MustCompile(`^\s*(\w+)\s+(\w+(?:\[\])?)`)
 	for _, tb := range tables {
 		var want []string
 		for _, line := range strings.Split(strings.TrimSpace(tb[3]), "\n") {
@@ -283,7 +457,7 @@ func viewColumns(ctx context.Context, t *testing.T, pool *pgxpool.Pool, schema, 
 		t.Fatal(err)
 	}
 	defer rows.Close()
-	names := map[string]string{"int4": "integer", "int8": "bigint"}
+	names := map[string]string{"int4": "integer", "int8": "bigint", "float4": "real", "_text": "text[]"}
 	var out []string
 	for rows.Next() {
 		var name, typ string

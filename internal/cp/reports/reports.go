@@ -1,5 +1,5 @@
 // Package reports is the control plane's reports module (DESIGN §4.3):
-// read models across modules, and exports (M9a). It reads other modules
+// read models across modules (the report catalog) and exports (M9a). It reads other modules
 // only through their published views (ARCH-MOD-4). This root package
 // holds the Service interface, its types and errors (ARCH-MOD-1);
 // reports/store implements it on PostgreSQL and the control plane's
@@ -21,8 +21,10 @@ const KindExport = "reports.export"
 
 // Datasets.
 const (
-	DatasetUsage  = "usage"  // one row per project and version it used
-	DatasetEvents = "events" // one row per fetch in the hot ledger
+	DatasetUsage     = "usage"     // one row per project and version it used
+	DatasetEvents    = "events"    // one row per fetch in the hot ledger
+	DatasetDecisions = "decisions" // one row per decided version
+	DatasetFindings  = "findings"  // one row per finding, any source or state
 )
 
 // Formats.
@@ -89,8 +91,55 @@ type Link struct {
 	Expires time.Time
 }
 
+// Column types.
+const (
+	TypeString  = "string"
+	TypeInteger = "integer"
+	TypeNumber  = "number"
+	TypeTime    = "time" // time.Time, RFC 3339
+	TypeDate    = "date" // time.Time, YYYY-MM-DD
+	TypeList    = "list" // []string
+)
+
+// Report parameters.
+const (
+	ParamProject = "project"
+	ParamSince   = "since"
+	ParamUntil   = "until"
+)
+
+// Info describes a report in the catalog.
+type Info struct {
+	Name, Title, Description string
+	Params                   []string
+}
+
+// Column is one column of a report.
+type Column struct{ Name, Type, Description string }
+
+// Params are what a report is run with. Zero values mean the report's
+// defaults.
+type Params struct {
+	Project      string // path or prj_ ID
+	Since, Until time.Time
+}
+
+// Report is a report's result: a table.
+type Report struct {
+	Info
+	GeneratedAt  time.Time
+	Since, Until time.Time // the window, when the report has one
+	Project      string    // its path, when limited to one
+	Columns      []Column
+	Rows         [][]any // values as Column.Type says; nil for none
+}
+
 // Service is the reports module.
 type Service interface {
+	// Catalog lists the reports.
+	Catalog() []Info
+	// Report runs one.
+	Report(ctx context.Context, name string, p Params) (Report, error)
 	// CreateExport queues an export.
 	CreateExport(ctx context.Context, req ExportRequest) (Export, error)
 	// Export returns one export.

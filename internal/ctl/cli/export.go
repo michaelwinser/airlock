@@ -27,8 +27,11 @@ func newExport(env Env) *cobra.Command {
 		Use:   "export",
 		Short: "Export datasets as CSV or JSON lines, and download them",
 		Long: "An export writes a dataset to the control plane's storage (storage.url) in the background:\n" +
-			"  usage   one row per project and version it used (first and last seen, builds)\n" +
-			"  events  one row per fetch still in the hot ledger (no source IPs or user agents)\n" +
+			"  usage      one row per project and version it used (first and last seen, builds)\n" +
+			"  events     one row per fetch still in the hot ledger (no source IPs or user agents)\n" +
+			"  decisions  one row per decided version: state, monitor state, the rules that matched\n" +
+			"  findings   one row per finding, any source, open or resolved (VEX not applied)\n" +
+			"With --project, decisions and findings cover the versions the project used.\n" +
 			"Once it is done, airlockctl export show gives short-lived download links, and --download\n" +
 			"fetches the files and checks their SHA-256.",
 	}
@@ -56,7 +59,7 @@ func newExportCreate(env Env) *cobra.Command {
 		output, format, project, since, till string
 	)
 	cmd := &cobra.Command{
-		Use:   "create <usage|events>",
+		Use:   "create <usage|events|decisions|findings>",
 		Short: "Start an export",
 		Example: "  airlockctl export create usage --download .\n" +
 			"  airlockctl export create events --project team-a/payments-api --since 2026-12-01 --format jsonl --wait",

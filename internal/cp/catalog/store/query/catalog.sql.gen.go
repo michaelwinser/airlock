@@ -137,6 +137,24 @@ func (q *Queries) PackagesToPoll(ctx context.Context, arg PackagesToPollParams) 
 	return items, nil
 }
 
+const setLicenses = `-- name: SetLicenses :exec
+UPDATE catalog.versions v SET license = r.license
+FROM (SELECT unnest($1::text[]) AS version, unnest($2::text[]) AS license) AS r
+WHERE v.package_purl = $3 AND v.version = r.version AND v.license IS DISTINCT FROM r.license
+`
+
+type SetLicensesParams struct {
+	Versions    []string
+	Licenses    []string
+	PackagePurl string
+}
+
+// Records licences the registry declares per version, where they changed.
+func (q *Queries) SetLicenses(ctx context.Context, arg SetLicensesParams) error {
+	_, err := q.db.Exec(ctx, setLicenses, arg.Versions, arg.Licenses, arg.PackagePurl)
+	return err
+}
+
 const setPublished = `-- name: SetPublished :many
 UPDATE catalog.versions v SET published_at = r.published_at
 FROM (SELECT unnest($1::text[]) AS version, unnest($2::timestamptz[]) AS published_at) AS r

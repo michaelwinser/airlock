@@ -38,6 +38,8 @@ func TestRegistries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Licenses come per version from npm, Cargo and RubyGems only.
+	licensed := map[string]string{"pkg:npm/airlock-fixture-hello": "MIT", "pkg:cargo/airlock-fixture-hello": "MIT", "pkg:gem/airlock-fixture-hello": "MIT"}
 	for pkg, prefix := range map[string]string{
 		"pkg:npm/airlock-fixture-hello":          "",
 		"pkg:pypi/airlock-fixture-hello":         "",
@@ -53,6 +55,9 @@ func TestRegistries(t *testing.T) {
 		got := map[string]time.Time{}
 		for _, r := range rs {
 			got[r.Version] = r.PublishedAt
+			if r.License != licensed[pkg] {
+				t.Errorf("%s %s: license %q, want %q", pkg, r.Version, r.License, licensed[pkg])
+			}
 		}
 		want := map[string]time.Time{prefix + "1.0.0": t0.Add(-365 * 24 * time.Hour), prefix + "1.1.0": t0.Add(-24 * time.Hour)}
 		for v, at := range want {

@@ -134,9 +134,9 @@ func (s *Store) project(ctx context.Context, q *query.Queries, ref string) (quer
 
 func validate(req *reports.ExportRequest) error {
 	switch req.Dataset {
-	case reports.DatasetUsage, reports.DatasetEvents:
+	case reports.DatasetUsage, reports.DatasetEvents, reports.DatasetDecisions, reports.DatasetFindings:
 	default:
-		return &reports.InvalidError{Reason: fmt.Sprintf("dataset %q is not usage or events", req.Dataset)}
+		return &reports.InvalidError{Reason: fmt.Sprintf("dataset %q is not usage, events, decisions or findings", req.Dataset)}
 	}
 	if req.Format == "" {
 		req.Format = reports.FormatCSV

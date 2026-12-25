@@ -11,6 +11,67 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const decisionsPage = `-- name: DecisionsPage :many
+SELECT d.version_id, d.id, v.purl, v.ecosystem, v.version, d.state, d.shadow_state, d.rules, d.updated_at
+FROM policy.pv_decisions d
+JOIN catalog.pv_versions v ON v.id = d.version_id
+WHERE d.version_id > $1::bigint
+  AND ($2::uuid IS NULL OR EXISTS (
+       SELECT 1 FROM ledger.pv_usage_summary s WHERE s.project_id = $2 AND s.version_id = d.version_id))
+ORDER BY d.version_id
+LIMIT $3
+`
+
+type DecisionsPageParams struct {
+	AfterVersion int64
+	ProjectID    pgtype.UUID
+	Lim          int32
+}
+
+type DecisionsPageRow struct {
+	VersionID   int64
+	ID          pgtype.UUID
+	Purl        string
+	Ecosystem   string
+	Version     string
+	State       string
+	ShadowState string
+	Rules       []string
+	UpdatedAt   pgtype.Timestamptz
+}
+
+// One row per decided version, in version order; with a project, only
+// the versions it used.
+func (q *Queries) DecisionsPage(ctx context.Context, arg DecisionsPageParams) ([]DecisionsPageRow, error) {
+	rows, err := q.db.Query(ctx, decisionsPage, arg.AfterVersion, arg.ProjectID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DecisionsPageRow
+	for rows.Next() {
+		var i DecisionsPageRow
+		if err := rows.Scan(
+			&i.VersionID,
+			&i.ID,
+			&i.Purl,
+			&i.Ecosystem,
+			&i.Version,
+			&i.State,
+			&i.ShadowState,
+			&i.Rules,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const eventsPage = `-- name: EventsPage :many
 SELECT e.id, e.at, e.identity, p.path AS project, b.name AS build, e.ecosystem, e.kind, e.purl, e.version,
        e.filename, e.status, e.cache, e.bytes, e.duration_ms, e.request_id
@@ -85,6 +146,75 @@ func (q *Queries) EventsPage(ctx context.Context, arg EventsPageParams) ([]Event
 			&i.Bytes,
 			&i.DurationMs,
 			&i.RequestID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const findingsPage = `-- name: FindingsPage :many
+SELECT f.id, f.advisory_id, f.aliases, f.severity, f.cvss_score, f.package_purl, f.version, f.source, f.state,
+       f.first_seen_at, f.resolved_at, coalesce(f.resolved_reason, '')::text AS resolved_reason, f.summary
+FROM vuln.pv_findings f
+WHERE f.id > $1::uuid
+  AND ($2::uuid IS NULL OR EXISTS (
+       SELECT 1 FROM ledger.pv_usage_summary s WHERE s.project_id = $2 AND s.version_id = f.version_id))
+ORDER BY f.id
+LIMIT $3
+`
+
+type FindingsPageParams struct {
+	AfterID   pgtype.UUID
+	ProjectID pgtype.UUID
+	Lim       int32
+}
+
+type FindingsPageRow struct {
+	ID             pgtype.UUID
+	AdvisoryID     string
+	Aliases        []string
+	Severity       string
+	CvssScore      pgtype.Float4
+	PackagePurl    string
+	Version        string
+	Source         string
+	State          string
+	FirstSeenAt    pgtype.Timestamptz
+	ResolvedAt     pgtype.Timestamptz
+	ResolvedReason string
+	Summary        string
+}
+
+// One row per finding (any source, open or resolved), in ID order; with
+// a project, only those in versions it used.
+func (q *Queries) FindingsPage(ctx context.Context, arg FindingsPageParams) ([]FindingsPageRow, error) {
+	rows, err := q.db.Query(ctx, findingsPage, arg.AfterID, arg.ProjectID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FindingsPageRow
+	for rows.Next() {
+		var i FindingsPageRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AdvisoryID,
+			&i.Aliases,
+			&i.Severity,
+			&i.CvssScore,
+			&i.PackagePurl,
+			&i.Version,
+			&i.Source,
+			&i.State,
+			&i.FirstSeenAt,
+			&i.ResolvedAt,
+			&i.ResolvedReason,
+			&i.Summary,
 		); err != nil {
 			return nil, err
 		}

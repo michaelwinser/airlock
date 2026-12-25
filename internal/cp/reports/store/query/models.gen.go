@@ -16,6 +16,7 @@ type CatalogPvVersion struct {
 	FirstSeenAt pgtype.Timestamptz
 	PublishedAt pgtype.Timestamptz
 	Source      string
+	License     string
 }
 
 type IdentityPvBuild struct {
@@ -60,6 +61,18 @@ type LedgerPvUsageSummary struct {
 	LastBuildID pgtype.UUID
 }
 
+type PolicyPvDecision struct {
+	ID          pgtype.UUID
+	VersionID   int64
+	Purl        string
+	State       string
+	ShadowState string
+	Rules       []string
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+	StateSince  pgtype.Timestamptz
+}
+
 type ReportsExport struct {
 	ID         pgtype.UUID
 	Dataset    string
@@ -74,4 +87,22 @@ type ReportsExport struct {
 	ByActor    string
 	CreatedAt  pgtype.Timestamptz
 	FinishedAt pgtype.Timestamptz
+}
+
+type VulnPvFinding struct {
+	ID             pgtype.UUID
+	GroupID        pgtype.UUID
+	AdvisoryID     string
+	Aliases        []string
+	Severity       string
+	CvssScore      pgtype.Float4
+	Summary        string
+	VersionID      int64
+	PackagePurl    string
+	Version        string
+	Source         string
+	State          string
+	FirstSeenAt    pgtype.Timestamptz
+	ResolvedAt     pgtype.Timestamptz
+	ResolvedReason pgtype.Text
 }
