@@ -8,6 +8,9 @@
 #   demo/mf0.sh                 (what CI runs)
 #   DEMO_PAUSE=1 demo/mf0.sh    stop after each step
 #
+# It also starts Forgejo and its runner (the forgejo profile); the runner
+# pulls a node image from Docker Hub for its job.
+#
 # It runs beside the dev stack, as the compose project airlock-f0, with
 # its data in a new temporary directory. A Caddy container stands in for
 # your reverse proxy, and the fixture registry for the public registries
@@ -28,12 +31,14 @@ ENVF=$DATA.env
 export AIRLOCK_ENV_FILE=$ENVF AIRLOCK_COMPOSE_FILES="-f compose.yaml -f test/compose.test.yaml"
 EDGE=https://airlock.test:18943
 CPU=https://airlock-cp.test:18943
+FORGEJO=https://forgejo.test:18943
 PROXY_IP=172.30.99.10 # test/compose.test.yaml
 bundle() { deploy/selfhost/airlock.sh "$@"; }
 # The proxy's CA, once it has made one; requests resolve the two names to
 # this host, as your DNS would.
 CA=$DATA.proxy-ca.crt
-web() { curl -sS --resolve airlock.test:18943:127.0.0.1 --resolve airlock-cp.test:18943:127.0.0.1 --cacert "$CA" "$@"; }
+web() { curl -sS --resolve airlock.test:18943:127.0.0.1 --resolve airlock-cp.test:18943:127.0.0.1 --resolve forgejo.test:18943:127.0.0.1 --cacert "$CA" "$@"; }
+sql() { docker compose -p airlock-f0 exec -T postgres psql -U airlock -d airlock -tAc "$1" | tr -d ' \r'; }
 fetch() { code=$(web -H "Authorization: Bearer $1" -o /dev/null -w '%{http_code}' "$EDGE$2") || code=000; }
 tarball() { echo "/npm/$PKG/-/$PKG-$1.tgz"; }
 wait_until() {
@@ -58,7 +63,8 @@ say "Until now Airlock ran as a development stack. deploy/selfhost runs it for r
 say "  • two settings say where it lives: the URLs clients use (through your reverse proxy) and a data directory on the host"
 say "  • the first start creates every secret and a first admin account; nothing secret is in the repository or the compose file"
 say "  • package clients and people use it through a TLS-terminating reverse proxy, and fetches are recorded with the client's address, not the proxy's"
-say "  • a backup dumps both databases; an upgrade rebuilds and restarts, keeping data, secrets and cache"
+say "  • Forgejo and its runner come with it, so CI on the same host fetches through Airlock"
+say "  • a backup dumps the databases; an upgrade rebuilds and restarts, keeping data, secrets and cache"
 
 step "Settings"
 say "A new, empty data directory, and an env file like deploy/selfhost/.env.example:"
@@ -71,6 +77,9 @@ AIRLOCK_BIND=127.0.0.1
 AIRLOCK_EDGE_PORT=18443
 AIRLOCK_CP_PORT=18444
 AIRLOCK_TRUSTED_PROXIES=$PROXY_IP
+COMPOSE_PROFILES=forgejo
+FORGEJO_URL=$FORGEJO
+FORGEJO_PORT=13000
 ENV
 show cat "$ENVF"
 check "the data directory starts empty" test -z "$(ls -A "$DATA")"
@@ -114,10 +123,49 @@ say "A client that reaches the edge's port directly cannot claim another address
 curl -sS -H "Authorization: Bearer $PROJECT~ci-2" -H "X-Forwarded-For: 203.0.113.66" -o /dev/null http://127.0.0.1:18443/npm/$PKG || true
 check "a forged X-Forwarded-For from elsewhere is ignored (recorded $(last_ip))" bash -c 'test "$1" != 203.0.113.66' "_" "$(last_ip)"
 
+step "CI on Forgejo, through Airlock"
+say "The forgejo profile adds Forgejo and its runner, whose jobs run in their own Docker daemon. forgejo-admin's password is in secrets/forgejo-admin-password. The demo creates a repository whose workflow fetches $PKG through Airlock, as any CI job on this host would:"
+FPW=$(peek cat secrets/forgejo-admin-password)
+api() { web -u "forgejo-admin:$FPW" -H 'Content-Type: application/json' "$@"; }
+check "forgejo-admin signs in to Forgejo's API through the proxy" bash -c 'test "$1" = forgejo-admin' _ "$(api "$FORGEJO/api/v1/user" | sed -n 's/.*"login":"\([^"]*\)".*/\1/p')"
+api -o /dev/null -X POST -d '{"name":"hello-ci","auto_init":true,"default_branch":"main"}' "$FORGEJO/api/v1/user/repos" || true
+# The workflow trusts the stand-in proxy's CA, which a real certificate
+# would make unnecessary.
+workflow=$(
+  cat <<YAML
+on: [push]
+jobs:
+  fetch:
+    runs-on: docker
+    steps:
+      - name: Fetch $PKG through Airlock
+        env:
+          PROXY_CA: |
+$(sed 's/^/            /' "$CA")
+        run: |
+          printf '%s' "\$PROXY_CA" >/tmp/ca.crt
+          curl -fsS --cacert /tmp/ca.crt -H "Authorization: Bearer $PROJECT~forgejo-\${{ github.run_number }}" \\
+            -o /tmp/hello.tgz $EDGE$(tarball 1.0.0)
+          ls -l /tmp/hello.tgz
+YAML
+)
+printf '%s\n' "$workflow" >"$DATA.workflow.yml"
+show cat "$DATA.workflow.yml"
+api -o /dev/null -X POST -d "{\"message\":\"CI through Airlock\",\"content\":\"$(printf '%s' "$workflow" | base64 | tr -d '\n')\"}" \
+  "$FORGEJO/api/v1/repos/forgejo-admin/hello-ci/contents/.forgejo/workflows/fetch.yml" || true
+run_status() { api "$FORGEJO/api/v1/repos/forgejo-admin/hello-ci/actions/tasks" | sed -n 's/.*"status":"\([a-z]*\)".*/\1/p' | head -1; }
+finished() { case $(run_status) in success | failure | cancelled | skipped) return 0 ;; esac; return 1; }
+say "Waiting for the runner to take the job (the first run pulls its node image into the runner's Docker):"
+wait_until 600 finished || true
+check "the workflow run succeeded (status: $(run_status))" test "$(run_status)" = success
+forgejo_fetch() { test "$(sql "SELECT count(*) FROM ledger.usage_events WHERE identity = '$PROJECT~forgejo-1' AND kind = 'artifact' AND status = 200")" -ge 1; }
+wait_until 60 forgejo_fetch || true
+check "the ledger has the job's fetch, as $PROJECT~forgejo-1" forgejo_fetch
+
 step "Back up"
 show bundle backup
 dump=$(find "$DATA/backups" -mindepth 1 -maxdepth 1 -type d | sort | tail -1)
-check "both databases are dumped" bash -c 'test -s "$1/airlock.dump" && test -s "$1/engine.dump"' _ "$dump"
+check "the three databases are dumped: Airlock's, the engine's and Forgejo's" bash -c 'test -s "$1/airlock.dump" && test -s "$1/engine.dump" && test -s "$1/forgejo.dump"' _ "$dump"
 check "the dump holds the project" bash -c 'docker run --rm -i postgres:17-alpine pg_restore -f - <"$1/airlock.dump" | grep -F "$2"' _ "$dump" "$PROJECT"
 
 step "Upgrade"
@@ -130,7 +178,6 @@ check "the secrets are the ones generated at first start" test "$(secrets_digest
 check "admin's password still signs in" bash -c 'test "$(curl -sS --resolve airlock-cp.test:18943:127.0.0.1 --cacert "$1" -o /dev/null -w "%{http_code}" --data-urlencode name=admin --data-urlencode "password=$2" "$3/ui/login")" = 303' _ "$CA" "$pw" "$CPU"
 check "$PROJECT is still registered" bash -c 'deploy/selfhost/airlock.sh ctl project list | grep -F "$1"' _ "$PROJECT"
 fetch "$PROJECT~ci-3" "$(tarball 1.0.0)"
-sql() { docker compose -p airlock-f0 exec -T postgres psql -U airlock -d airlock -tAc "$1" | tr -d ' \r'; }
 cached() { test "$(sql "SELECT cache FROM ledger.usage_events WHERE identity = '$PROJECT~ci-3' AND kind = 'artifact'")" = hit; }
 wait_until 60 cached || true # The edge ships events within seconds.
 check "the tarball is served (HTTP $code), from the cache kept across the restart" bash -c 'test "$1" = 200' _ "$code"

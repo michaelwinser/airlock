@@ -8,11 +8,11 @@ apk add --no-cache -q openssl >/dev/null
 
 D=/data
 S=$D/secrets
-mkdir -p "$S" "$D/config" "$D/postgres" "$D/engine" "$D/cp-storage" "$D/edge" "$D/edge-log" "$D/backups"
+mkdir -p "$S" "$D/config" "$D/postgres" "$D/engine" "$D/cp-storage" "$D/edge" "$D/edge-log" "$D/backups" "$D/forgejo" "$D/runner"
 # The Airlock and engine images run as uid 1000; PostgreSQL's image sets
 # up its own directory.
 # backups/ stays with whoever runs airlock.sh backup.
-chown 1000:1000 "$D/config" "$D/engine" "$D/cp-storage" "$D/edge" "$D/edge-log"
+chown 1000:1000 "$D/config" "$D/engine" "$D/cp-storage" "$D/edge" "$D/edge-log" "$D/forgejo" "$D/runner"
 # 0711: each container reaches its own files by name; none can list them.
 chmod 0711 "$S"
 chown 1000:1000 "$S"
@@ -30,6 +30,12 @@ secret() {
 token() { openssl rand -hex 32; }
 secret admin-token token
 secret db-password token
+# Forgejo (the forgejo profile): its own secrets, and the one its runner
+# registers with (40 hex characters, forgejo-cli actions register).
+secret forgejo-secret-key token
+secret forgejo-internal-token token
+runner_secret() { openssl rand -hex 20 | tr -d '\n'; } # Read as exactly 40 characters.
+secret runner-secret runner_secret
 
 # The snapshot signing key pair: the control plane signs what edges
 # enforce (ARCH-SEC-4). Losing it means edges refuse snapshots until they

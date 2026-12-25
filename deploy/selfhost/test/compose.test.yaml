@@ -18,6 +18,11 @@ services:
       default:
         ipv4_address: 172.30.99.10 # AIRLOCK_TRUSTED_PROXIES in the demo
 
+  # Job containers reach the stand-in proxy by name, as your DNS would.
+  runner:
+    environment:
+      RUNNER_CONTAINER_OPTIONS: --add-host=airlock.test:172.30.99.10 --add-host=forgejo.test:172.30.99.10
+
   fixtureregistry:
     build:
       context: ../..

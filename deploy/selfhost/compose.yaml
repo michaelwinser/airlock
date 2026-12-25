@@ -53,7 +53,11 @@ services:
       - ${AIRLOCK_DATA}/secrets:/secrets:ro
     entrypoint: ["sh", "-c"]
     command:
-      - PGPASSWORD=$$(cat /secrets/db-password) psql -tAc "SELECT 1 FROM pg_database WHERE datname = 'airlock'" | grep -q 1 || PGPASSWORD=$$(cat /secrets/db-password) psql -c "CREATE DATABASE airlock"
+      - |
+        export PGPASSWORD=$$(cat /secrets/db-password)
+        for db in airlock forgejo; do
+          psql -tAc "SELECT 1 FROM pg_database WHERE datname = '$$db'" | grep -q 1 || psql -c "CREATE DATABASE $$db"
+        done
     restart: "no"
 
   # The users file's first account, once (setup/first-admin.sh).
@@ -191,6 +195,94 @@ services:
     volumes: *edge-volumes
     ports:
       - "${AIRLOCK_BIND:-0.0.0.0}:${AIRLOCK_EDGE_PORT:-18443}:8443"
+    restart: unless-stopped
+
+  # ── Forgejo and its runner, for CI (the forgejo profile) ───────────────
+  # FORGEJO_URL -> http://<host>:FORGEJO_PORT through your reverse proxy.
+  forgejo:
+    image: code.forgejo.org/forgejo/forgejo:${FORGEJO_VERSION:-17.0.5}-rootless
+    profiles: [forgejo]
+    depends_on:
+      cp-db:
+        condition: service_completed_successfully
+    environment:
+      FORGEJO__server__ROOT_URL: ${FORGEJO_URL:-}
+      FORGEJO__server__HTTP_PORT: "3000"
+      FORGEJO__server__DISABLE_SSH: "true" # Clone over HTTPS, through the proxy.
+      FORGEJO__database__DB_TYPE: postgres
+      FORGEJO__database__HOST: postgres:5432
+      FORGEJO__database__NAME: forgejo
+      FORGEJO__database__USER: airlock
+      FORGEJO__database__PASSWD__FILE: /secrets/db-password
+      FORGEJO__security__INSTALL_LOCK: "true"
+      FORGEJO__security__SECRET_KEY__FILE: /secrets/forgejo-secret-key
+      FORGEJO__security__INTERNAL_TOKEN__FILE: /secrets/forgejo-internal-token
+      FORGEJO__service__DISABLE_REGISTRATION: "true" # The admin adds accounts.
+      FORGEJO__actions__ENABLED: "true"
+    volumes:
+      - ${AIRLOCK_DATA}/forgejo:/var/lib/gitea
+      - ${AIRLOCK_DATA}/secrets:/secrets:ro
+    ports:
+      - "${AIRLOCK_BIND:-0.0.0.0}:${FORGEJO_PORT:-13000}:3000"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/healthz"]
+      interval: 3s
+      timeout: 5s
+      start_period: 20s
+      retries: 40
+    restart: unless-stopped
+
+  # Forgejo's first admin account, and the runner's registration, once
+  # (setup/forgejo.sh).
+  forgejo-setup:
+    image: code.forgejo.org/forgejo/forgejo:${FORGEJO_VERSION:-17.0.5}-rootless
+    profiles: [forgejo]
+    depends_on:
+      forgejo:
+        condition: service_healthy
+    environment:
+      RUNNER_LABELS: &runner-labels ${RUNNER_LABELS:-docker:docker://node:22-bookworm,ubuntu-latest:docker://node:22-bookworm}
+    volumes:
+      - ./setup:/setup:ro
+      - ${AIRLOCK_DATA}/forgejo:/var/lib/gitea
+      - ${AIRLOCK_DATA}/secrets:/secrets
+    entrypoint: ["sh", "/setup/forgejo.sh"]
+    restart: "no"
+
+  # Job containers run in this Docker daemon, not the host's.
+  dind:
+    image: docker:28-dind
+    profiles: [forgejo]
+    privileged: true
+    environment:
+      DOCKER_TLS_CERTDIR: "" # Reached only by the runner, on this network.
+    command: ["dockerd", "-H", "tcp://0.0.0.0:2375", "--tls=false"]
+    volumes:
+      - ${AIRLOCK_DATA}/runner/docker:/var/lib/docker
+    healthcheck:
+      test: ["CMD", "docker", "-H", "tcp://127.0.0.1:2375", "info"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+    restart: unless-stopped
+
+  runner:
+    image: code.forgejo.org/forgejo/runner:${FORGEJO_RUNNER_VERSION:-13.3.0}
+    profiles: [forgejo]
+    depends_on:
+      forgejo-setup:
+        condition: service_completed_successfully
+      dind:
+        condition: service_healthy
+    environment:
+      DOCKER_HOST: tcp://dind:2375
+      RUNNER_LABELS: *runner-labels
+    working_dir: /data
+    entrypoint: ["sh", "/setup/runner.sh"]
+    volumes:
+      - ./setup:/setup:ro
+      - ${AIRLOCK_DATA}/runner:/data
+      - ${AIRLOCK_DATA}/secrets:/secrets:ro
     restart: unless-stopped
 
 volumes:

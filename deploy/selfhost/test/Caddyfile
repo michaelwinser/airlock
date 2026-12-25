@@ -18,3 +18,7 @@ https://airlock-cp.test:18943 {
 		}
 	}
 }
+https://forgejo.test:18943 {
+	tls internal
+	reverse_proxy forgejo:3000
+}
