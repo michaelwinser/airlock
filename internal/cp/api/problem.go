@@ -49,6 +49,11 @@ func classify(err error) (kind, string) {
 		invalid *reports.InvalidError
 	)
 	switch {
+	case errors.Is(err, errWrongPassword):
+		// A person signing in, not a script missing its token: say only why.
+		return kindUnauthorized, errWrongPassword.Error()
+	case errors.Is(err, errEnded):
+		return kindUnauthorized, errEnded.Error()
 	case errors.Is(err, errUnauthorized):
 		return kindUnauthorized, err.Error()
 	case errors.Is(err, errForbidden), errors.Is(err, policy.ErrNotApprover):
