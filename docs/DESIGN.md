@@ -185,6 +185,8 @@ Server-rendered Go `html/template` plus htmx, embedded in `airlock-cp` with `//g
 
 **Planned for M9b (ADR-0020):** served under `/ui/` and built as an API client (ARCH-PLANE-5): each page is rendered from `/v1` calls made in-process as the signed-in user. People sign in with local accounts (users file, bcrypt) and get session tokens; OIDC comes later as another way to get the same session. No JavaScript until a page needs htmx.
 
+**As built in M9b (shell):** `internal/cp/web` serves `/ui/` (and `/` redirects there). The API client is the generated one over an in-process transport that calls the `/v1` handler directly, so a page sees exactly what the person's roles allow and every refusal is the API's own message. The cookie `airlock_session` (Path `/ui/`, Secure, HttpOnly, SameSite=Strict) holds the session token; the CSRF token is an HMAC of it, checked on every POST. Pages are buffered before writing and served with a strict Content-Security-Policy (no scripts). Report tables are rendered generically from the report's columns.
+
 ---
 
 ## 5. Identity and attribution

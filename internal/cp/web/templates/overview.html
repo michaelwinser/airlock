@@ -1,0 +1,24 @@
+{{define "content"}}
+<h1>Overview</h1>
+{{with .Data.Status}}
+<dl class="facts">
+  <div><dt>Database</dt><dd>{{if .Database.Ok}}ok, schema {{.Database.SchemaVersion}}{{else}}<strong class="bad">unreachable</strong>{{end}}</dd></div>
+  <div><dt>Version</dt><dd>{{.Version}}</dd></div>
+  {{with .Edges}}<div><dt>Edges</dt><dd>{{range $i, $e := .}}{{if $i}}, {{end}}{{$e.Name}} ({{if $e.LastSeenAt}}last delivered {{when $e.LastSeenAt}}{{else}}never delivered{{end}}){{end}}</dd></div>{{end}}
+  {{with .Jobs}}<div><dt>Jobs</dt><dd>{{range $i, $j := .}}{{if $i}}, {{end}}{{$j.Kind}} {{$j.Queued}} queued{{if $j.Dead}}, <strong class="bad">{{$j.Dead}} failed</strong>{{end}}{{else}}none queued{{end}}</dd></div>{{end}}
+</dl>
+{{end}}
+
+<h2>Waiting for approval</h2>
+{{template "report" .Data.Pending}}
+
+<h2>Refused today ({{.Data.Today}})</h2>
+{{template "report" .Data.Blocked}}
+
+<h2>Exposure, the last 7 days</h2>
+<p class="hint">Open vulnerabilities in versions projects had fetched by each day (UTC).</p>
+{{template "report" .Data.Exposure}}
+
+<h2>Used today</h2>
+{{template "report" .Data.Usage}}
+{{end}}

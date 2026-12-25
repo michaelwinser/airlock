@@ -220,6 +220,11 @@ CLAMD_ADDRESS=127.0.0.1:3310 go test -tags clamav -run TestRealClamd ./internal/
 | `AIRLOCK_CP_PORT` | `8444` | The control plane's API, on host loopback: `https://localhost:$AIRLOCK_CP_PORT`. |
 | `AIRLOCK_ADMIN_TOKEN` | `dev-admin-token-0123456789abcdef` | The control plane's `auth.admin_token`. Development only. |
 
+The dev stack's web UI (`https://localhost:8444/ui/`) has five development
+accounts in `deploy/compose/users.yaml`, each with the password
+`<name>-dev-password`: `ada` (admin), `alice` (`approver:security`), `dev`
+(developer), `pat` (policy-admin) and `vera` (viewer). Development only.
+
 The control plane's database (`airlock`) lives on the same PostgreSQL server
 as the engine's (`engine`); the `cp-db` service creates it when missing.
 To use the API from the host:

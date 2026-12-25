@@ -58,6 +58,7 @@ import (
 	"github.com/michaelwinser/airlock/internal/cp/vuln/match"
 	"github.com/michaelwinser/airlock/internal/cp/vuln/osv"
 	vulnstore "github.com/michaelwinser/airlock/internal/cp/vuln/store"
+	"github.com/michaelwinser/airlock/internal/cp/web"
 	"github.com/michaelwinser/airlock/internal/shared/buildinfo"
 	"github.com/michaelwinser/airlock/internal/shared/clock"
 	"github.com/michaelwinser/airlock/internal/shared/config"
@@ -187,26 +188,17 @@ func Run(ctx context.Context, opts Options) error {
 		return err
 	}
 	mux := http.NewServeMux()
-	mux.Handle("/v1/", api.Handler(api.Options{
+	apiHandler := api.Handler(api.Options{
 		Version: buildinfo.Get().Version, AdminToken: cfg.Auth.AdminToken,
 		Database: database{pool}, Identity: idents, Ledger: ledgers,
 		Policy: policies, DryRun: dryRunner{decider, ledgers}, Catalog: catalog, Log: opts.Log,
 		SBOM: sboms, DTrack: dtrackOption(dt), Scans: policies,
 		Metrics: reg, Retention: retention(cfg.Ledger), Jobs: jobCounter{pool}, Vuln: vulns.feeds(), Reports: vulns.reports(), Ingest: vulns.ingester(), VEX: vulns.vexService(), Exports: exports, Archive: archives,
 		Clock: opts.Clock, Accounts: accts, Sessions: idents, SessionTTL: cfg.Auth.SessionTTL.D(),
-	}))
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, "ok\n") // Liveness only; nothing to do on a failed write.
 	})
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		rctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
-		defer cancel()
-		if err := pool.Ping(rctx); err != nil {
-			http.Error(w, "not ready: database unreachable", http.StatusServiceUnavailable)
-			return
-		}
-		_, _ = io.WriteString(w, "ok\n") // Nothing to do on a failed write.
-	})
+	if err := mountPeople(mux, apiHandler, pool, opts); err != nil {
+		return err
+	}
 	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
 	mountDownloads(mux, store, opts.Log)
 
@@ -534,6 +526,30 @@ func archiveModule(pool *pgxpool.Pool, blobs *blobstore.Store, queue *jobs.Queue
 	}
 	a := archive.New(archive.Options{Pool: pool, Blobs: blobs, Queue: queue, Clock: opts.Clock, IDs: ids, Log: opts.Log, Hot: cfg.Hot.D()})
 	return a, a.Kinds()
+}
+
+// mountPeople serves the API, the web UI over it, and the health checks.
+func mountPeople(mux *http.ServeMux, apiHandler http.Handler, pool *pgxpool.Pool, opts Options) error {
+	mux.Handle("/v1/", apiHandler)
+	ui, err := web.New(web.Options{API: apiHandler, Log: opts.Log, Clock: opts.Clock})
+	if err != nil {
+		return err //nolint:wrapcheck // Says what failed.
+	}
+	mux.Handle(web.Prefix, ui)
+	mux.Handle("GET /{$}", http.RedirectHandler(web.Prefix, http.StatusSeeOther))
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "ok\n") // Liveness only; nothing to do on a failed write.
+	})
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		rctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
+		if err := pool.Ping(rctx); err != nil {
+			http.Error(w, "not ready: database unreachable", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = io.WriteString(w, "ok\n") // Nothing to do on a failed write.
+	})
+	return nil
 }
 
 // peopleAccounts opens the users file (ADR-0020); nil, and sign-in off,
