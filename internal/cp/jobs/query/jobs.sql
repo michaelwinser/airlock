@@ -43,6 +43,13 @@ SELECT EXISTS (SELECT 1 FROM done UNION ALL SELECT 1 FROM again)::boolean;
 UPDATE jobs.queue SET locked_until = NULL, run_at = @run_at, last_error = @last_error, updated_at = @now
 WHERE jobs.queue.id = @job_id AND jobs.queue.attempts = @attempt;
 
+-- name: Release :execrows
+-- Gives up a claim without counting it as a failure (the worker is
+-- shutting down), so that another worker can claim the job at once rather
+-- than after the lease.
+UPDATE jobs.queue SET locked_until = NULL, updated_at = @now
+WHERE jobs.queue.id = @job_id AND jobs.queue.attempts = @attempt;
+
 -- name: Bury :execrows
 -- A job out of attempts becomes dead: kept for operators, never run.
 UPDATE jobs.queue SET state = 'dead', locked_until = NULL, last_error = @last_error, updated_at = @now
