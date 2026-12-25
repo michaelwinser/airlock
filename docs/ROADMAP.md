@@ -278,7 +278,7 @@ Sizes are relative: S ≈ 1 week, M ≈ 2–3 weeks, L ≈ 4+ weeks. They assume
 
 ## M9: Dashboards, exports and web UI (M→L)
 
-**Split (ADR-0019):** **M9a** is exports, the ledger archive, the report catalogue and `airlockctl top`, with the archive round trip and the export exit criterion. **M9b** is the web UI with local accounts and RBAC (ADR-0020; OIDC in M10), with the page and UI-approval exit criteria. Each is accepted with its own demo. Exports and the archive are stored through `gocloud.dev/blob` with the engine's `storage.url` forms, and archives are Parquet.
+**Split (ADR-0019):** **M9a** is exports, the ledger archive, the report catalogue and `airlockctl top`, with the archive round trip and the export exit criterion. **M9b** is the web UI with local accounts and RBAC (ADR-0020; OIDC in M10), with the page and UI-approval exit criteria. Each is accepted with its own demo; both were accepted on 2026-12-25. Exports and the archive are stored through `gocloud.dev/blob` with the engine's `storage.url` forms, and archives are Parquet.
 
 **Goal:** the control plane's analysis and visibility surface (G8).
 
@@ -302,6 +302,12 @@ Sizes are relative: S ≈ 1 week, M ≈ 2–3 weeks, L ≈ 4+ weeks. They assume
 - e2e: export row counts match the API.
 
 **Value:** FR-9.3, FR-9.4, FR-9.5. Completes FR-9.1.
+
+---
+
+## Field trial (after M9b)
+
+Milestones pause after M9b while Airlock runs on real projects, on the owner's network: self-host packaging, dogfooding, real-world clones and a long-running Renovate test. See [FIELD_TRIAL.md](FIELD_TRIAL.md). Running the edge inside each CI job is future work (issue #99).
 
 ---
 
