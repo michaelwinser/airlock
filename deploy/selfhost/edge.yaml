@@ -1,0 +1,25 @@
+# airlock-edge for the self-host bundle (docs/configuration.md). Package
+# clients reach it through your reverse proxy, which terminates TLS.
+listen: ":8443"
+admin_listen: ":9090" # Not published: docker compose exec edge wget -qO- localhost:9090/metrics
+tls:
+  disabled: true
+engine:
+  url: http://engine:8080
+  access_log: /var/lib/engine/access.jsonl
+  config_path: /run/engine/engine.yaml
+  control_socket: /run/engine/control.sock
+admission:
+  listen: ":9091"
+  url: http://edge:9091/_airlock/admission
+control_plane:
+  url: https://cp:8444
+  token_file: /secrets/edge-token
+  ca_file: /secrets/ca.crt
+  snapshot_public_key_file: /secrets/snapshot-signing.pub
+spool:
+  dir: /var/lib/airlock/spool
+identity:
+  allow_anonymous: false
+request_log:
+  path: /var/log/airlock/requests.jsonl

@@ -1,0 +1,20 @@
+# The stand-in reverse proxy (compose.test.yaml): TLS from Caddy's own CA,
+# forwarding to the bundle's two published services as yours would.
+{
+	admin off
+	skip_install_trust
+}
+https://airlock.test:18943 {
+	tls internal
+	reverse_proxy edge:8443
+}
+https://airlock-cp.test:18943 {
+	tls internal
+	# The control plane serves TLS with the bundle's own CA (secrets/ca.crt).
+	reverse_proxy https://cp:8444 {
+		transport http {
+			tls_trust_pool file /secrets/ca.crt
+			tls_server_name cp
+		}
+	}
+}

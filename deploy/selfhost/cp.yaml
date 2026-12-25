@@ -1,0 +1,8 @@
+# airlock-cp for the self-host bundle (docs/configuration.md). Secrets
+# come from AIRLOCK_DATA/secrets; compose.yaml sets the rest.
+listen: ":8444"
+tls:
+  cert_file: /secrets/cp.crt
+  key_file: /secrets/cp.key
+snapshot:
+  signing_key_file: /secrets/snapshot-signing.key

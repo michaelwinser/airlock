@@ -1,0 +1,197 @@
+# Airlock, self-hosted on one Docker host (field trial F0,
+# docs/FIELD_TRIAL.md). Run it with ./airlock.sh, which sets ENGINE_IMAGE
+# from third_party/engine/VERSION; settings are in .env (.env.example).
+#
+# Behind your TLS-terminating reverse proxy:
+#   AIRLOCK_EDGE_URL -> http://<host>:AIRLOCK_EDGE_PORT   package clients
+#   AIRLOCK_CP_URL   -> https://<host>:AIRLOCK_CP_PORT    the API and web UI
+# Everything is kept under AIRLOCK_DATA on the host.
+name: ${AIRLOCK_PROJECT:-airlock}
+
+services:
+  # Directories and secrets, once (setup/secrets.sh).
+  setup:
+    image: alpine:3.22
+    environment:
+      AIRLOCK_CP_CERT_HOSTS: ${AIRLOCK_CP_CERT_HOSTS:-}
+    volumes:
+      - ./setup:/setup:ro
+      - ${AIRLOCK_DATA:?set AIRLOCK_DATA in .env}:/data
+    entrypoint: ["sh", "/setup/secrets.sh"]
+    restart: "no"
+
+  postgres:
+    image: postgres:17-alpine
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+    environment:
+      POSTGRES_USER: airlock
+      POSTGRES_PASSWORD_FILE: /secrets/db-password.postgres
+      POSTGRES_DB: engine
+    volumes:
+      - ${AIRLOCK_DATA}/postgres:/var/lib/postgresql/data
+      - ${AIRLOCK_DATA}/secrets:/secrets:ro # Directories, not files: setup writes them after compose creates the containers.
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airlock", "-d", "engine"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  # The control plane's database, beside the engine's.
+  cp-db:
+    image: postgres:17-alpine
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGUSER: airlock
+      PGDATABASE: engine
+    volumes:
+      - ${AIRLOCK_DATA}/secrets:/secrets:ro
+    entrypoint: ["sh", "-c"]
+    command:
+      - PGPASSWORD=$$(cat /secrets/db-password) psql -tAc "SELECT 1 FROM pg_database WHERE datname = 'airlock'" | grep -q 1 || PGPASSWORD=$$(cat /secrets/db-password) psql -c "CREATE DATABASE airlock"
+    restart: "no"
+
+  # The users file's first account, once (setup/first-admin.sh).
+  first-admin:
+    build: &cp-build
+      context: ../..
+      dockerfile: deploy/docker/airlock-cp.Dockerfile
+      args:
+        VERSION: ${AIRLOCK_VERSION:-selfhost}
+        COMMIT: ${AIRLOCK_COMMIT:-unknown}
+    image: airlock-cp:selfhost
+    user: root # It writes into secrets/ and config/, then hands them to uid 1000.
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+    volumes:
+      - ./setup:/setup:ro
+      - ${AIRLOCK_DATA}/config:/data/config
+      - ${AIRLOCK_DATA}/secrets:/data/secrets
+    entrypoint: ["sh", "/setup/first-admin.sh"]
+    restart: "no"
+
+  cp:
+    image: airlock-cp:selfhost
+    depends_on:
+      cp-db:
+        condition: service_completed_successfully
+      first-admin:
+        condition: service_completed_successfully
+    environment:
+      AIRLOCK_STORAGE_URL: file:///var/lib/airlock/storage
+      AIRLOCK_LEDGER_HOT: ${AIRLOCK_LEDGER_HOT:-0}
+      AIRLOCK_AUTH_USERS_FILE: /etc/airlock/users/users.yaml
+    # The secrets come from files, not the environment compose shows.
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        AIRLOCK_AUTH_ADMIN_TOKEN=$$(cat /secrets/admin-token) \
+        AIRLOCK_DATABASE_URL="postgres://airlock:$$(cat /secrets/db-password)@postgres:5432/airlock?sslmode=disable" \
+        exec airlock-cp -config /etc/airlock/cp.yaml
+    volumes:
+      - ./cp.yaml:/etc/airlock/cp.yaml:ro
+      - ${AIRLOCK_DATA}/config:/etc/airlock/users:ro
+      - ${AIRLOCK_DATA}/secrets:/secrets:ro
+      - ${AIRLOCK_DATA}/cp-storage:/var/lib/airlock/storage
+    ports:
+      - "${AIRLOCK_BIND:-0.0.0.0}:${AIRLOCK_CP_PORT:-18444}:8444"
+    restart: unless-stopped
+
+  # The edge's token, once: the control plane knows the edge as edge-1.
+  edge-enroll:
+    image: airlock-cp:selfhost
+    user: root # It writes secrets/edge-token, then hands it to uid 1000.
+    depends_on:
+      cp:
+        condition: service_healthy
+    environment:
+      AIRLOCK_SERVER: https://cp:8444
+      AIRLOCK_CA_FILE: /secrets/ca.crt
+    volumes:
+      - ${AIRLOCK_DATA}/secrets:/secrets
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        set -e
+        [ -s /secrets/edge-token ] && exit 0
+        export AIRLOCK_TOKEN=$$(cat /secrets/admin-token)
+        airlockctl edge create edge-1 >/dev/null 2>&1 || true
+        airlockctl edge token edge-1 --out /secrets/edge-token
+        chown 1000:1000 /secrets/edge-token
+        chmod 0400 /secrets/edge-token
+    restart: "no"
+
+  # The engine's first configuration, from the edge's kept snapshot
+  # (ADR-0015); the edge renders and reloads it from then on.
+  engine-config:
+    build: &edge-build
+      context: ../..
+      dockerfile: deploy/docker/airlock-edge.Dockerfile
+      args:
+        ENGINE_IMAGE: ${ENGINE_IMAGE:?run ./airlock.sh, which reads third_party/engine/VERSION}
+    image: airlock-edge:selfhost
+    depends_on:
+      edge-enroll:
+        condition: service_completed_successfully
+    command: ["render-engine-config", "-config", "/etc/airlock/edge.yaml"]
+    volumes: &edge-volumes
+      - ./edge.yaml:/etc/airlock/edge.yaml:ro
+      - ${AIRLOCK_DATA}/secrets:/secrets:ro
+      - ${AIRLOCK_DATA}/edge:/var/lib/airlock
+      - ${AIRLOCK_DATA}/edge-log:/var/log/airlock
+      - ${AIRLOCK_DATA}/engine:/var/lib/engine:ro
+      - engineconf:/run/engine
+    healthcheck:
+      disable: true
+    restart: "no"
+
+  engine:
+    image: ${ENGINE_IMAGE}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      engine-config:
+        condition: service_completed_successfully
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        PROXY_DATABASE_URL="postgres://airlock:$$(cat /secrets/db-password)@postgres:5432/engine?sslmode=disable" \
+        exec proxy serve -config /run/engine/engine.yaml --control-socket /run/engine/control.sock
+    environment:
+      PROXY_BASE_URL: ${AIRLOCK_EDGE_URL:?set AIRLOCK_EDGE_URL in .env}
+      PROXY_DATABASE_DRIVER: postgres
+      PROXY_STORAGE_URL: file:///data/cache
+      PROXY_ACCESS_LOG_PATH: /data/access.jsonl
+    volumes:
+      - ${AIRLOCK_DATA}/engine:/data
+      - ${AIRLOCK_DATA}/secrets:/secrets:ro
+      - engineconf:/run/engine
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 3s
+      timeout: 11s
+      start_period: 5s
+      retries: 20
+    restart: unless-stopped
+
+  edge:
+    image: airlock-edge:selfhost
+    depends_on:
+      engine:
+        condition: service_healthy
+    command: ["-config", "/etc/airlock/edge.yaml"]
+    environment:
+      AIRLOCK_TRUSTED_PROXIES: ${AIRLOCK_TRUSTED_PROXIES:-}
+    volumes: *edge-volumes
+    ports:
+      - "${AIRLOCK_BIND:-0.0.0.0}:${AIRLOCK_EDGE_PORT:-18443}:8443"
+    restart: unless-stopped
+
+volumes:
+  engineconf: # The engine's rendered file and control socket; rebuilt at start.

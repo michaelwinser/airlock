@@ -1,0 +1,59 @@
+# Overlay for testing the bundle on any Docker host (demo/mf0.sh): a Caddy
+# reverse proxy with its own internal CA stands in for yours, and the
+# engine fetches from test/fixtureregistry instead of the public
+# registries (ARCH-TEST-2). Not for real use.
+services:
+  proxy:
+    image: caddy:2.10-alpine
+    depends_on:
+      edge:
+        condition: service_healthy
+    volumes:
+      - ./test/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${AIRLOCK_DATA}/test-proxy:/data
+      - ${AIRLOCK_DATA}/secrets:/secrets:ro
+    ports:
+      - "127.0.0.1:18943:18943"
+    networks:
+      default:
+        ipv4_address: 172.30.99.10 # AIRLOCK_TRUSTED_PROXIES in the demo
+
+  fixtureregistry:
+    build:
+      context: ../..
+      dockerfile: test/fixtureregistry/Dockerfile
+    command: ["-listen", ":8081", "-base-url", "http://fixtureregistry:8081"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/gem/versions"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  engine:
+    depends_on:
+      fixtureregistry:
+        condition: service_healthy
+    environment:
+      PROXY_UPSTREAM_ALLOW_PRIVATE_HOSTS: fixtureregistry
+      PROXY_UPSTREAM_NPM: http://fixtureregistry:8081/npm
+      PROXY_UPSTREAM_PYPI: http://fixtureregistry:8081/pypi
+      PROXY_UPSTREAM_PYPI_DOWNLOAD: http://fixtureregistry:8081/pypi-files
+      PROXY_UPSTREAM_GO: http://fixtureregistry:8081/go
+      PROXY_UPSTREAM_CARGO: http://fixtureregistry:8081/cargo/index
+      PROXY_UPSTREAM_CARGO_DOWNLOAD: http://fixtureregistry:8081/cargo/dl
+      PROXY_UPSTREAM_GEM: http://fixtureregistry:8081/gem
+
+  cp:
+    environment:
+      AIRLOCK_VULN_OSV_URL: http://fixtureregistry:8081/osv
+      AIRLOCK_UPSTREAM_REGISTRIES_NPM: http://fixtureregistry:8081/npm
+      AIRLOCK_UPSTREAM_REGISTRIES_PYPI: http://fixtureregistry:8081/pypi
+      AIRLOCK_UPSTREAM_REGISTRIES_CARGO: http://fixtureregistry:8081/cargo
+      AIRLOCK_UPSTREAM_REGISTRIES_GEM: http://fixtureregistry:8081/gem
+      AIRLOCK_UPSTREAM_REGISTRIES_GO: http://fixtureregistry:8081/go
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.99.0/24
