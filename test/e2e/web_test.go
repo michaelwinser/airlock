@@ -39,8 +39,8 @@ func signIn(t *testing.T, name string) *browser {
 	return b
 }
 
+// read reads a page; the caller closes it.
 func (b *browser) read(resp *http.Response) (int, string) {
-	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(resp.Body)
 	if m := csrfField.FindSubmatch(body); m != nil {
 		b.csrf = string(m[1])
@@ -50,7 +50,9 @@ func (b *browser) read(resp *http.Response) (int, string) {
 
 func (b *browser) get(path string) (int, string) {
 	b.t.Helper()
-	return b.read(get(b.t, b.c, cpURL()+path, ""))
+	resp := get(b.t, b.c, cpURL()+path, "")
+	defer func() { _ = resp.Body.Close() }()
+	return b.read(resp)
 }
 
 // post submits a form, with the CSRF token of the last page read, and
@@ -69,6 +71,7 @@ func (b *browser) post(path string, form url.Values) (int, string) {
 	if err != nil {
 		b.t.Fatal(err)
 	}
+	defer func() { _ = resp.Body.Close() }()
 	return b.read(resp)
 }
 
