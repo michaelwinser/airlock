@@ -165,7 +165,7 @@ type Waiver struct {
 	PURL      string // versioned, or versionless for every version
 	Rules     []string
 	Reason    string
-	CreatedBy string // the name given; asserted until M9
+	CreatedBy string // the signed-in person, or the name the admin token's caller gave
 	CreatedAt time.Time
 	ExpiresAt time.Time
 	RevokedBy string
@@ -240,8 +240,8 @@ type ApprovalRequest struct {
 	// the version; empty when its decision opened the request.
 	RequestedBy, Reason string
 	OpenedAt            time.Time
-	// DecidedBy is the name the approver gave (until M9 any admin-token
-	// holder can approve, so it is asserted, not verified).
+	// DecidedBy is the approver: a signed-in person, or the name the
+	// admin token's caller gave (asserted, not verified).
 	DecidedBy, DecidedReason string
 	DecidedAt                time.Time
 }
@@ -260,6 +260,10 @@ type ApprovalDecision struct {
 	Approve bool
 	By      string // the approver's name
 	Reason  string
+	// MayDecide, if set, is asked with the request's groups whether the
+	// approver may decide it (a signed-in person's roles, ADR-0020); nil
+	// lets anyone (the admin token).
+	MayDecide func(groups []string) bool
 }
 
 // ApprovalChange is a request opened or decided, for webhooks
@@ -274,6 +278,9 @@ var (
 	// ErrInvalidApproval is a request or decision without a name or
 	// reason it needs.
 	ErrInvalidApproval = errors.New("invalid approval")
+	// ErrNotApprover is a person deciding a request none of whose groups
+	// they approve for.
+	ErrNotApprover = errors.New("not an approver for this request")
 )
 
 // Why is what the policy does to one version, and why (airlockctl why).

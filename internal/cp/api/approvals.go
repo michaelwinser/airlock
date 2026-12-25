@@ -79,7 +79,11 @@ func (s *server) RequestApproval(ctx context.Context, req gen.RequestApprovalReq
 	if !ok {
 		return nil, fmt.Errorf("the catalog did not record %s@%s", pkg, version)
 	}
-	r, err := s.policy.RequestApproval(ctx, actor(ctx), policy.Ask{VersionID: id, PURL: pkg + "@" + version, By: req.Body.By, Reason: req.Body.Reason})
+	by, err := attributed(ctx, req.Body.By)
+	if err != nil {
+		return nil, err
+	}
+	r, err := s.policy.RequestApproval(ctx, actor(ctx), policy.Ask{VersionID: id, PURL: pkg + "@" + version, By: by, Reason: req.Body.Reason})
 	if err != nil {
 		return nil, err //nolint:wrapcheck // Mapped to a problem by classify.
 	}
@@ -92,7 +96,11 @@ func (s *server) DecideApproval(ctx context.Context, req gen.DecideApprovalReque
 	if err != nil {
 		return nil, err
 	}
-	d := policy.ApprovalDecision{PURL: pkg + "@" + version, Approve: req.Body.Decision == gen.ApprovalDecisionDecisionApprove, By: req.Body.By}
+	by, err := attributed(ctx, req.Body.By)
+	if err != nil {
+		return nil, err
+	}
+	d := policy.ApprovalDecision{PURL: pkg + "@" + version, Approve: req.Body.Decision == gen.ApprovalDecisionDecisionApprove, By: by, MayDecide: approverCheck(ctx)}
 	if req.Body.Reason != nil {
 		d.Reason = *req.Body.Reason
 	}

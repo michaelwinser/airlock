@@ -725,7 +725,7 @@ Airlock does not embed a Parquet query engine. In-process DuckDB needs cgo, whic
 - Edges always authenticate to the control plane with edge tokens (mTLS later).
 - Snapshots are signed. The signing key lives only in the control plane, the public key is configured on the edge.
 - Scanner fetch URLs stay HMAC-signed and internal-only (engine behaviour).
-- RBAC roles: `viewer`, `developer` (request approvals, own project views), `approver:<group>`, `policy-admin`, `admin`.
+- RBAC roles: `viewer`, `developer` (request approvals, own project views), `approver:<group>`, `policy-admin`, `admin`. **As built in M9b (ADR-0020):** each API operation names the least role a person needs (`internal/cp/api/roles.go`, kept whole by a test against the OpenAPI document); `developer` sees every project, not only its own, as projects have no owners yet. Deciding an approval checks the approver's groups against the request's in the decision's transaction (`policy.ApprovalDecision.MayDecide`).
 - Audit log for every mutation.
 - Engine `/ui`, `/api` and `/_internal` are not exposed through the edge, except allow-listed paths.
 

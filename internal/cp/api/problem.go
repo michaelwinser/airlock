@@ -51,7 +51,7 @@ func classify(err error) (kind, string) {
 	switch {
 	case errors.Is(err, errUnauthorized):
 		return kindUnauthorized, err.Error()
-	case errors.Is(err, errForbidden):
+	case errors.Is(err, errForbidden), errors.Is(err, policy.ErrNotApprover):
 		return kindForbidden, err.Error()
 	case errors.As(err, &bad):
 		return kindBadRequest, bad.Error()

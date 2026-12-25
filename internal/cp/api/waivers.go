@@ -33,8 +33,12 @@ func (s *server) AddWaiver(ctx context.Context, req gen.AddWaiverRequestObject) 
 	if err != nil {
 		return nil, err
 	}
+	by, err := attributed(ctx, req.Body.By)
+	if err != nil {
+		return nil, err
+	}
 	w, err := s.policy.AddWaiver(ctx, actor(ctx), policy.NewWaiver{
-		PURL: p, Rules: req.Body.Rules, Reason: req.Body.Reason, By: req.Body.By, ExpiresAt: req.Body.ExpiresAt,
+		PURL: p, Rules: req.Body.Rules, Reason: req.Body.Reason, By: by, ExpiresAt: req.Body.ExpiresAt,
 	})
 	if err != nil {
 		return nil, err //nolint:wrapcheck // Mapped to a problem by classify.
@@ -53,7 +57,11 @@ func (s *server) GetWaiver(ctx context.Context, req gen.GetWaiverRequestObject) 
 
 // RevokeWaiver implements gen.StrictServerInterface.
 func (s *server) RevokeWaiver(ctx context.Context, req gen.RevokeWaiverRequestObject) (gen.RevokeWaiverResponseObject, error) {
-	w, err := s.policy.RevokeWaiver(ctx, actor(ctx), req.Id, req.Body.By)
+	by, err := attributed(ctx, req.Body.By)
+	if err != nil {
+		return nil, err
+	}
+	w, err := s.policy.RevokeWaiver(ctx, actor(ctx), req.Id, by)
 	if err != nil {
 		return nil, err //nolint:wrapcheck // Mapped to a problem by classify.
 	}

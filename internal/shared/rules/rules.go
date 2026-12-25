@@ -144,8 +144,9 @@ type Scan struct {
 
 // Approval is what an approval rule asks for.
 type Approval struct {
-	// Group names who should approve. It is shown, not enforced: until
-	// M9 any admin-token holder can approve.
+	// Group names who should approve: a signed-in person needs the role
+	// approver:<group> (or admin) to decide (ADR-0020). The admin token
+	// may decide any request.
 	Group string `json:"group,omitempty"`
 }
 

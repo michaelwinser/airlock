@@ -58,9 +58,6 @@ var errForbidden = errors.New("this token cannot call this endpoint")
 // signIn is the one operation that takes no token.
 const signIn = "POST /v1/sessions"
 
-// selfRoutes are what any signed-in person may call about themselves.
-var selfRoutes = map[string]bool{"GET /v1/me": true, "DELETE /v1/sessions/current": true}
-
 // people resolves session tokens to people; nil when sign-in is off.
 type people struct {
 	accounts identity.Accounts
@@ -146,9 +143,9 @@ func authorize(p problems) func(http.Handler) http.Handler {
 	}
 }
 
-// allowed reports whether who may call the operation r routed to. Until
-// each operation names its role, a person may read (with any role) and
-// call selfRoutes; everything else stays the admin token's.
+// allowed reports whether who may call the operation r routed to: a
+// person by their roles (roles.go), the admin token anything but the
+// data plane, an edge the data plane and /v1/me.
 func allowed(who principal, r *http.Request) error {
 	switch {
 	case r.Pattern == signIn:
@@ -164,7 +161,7 @@ func allowed(who principal, r *http.Request) error {
 	case who.kind == principalAdmin:
 		return nil
 	case who.kind == principalUser:
-		if selfRoutes[r.Pattern] || (r.Method == http.MethodGet && who.user.Can(identity.RoleViewer)) {
+		if personMay(who.user, r.Pattern) {
 			return nil
 		}
 		return fmt.Errorf("%w: %s cannot %s with roles %s", errForbidden, who.name, r.Pattern, roleList(who.user.Roles))

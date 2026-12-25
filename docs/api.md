@@ -23,9 +23,24 @@ in. A token is one of:
   password is `unauthorized` without saying which. What a person may do
   is their roles' (DESIGN §10), read from the users file on each request,
   so a role removed there is gone at once; a session of a user removed
-  from the file stops working. Until each operation names its role (next
-  in M9b), people may read (`GET`) and sign out; everything else still
-  takes the admin token.
+  from the file stops working.
+
+What each role may call (`internal/cp/api/roles.go`; each role includes
+those above it, and an approver role includes `viewer`):
+
+| Role | May |
+|---|---|
+| `viewer` | read everything except exports; `GET /v1/me`; sign out |
+| `developer` | and ask for approvals, dry-run policies, create and read exports |
+| `approver:<group>` | (with `viewer`) decide approval requests that name `<group>`, or name no group |
+| `policy-admin` | and apply and delete policies, add and revoke waivers and VEX statements, ingest findings, sync Dependency-Track |
+| `admin` | everything the admin token may: settings, projects, edges and their tokens, rehydrating the archive, and any approval |
+
+A person's actions are recorded under their name: the `by` field the API
+asks for must be their own name (or empty); the audit log's actor is
+`user:<name>`. With the admin token, `by` is the name given, as before.
+A person deciding an approval request that wants a group they do not
+approve for gets `forbidden`, saying which group.
 
 `GET /v1/me` says who a token is: `admin`, an edge, or a person with
 their roles and when their session ends. Signing in and out is audited
