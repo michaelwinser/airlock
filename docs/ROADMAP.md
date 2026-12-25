@@ -305,6 +305,12 @@ Sizes are relative: S ≈ 1 week, M ≈ 2–3 weeks, L ≈ 4+ weeks. They assume
 
 ---
 
+## Field trial (after M9b)
+
+Milestones pause after M9b while Airlock runs on real projects, on the owner's network: self-host packaging, dogfooding, real-world clones and a long-running Renovate test. See [FIELD_TRIAL.md](FIELD_TRIAL.md). Running the edge inside each CI job is future work (issue #99).
+
+---
+
 ## M10: Verified identity (M)
 
 **Goal:** close the spoofing gap. Identity stage 2 (DESIGN §5.3).
