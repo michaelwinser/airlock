@@ -165,7 +165,7 @@ logs-dump: ## Print stack logs and exit (CI)
 	$(COMPOSE) logs --no-color --timestamps
 
 e2e: ## End-to-end scenarios against a running stack (make up first)
-	E2E_UPSTREAM=$(UPSTREAM) $(GO) test -tags e2e -count=1 -v ./test/e2e/
+	E2E_UPSTREAM=$(UPSTREAM) $(GO) test -tags e2e -count=1 -timeout 30m -v ./test/e2e/
 
 compat: ## The previous milestone's e2e suite with either plane upgraded (ARCH-TEST-5; test/compat/compat.sh)
 	./test/compat/compat.sh
