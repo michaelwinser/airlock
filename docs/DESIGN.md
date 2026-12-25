@@ -655,6 +655,11 @@ audit.log(id, at, actor, action, target, before jsonb, after jsonb)
 - Datasets so far: `usage` (one row per project and version, the rows of `/v1/projects/{p}/usage`) and `events` (the hot ledger, without source IPs or user agents). Decisions, findings and SBOM bundles follow.
 - Reports read other modules only through published views (ARCH-MOD-4): `identity.pv_projects`, `identity.pv_builds`, `ledger.pv_usage_events`, `ledger.pv_usage_summary` and `catalog.pv_versions` (migrations 0027-0029), each documented as a contract in its module's package. sqlc sees them as `internal/cp/reports/store/query/published_views.sql`, which an integration test checks against the database.
 
+**As built in M9a (archive):**
+- The sweep (`internal/cp/ledger/archive`, job `ledger.archive`, every 6 hours) runs only with `ledger.hot` set, which needs `storage.url` and is at least 30 days. A month (UTC) is due once it ended more than `ledger.hot` ago. It is written as one Parquet file (parquet-go, zstd), read back through storage and checked (SHA-256 of the file; row count and a hash of the IDs in order), then recorded in `ledger.archive_segments` and its partition dropped in one transaction that counts the rows again under a lock. Audited as `ledger.archive`. docs/archive.md documents the layout for external readers.
+- Ingest refuses events older than `ledger.hot` (when shorter than the 90-day window), so a swept month gets no more events.
+- The schema above has `archive_segments(period, tier, uri, …)`; as built it is `(period, key, rows, bytes, sha256, ids_sha256, archived_at)`, raw events being the only tier archived.
+
 ### 9.1 Ledger volume, tiers and retention
 
 **Where the volume comes from.** The scale problem is not "how many packages" but "how many builds × dependencies". Ephemeral CI runners start with empty caches, so every build re-fetches its whole dependency tree.

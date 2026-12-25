@@ -80,6 +80,9 @@ func TestInvalidKeys(t *testing.T) {
 			t.Errorf("key %q accepted", k)
 		}
 	}
+	if _, err := s.Put(t.Context(), "ledger/usage_events/month=2026-09/x.parquet", "", strings.NewReader("x")); err != nil {
+		t.Errorf("a Hive-style key: %v", err)
+	}
 }
 
 func TestLink(t *testing.T) {

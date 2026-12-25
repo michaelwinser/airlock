@@ -40,6 +40,7 @@ import (
 	"github.com/michaelwinser/airlock/internal/cp/cpconfig"
 	identitystore "github.com/michaelwinser/airlock/internal/cp/identity/store"
 	"github.com/michaelwinser/airlock/internal/cp/jobs"
+	"github.com/michaelwinser/airlock/internal/cp/ledger/archive"
 	ledgerstore "github.com/michaelwinser/airlock/internal/cp/ledger/store"
 	"github.com/michaelwinser/airlock/internal/cp/policy"
 	"github.com/michaelwinser/airlock/internal/cp/policy/decide"
@@ -159,6 +160,8 @@ func Run(ctx context.Context, opts Options) error {
 		return err //nolint:wrapcheck // Says what failed.
 	}
 	ledgers := ledgerstore.New(pool, opts.Clock, idents, catalog)
+	ledgers.SetHot(cfg.Ledger.Hot.D())
+	kinds = append(kinds, archiveKinds(pool, store, ids, cfg.Ledger, opts)...)
 	sboms := sbomexport.New(sbomexport.Options{
 		Ledger: ledgers, Decisions: policies, Clock: opts.Clock, IDs: ids, Tool: "airlock-" + buildinfo.Get().Version,
 	})
@@ -513,6 +516,15 @@ func releasesModule(cfg cpconfig.Upstream, cat catalog.Service, opts Options) ([
 	return upstream.NewPoller(upstream.Options{
 		Catalog: cat, Source: src, Clock: opts.Clock, Log: opts.Log, Every: cfg.PollEvery.D(), Window: cfg.Window.D(),
 	}).Kinds(), nil
+}
+
+// archiveKinds is the ledger archive sweep, when ledger.hot is set (which
+// configuration checks needs storage).
+func archiveKinds(pool *pgxpool.Pool, blobs *blobstore.Store, ids id.Generator, cfg cpconfig.Ledger, opts Options) []jobs.Kind {
+	if cfg.Hot.D() <= 0 || blobs == nil {
+		return nil
+	}
+	return []jobs.Kind{archive.New(archive.Options{Pool: pool, Blobs: blobs, Clock: opts.Clock, IDs: ids, Log: opts.Log, Hot: cfg.Hot.D()}).Kind()}
 }
 
 // exportsModule is the reports module's exports. Its job always runs, so

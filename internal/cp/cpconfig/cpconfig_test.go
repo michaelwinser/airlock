@@ -24,7 +24,7 @@ func TestLoad(t *testing.T) {
 	}
 	c, err := cpconfig.Load(path, env(map[string]string{
 		"AIRLOCK_DATABASE_URL": "postgres://u:p@db/airlock", "AIRLOCK_AUTH_ADMIN_TOKEN": token,
-		"AIRLOCK_SNAPSHOT_SIGNING_KEY_FILE": "/k.pem",
+		"AIRLOCK_SNAPSHOT_SIGNING_KEY_FILE": "/k.pem", "AIRLOCK_STORAGE_URL": "file:///var/lib/airlock/storage",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -181,6 +181,9 @@ func TestStorage(t *testing.T) {
 	if err != nil || c.Storage.Enabled() || c.Storage.LinkTTL.D() != 15*time.Minute {
 		t.Fatalf("off by default: %+v %v", c.Storage, err)
 	}
+	if c, err := cpconfig.Load("", env(vars(map[string]string{"AIRLOCK_LEDGER_HOT": "30d", "AIRLOCK_STORAGE_URL": "file:///s"}))); err != nil || c.Ledger.Hot.D() != 30*24*time.Hour {
+		t.Errorf("hot with storage: %v", err)
+	}
 	for _, u := range []string{"file:///var/lib/airlock/storage", "s3://bucket", "s3://bucket?endpoint=http://s3:9000&use_path_style=true"} {
 		if c, err := cpconfig.Load("", env(vars(map[string]string{"AIRLOCK_STORAGE_URL": u}))); err != nil || !c.Storage.Enabled() {
 			t.Errorf("%s: %v", u, err)
@@ -191,6 +194,10 @@ func TestStorage(t *testing.T) {
 		"relative": {"AIRLOCK_STORAGE_URL": "file://data/x"},
 		"bucket":   {"AIRLOCK_STORAGE_URL": "s3:///x"},
 		"ttl":      {"AIRLOCK_STORAGE_LINK_TTL": "10s"},
+		// The archive sweep needs somewhere to put what it moves, and a
+		// window long enough for spooled events.
+		"hot without storage": {"AIRLOCK_LEDGER_HOT": "90d"},
+		"hot too short":       {"AIRLOCK_LEDGER_HOT": "7d", "AIRLOCK_STORAGE_URL": "file:///s"},
 	} {
 		_, err := cpconfig.Load("", env(vars(extra)))
 		if err == nil || strings.Contains(err.Error(), "s3cr3t") {
