@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
 	"testing"
 	"time"
 
@@ -392,7 +393,20 @@ func checkApproved(t *testing.T, e *env, h *hooks) {
 	if _, err := e.policies.DecideApproval(ctx, "admin", policy.ApprovalDecision{PURL: okPURL, Approve: true}); !errors.Is(err, policy.ErrInvalidApproval) {
 		t.Errorf("approve without a name: %v", err)
 	}
-	got, err := e.policies.DecideApproval(ctx, "admin", policy.ApprovalDecision{PURL: okPURL, Approve: true, By: "alice", Reason: "reviewed"})
+	// A person whose roles approve none of the request's groups is
+	// refused, and nothing changes.
+	var asked []string
+	notMine := func(groups []string) bool { asked = groups; return false }
+	if _, err := e.policies.DecideApproval(ctx, "user:mallory", policy.ApprovalDecision{PURL: okPURL, Approve: true, By: "mallory", MayDecide: notMine}); !errors.Is(err, policy.ErrNotApprover) || len(asked) == 0 {
+		t.Errorf("not an approver: %v (asked with groups %v)", err, asked)
+	}
+	if len(h.redecide) != 0 {
+		t.Errorf("a refused decision redecided %v", h.redecide)
+	}
+	got, err := e.policies.DecideApproval(ctx, "admin", policy.ApprovalDecision{
+		PURL: okPURL, Approve: true, By: "alice", Reason: "reviewed",
+		MayDecide: func(groups []string) bool { return slices.Equal(groups, asked) },
+	})
 	if err != nil || got.State != policy.ApprovalApproved || got.DecidedBy != "alice" || got.DecidedAt.IsZero() {
 		t.Fatalf("approve: %+v %v", got, err)
 	}

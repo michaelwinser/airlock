@@ -46,7 +46,11 @@ func (s *server) AddVEX(ctx context.Context, req gen.AddVEXRequestObject) (gen.A
 	if err != nil {
 		return nil, err
 	}
-	st := vuln.VEX{Advisory: b.Advisory, Status: string(b.Status), Justification: opt0(b.Justification), Detail: opt0(b.Detail), Author: b.By}
+	by, err := attributed(ctx, b.By)
+	if err != nil {
+		return nil, err
+	}
+	st := vuln.VEX{Advisory: b.Advisory, Status: string(b.Status), Justification: opt0(b.Justification), Detail: opt0(b.Detail), Author: by}
 	pkg, version, _ := cutVersion(purl)
 	st.Package, st.Versions = pkg, version
 	if b.Versions != nil && *b.Versions != "" {
@@ -82,7 +86,11 @@ func (s *server) RevokeVEX(ctx context.Context, req gen.RevokeVEXRequestObject) 
 	if s.vex == nil {
 		return nil, &badRequest{errNoVuln}
 	}
-	v, err := s.vex.RevokeVEX(ctx, actor(ctx), req.Id, req.Body.By)
+	by, err := attributed(ctx, req.Body.By)
+	if err != nil {
+		return nil, err
+	}
+	v, err := s.vex.RevokeVEX(ctx, actor(ctx), req.Id, by)
 	if err != nil {
 		return nil, err //nolint:wrapcheck // Mapped to a problem by classify.
 	}

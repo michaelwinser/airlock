@@ -144,11 +144,8 @@ func (s *Store) RequestApproval(ctx context.Context, actor string, a policy.Ask)
 
 // DecideApproval implements policy.Service.
 func (s *Store) DecideApproval(ctx context.Context, actor string, d policy.ApprovalDecision) (policy.ApprovalRequest, error) {
-	if strings.TrimSpace(d.By) == "" {
-		return policy.ApprovalRequest{}, fmt.Errorf("%w: approving or denying needs your name", policy.ErrInvalidApproval)
-	}
-	if !d.Approve && strings.TrimSpace(d.Reason) == "" {
-		return policy.ApprovalRequest{}, fmt.Errorf("%w: denying needs a reason", policy.ErrInvalidApproval)
+	if err := checkDecision(d); err != nil {
+		return policy.ApprovalRequest{}, err
 	}
 	state := policy.ApprovalDenied
 	if d.Approve {
@@ -163,6 +160,9 @@ func (s *Store) DecideApproval(ctx context.Context, actor string, d policy.Appro
 		}
 		if err != nil {
 			return err //nolint:wrapcheck // Wrapped below.
+		}
+		if d.MayDecide != nil && !d.MayDecide(old.Groups) {
+			return fmt.Errorf("%w: %s wants approval from %s, and your roles do not include it", policy.ErrNotApprover, d.PURL, groupList(old.Groups))
 		}
 		now := pgtype.Timestamptz{Time: s.clk.Now().UTC(), Valid: true}
 		row, err := q.DecideApproval(ctx, query.DecideApprovalParams{State: state, DecidedBy: text(d.By), DecidedReason: text(d.Reason), DecidedAt: now, ID: old.ID})
@@ -274,3 +274,21 @@ func nonNil(s []string) []string {
 }
 
 func text(s string) pgtype.Text { return pgtype.Text{String: s, Valid: s != ""} }
+
+func checkDecision(d policy.ApprovalDecision) error {
+	if strings.TrimSpace(d.By) == "" {
+		return fmt.Errorf("%w: approving or denying needs your name", policy.ErrInvalidApproval)
+	}
+	if !d.Approve && strings.TrimSpace(d.Reason) == "" {
+		return fmt.Errorf("%w: denying needs a reason", policy.ErrInvalidApproval)
+	}
+	return nil
+}
+
+// groupList names approval groups for a message.
+func groupList(groups []string) string {
+	if len(groups) == 0 {
+		return "any approver"
+	}
+	return "the " + strings.Join(groups, " or ") + " group"
+}
