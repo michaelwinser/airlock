@@ -1,0 +1,6 @@
+{{define "content"}}
+<h1>Reports</h1>
+<dl class="catalog">
+{{range .Data}}<div><dt><a href="/ui/reports/{{.Name}}">{{.Title}}</a></dt><dd>{{.Description}}</dd></div>{{end}}
+</dl>
+{{end}}

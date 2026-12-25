@@ -1,0 +1,12 @@
+{{define "findings"}}
+{{with .}}
+<div class="scroll"><table>
+  <thead><tr><th scope="col">Advisory</th><th scope="col">Severity</th><th scope="col" class="num">CVSS</th><th scope="col">Version</th><th scope="col">Summary</th><th scope="col">State</th><th scope="col">Fixed in</th></tr></thead>
+  <tbody>{{range .}}<tr>
+    <td>{{.Advisory.Id}}</td><td><span class="sev sev-{{.Advisory.Severity}}">{{.Advisory.Severity}}</span></td><td class="num">{{str .Advisory.CvssScore}}</td>
+    <td><a href="/ui/package?purl={{.Purl}}@{{.Version}}">{{.Purl}}@{{.Version}}</a></td><td>{{.Summary}}</td>
+    <td>{{.State}}{{with .Vex}} <span class="hint">(VEX: {{.Status}})</span>{{end}}</td><td>{{str .FixedIn}}</td>
+  </tr>{{end}}</tbody>
+</table></div>
+{{else}}<p class="empty">No findings.</p>{{end}}
+{{end}}

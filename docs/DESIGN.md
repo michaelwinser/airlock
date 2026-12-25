@@ -187,6 +187,8 @@ Server-rendered Go `html/template` plus htmx, embedded in `airlock-cp` with `//g
 
 **As built in M9b (shell):** `internal/cp/web` serves `/ui/` (and `/` redirects there). The API client is the generated one over an in-process transport that calls the `/v1` handler directly, so a page sees exactly what the person's roles allow and every refusal is the API's own message. The cookie `airlock_session` (Path `/ui/`, Secure, HttpOnly, SameSite=Strict) holds the session token; the CSRF token is an HMAC of it, checked on every POST. Pages are buffered before writing and served with a strict Content-Security-Policy (no scripts). Report tables are rendered generically from the report's columns.
 
+**As built in M9b (pages):** read-only pages for FR-9.4: the pending queue (`/ui/pending`), projects and each project's versions and builds (`/ui/projects/…`), a package's decision, matches, history, users and findings (`/ui/package?purl=…`), findings with filters (`/ui/findings`), and every report in the catalog with its parameters as a form (`/ui/reports/…`). Each is one to three `/v1` calls; lists page with the API's cursors.
+
 ---
 
 ## 5. Identity and attribution

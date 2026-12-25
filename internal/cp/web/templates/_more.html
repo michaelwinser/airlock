@@ -1,0 +1,1 @@
+{{define "more"}}{{if .Next}}<p><a href="?{{with .Query}}{{.}}&amp;{{end}}cursor={{.Next}}">Next page</a></p>{{end}}{{end}}

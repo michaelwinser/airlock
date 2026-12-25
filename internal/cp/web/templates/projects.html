@@ -1,0 +1,13 @@
+{{define "content"}}
+<h1>Projects</h1>
+<p class="hint">A project is registered, or observed when a build first names it.</p>
+{{with .Data.Items}}
+<div class="scroll"><table>
+  <thead><tr><th scope="col">Project</th><th scope="col">Registered</th><th scope="col">First seen</th></tr></thead>
+  <tbody>
+  {{range .}}<tr><td><a href="/ui/projects/{{.Path}}">{{.Path}}</a></td><td>{{if .RegisteredAt}}{{when .RegisteredAt}}{{else}}observed{{end}}</td><td>{{when .CreatedAt}}</td></tr>{{end}}
+  </tbody>
+</table></div>
+{{else}}<p class="empty">No projects yet.</p>{{end}}
+{{template "more" .Data}}
+{{end}}

@@ -1,0 +1,11 @@
+{{define "content"}}
+<h1>Findings</h1>
+<form method="get" action="/ui/findings" class="inline">
+  <label>State <select name="state">{{range $s := list "" "open" "resolved" "all"}}<option value="{{$s}}"{{if eq $s $.Data.State}} selected{{end}}>{{if $s}}{{$s}}{{else}}open (default){{end}}</option>{{end}}</select></label>
+  <label>At least <select name="severity">{{range $s := list "" "low" "medium" "high" "critical"}}<option value="{{$s}}"{{if eq $s $.Data.Severity}} selected{{end}}>{{if $s}}{{$s}}{{else}}any severity{{end}}</option>{{end}}</select></label>
+  <label>Project <input name="project" value="{{.Data.Project}}" placeholder="team-a/payments"></label>
+  <button type="submit">Filter</button>
+</form>
+{{template "findings" .Data.Items}}
+{{template "more" .Data}}
+{{end}}

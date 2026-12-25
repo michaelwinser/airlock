@@ -70,6 +70,7 @@ func (u *UI) routes() {
 	u.mux.HandleFunc("POST /ui/login", u.login)
 	u.mux.Handle("POST /ui/logout", u.signedIn(u.logout))
 	u.mux.Handle("GET /ui/{$}", u.signedIn(u.overview))
+	u.pageRoutes()
 	u.mux.HandleFunc("/ui/", func(w http.ResponseWriter, r *http.Request) {
 		u.pages.status(w, r, http.StatusNotFound, "No such page", "There is no page at "+r.URL.Path+".")
 	})

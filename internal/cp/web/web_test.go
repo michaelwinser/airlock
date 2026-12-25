@@ -67,10 +67,37 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			body = `"columns":[{"name":"x","type":"string"}],"rows":[]`
 		}
 		_, _ = io.WriteString(w, `{"name":"`+name+`","title":"t","description":"d","generated_at":"2026-12-25T12:00:00Z",`+body+`}`)
+	case r.URL.Path == "/v1/approvals":
+		_, _ = io.WriteString(w, `{"items":[{"id":"apr_1","purl":"pkg:npm/hello@2.0.0","state":"open","rules":["org/approve-majors"],"groups":["security"],"requested_by":"dev","reason":"needed for the release","opened_at":"2026-12-25T07:00:00Z"}]}`)
+	case r.URL.Path == "/v1/projects":
+		_, _ = io.WriteString(w, `{"items":[{"id":"prj_1","path":"team-a/checkout","created_at":"2026-12-20T00:00:00Z"}],"next_cursor":"c2"}`)
+	case r.URL.Path == "/v1/projects/team-a/checkout":
+		_, _ = io.WriteString(w, `{"id":"prj_1","path":"team-a/checkout","created_at":"2026-12-20T00:00:00Z","registered_at":"2026-12-20T00:00:00Z"}`)
+	case r.URL.Path == "/v1/projects/team-a/checkout/usage":
+		_, _ = io.WriteString(w, `{"items":[`+usageJSON+`]}`)
+	case r.URL.Path == "/v1/projects/team-a/checkout/builds":
+		_, _ = io.WriteString(w, `{"items":[{"id":"bld_1","name":"ci-7","identity":"team-a/checkout~ci-7","project":{"id":"prj_1","path":"team-a/checkout"},"versions":3,"metadata":{"branch":"main","commit":"abc123"}}]}`)
+	case strings.HasSuffix(r.URL.Path, "/users"):
+		_, _ = io.WriteString(w, `{"items":[`+usageJSON+`]}`)
+	case strings.HasSuffix(r.URL.Path, "/why"):
+		_, _ = io.WriteString(w, `{"purl":"pkg:npm/hello@2.0.0","cooldown":[],"history":[{"at":"2026-12-25T07:00:00Z","cause":"new version","to_state":"pending","to_shadow_state":"pending","matches":[]}],
+			"decision":{"id":"d_1","purl":"pkg:npm/hello@2.0.0","state":"pending","shadow_state":"pending","created_at":"2026-12-25T07:00:00Z","updated_at":"2026-12-25T07:00:00Z",
+			"matches":[{"rule":"org/approve-majors","effect":"require","mode":"enforce","evidence":["needs approval from security"]}]}}`)
+	case r.URL.Path == "/v1/findings":
+		if r.URL.Query().Get("project") == "forbidden" {
+			problem(403, "vera cannot GET /v1/findings with roles none")
+			return
+		}
+		_, _ = io.WriteString(w, `{"items":[{"id":"f_1","purl":"pkg:npm/hello","version":"1.0.0","summary":"A bad bug","state":"open","first_seen_at":"2026-12-24T00:00:00Z","also_known_as":[],"fixed_in":"1.1.0",
+			"advisory":{"id":"GHSA-1","aliases":[],"severity":"high","cvss_score":7.5,"summary":"A bad bug"}}]}`)
+	case r.URL.Path == "/v1/reports":
+		_, _ = io.WriteString(w, `{"items":[{"name":"exposure","title":"Exposure over time","description":"Per day.","params":["project","since","until"]}]}`)
 	default:
 		problem(404, "no such endpoint")
 	}
 }
+
+const usageJSON = `{"project":{"id":"prj_1","path":"team-a/checkout"},"purl":"pkg:npm/hello","version":"1.0.0","first_seen":"2026-12-24T00:00:00Z","last_seen":"2026-12-25T00:00:00Z","build_count":2,"last_build":{"id":"bld_1","name":"ci-7"}}`
 
 func newUI(t *testing.T) (*fakeAPI, *httptest.Server, *http.Client) {
 	t.Helper()
@@ -224,5 +251,47 @@ func TestSafeNext(t *testing.T) {
 		if got := safeNext(in); got != want {
 			t.Errorf("safeNext(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestPages(t *testing.T) {
+	t.Parallel()
+	api, srv, c := signedIn(t)
+	for pg, wants := range map[string][]string{
+		"/ui/pending":                           {"pkg:npm/hello@2.0.0", "org/approve-majors", "security", "needed for the release", `aria-current="page">Pending`},
+		"/ui/projects":                          {`href="/ui/projects/team-a/checkout"`, "observed", "cursor=c2"},
+		"/ui/projects/team-a/checkout":          {"registered 2026-12-20", "pkg:npm/hello@1.0.0", "ci-7", "main", "abc123"},
+		"/ui/package?purl=pkg:npm/hello@2.0.0":  {"state-pending", "needs approval from security", "new version", "team-a/checkout", "GHSA-1", "7.5"},
+		"/ui/package?purl=pkg:npm/hello":        {"Used by", "team-a/checkout"},
+		"/ui/findings?severity=high":            {"GHSA-1", "1.1.0", `value="high" selected`},
+		"/ui/reports":                           {`href="/ui/reports/exposure"`, "Per day."},
+		"/ui/reports/exposure?since=2026-12-20": {"Exposure over time", `name="until"`, `value="2026-12-20"`},
+	} {
+		resp := get(t, c, srv.URL+pg)
+		b := body(t, resp)
+		if resp.StatusCode != 200 {
+			t.Errorf("%s: %d", pg, resp.StatusCode)
+			continue
+		}
+		for _, w := range wants {
+			if !strings.Contains(b, w) {
+				t.Errorf("%s lacks %q", pg, w)
+			}
+		}
+	}
+	calls := strings.Join(api.calls, " ")
+	for _, want := range []string{"GET /v1/approvals?state=open", "GET /v1/findings?package=pkg%3Anpm%2Fhello&state=all", "GET /v1/reports/exposure?since=2026-12-20"} {
+		if !strings.Contains(calls, want) {
+			t.Errorf("no call %q in %s", want, calls)
+		}
+	}
+	// The API's refusal is the page.
+	resp := get(t, c, srv.URL+"/ui/findings?project=forbidden")
+	if b := body(t, resp); resp.StatusCode != 403 || !strings.Contains(b, "vera cannot GET /v1/findings") {
+		t.Errorf("refused: %d %s", resp.StatusCode, b)
+	}
+	resp = get(t, c, srv.URL+"/ui/reports/nope")
+	if b := body(t, resp); resp.StatusCode != 404 || !strings.Contains(b, "no report nope") {
+		t.Errorf("unknown report: %d", resp.StatusCode)
 	}
 }

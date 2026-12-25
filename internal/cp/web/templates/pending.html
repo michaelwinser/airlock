@@ -1,0 +1,19 @@
+{{define "content"}}
+<h1>Pending approval</h1>
+<p class="hint">Versions a rule wants approved before builds may fetch them, oldest first.</p>
+{{with .Data.Items}}
+<div class="scroll"><table>
+  <thead><tr><th scope="col">Version</th><th scope="col">Rules</th><th scope="col">Approvers</th><th scope="col">Asked by</th><th scope="col">Opened</th></tr></thead>
+  <tbody>
+  {{range .}}<tr>
+    <td><a href="/ui/package?purl={{.Purl}}">{{.Purl}}</a></td>
+    <td>{{join .Rules ", "}}</td>
+    <td>{{if .Groups}}{{join .Groups ", "}}{{else}}any approver{{end}}</td>
+    <td>{{str .RequestedBy}}{{with .Reason}}<br><span class="hint">{{.}}</span>{{end}}</td>
+    <td>{{when .OpenedAt}}</td>
+  </tr>{{end}}
+  </tbody>
+</table></div>
+{{else}}<p class="empty">Nothing is waiting.</p>{{end}}
+{{template "more" .Data}}
+{{end}}
