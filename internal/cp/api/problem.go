@@ -11,6 +11,7 @@ import (
 	"github.com/michaelwinser/airlock/internal/cp/identity"
 	"github.com/michaelwinser/airlock/internal/cp/ledger"
 	"github.com/michaelwinser/airlock/internal/cp/policy"
+	"github.com/michaelwinser/airlock/internal/cp/reports"
 	"github.com/michaelwinser/airlock/internal/cp/vuln"
 	"github.com/michaelwinser/airlock/internal/shared/obs"
 )
@@ -43,7 +44,10 @@ var errUnauthorized = errors.New("send Authorization: Bearer <token> with a vali
 // classify maps an error to its kind and the detail safe to show. Errors
 // not recognized here are internal and their text is not shown.
 func classify(err error) (kind, string) {
-	var bad *badRequest
+	var (
+		bad     *badRequest
+		invalid *reports.InvalidError
+	)
 	switch {
 	case errors.Is(err, errUnauthorized):
 		return kindUnauthorized, err.Error()
@@ -58,6 +62,10 @@ func classify(err error) (kind, string) {
 	case errors.Is(err, policy.ErrInvalid), errors.Is(err, policy.ErrInvalidApproval), errors.Is(err, policy.ErrInvalidWaiver):
 		return kindBadRequest, err.Error()
 	case errors.Is(err, identity.ErrNotFound), errors.Is(err, policy.ErrNotFound), errors.Is(err, vuln.ErrNotFound):
+		return kindNotFound, err.Error()
+	case errors.As(err, &invalid), errors.Is(err, reports.ErrNoStorage):
+		return kindBadRequest, err.Error()
+	case errors.Is(err, reports.ErrNotFound):
 		return kindNotFound, err.Error()
 	case errors.Is(err, identity.ErrExists):
 		return kindConflict, err.Error()

@@ -17,6 +17,7 @@ import (
 	"github.com/michaelwinser/airlock/internal/cp/jobs"
 	"github.com/michaelwinser/airlock/internal/cp/ledger"
 	"github.com/michaelwinser/airlock/internal/cp/policy"
+	"github.com/michaelwinser/airlock/internal/cp/reports"
 	"github.com/michaelwinser/airlock/internal/cp/vuln"
 	"github.com/michaelwinser/airlock/internal/shared/clock"
 	"github.com/michaelwinser/airlock/internal/shared/obs"
@@ -58,6 +59,9 @@ type Options struct {
 	// VEX records VEX statements; nil (vuln disabled) makes those
 	// endpoints say so.
 	VEX vuln.VEXService
+	// Exports writes datasets to storage; nil (no storage.url) makes the
+	// exports endpoints say so.
+	Exports reports.Service
 	// Scans records scanners' verdicts (scan.verdict events).
 	Scans policy.Scans
 	// DTrack is the Dependency-Track connector; nil when it is off.
@@ -115,6 +119,7 @@ type server struct {
 	reports   vuln.Reports
 	ingest    vuln.Ingester
 	vex       vuln.VEXService
+	exports   reports.Service
 	dtrack    connectors.DTrack
 	scans     policy.Scans
 	dryRun    DryRunner
@@ -128,7 +133,7 @@ var _ gen.StrictServerInterface = (*server)(nil)
 // Handler returns the /v1 API, authenticated.
 func Handler(opts Options) http.Handler {
 	p := problems{log: opts.Log}
-	s := &server{version: opts.Version, db: opts.Database, identity: opts.Identity, ledger: opts.Ledger, policy: opts.Policy, log: opts.Log, retention: opts.Retention, jobs: opts.Jobs, vuln: opts.Vuln, reports: opts.Reports, ingest: opts.Ingest, vex: opts.VEX, dtrack: opts.DTrack, scans: opts.Scans, dryRun: opts.DryRun, catalog: opts.Catalog, sbom: opts.SBOM, clock: opts.Clock}
+	s := &server{version: opts.Version, db: opts.Database, identity: opts.Identity, ledger: opts.Ledger, policy: opts.Policy, log: opts.Log, retention: opts.Retention, jobs: opts.Jobs, vuln: opts.Vuln, reports: opts.Reports, ingest: opts.Ingest, vex: opts.VEX, exports: opts.Exports, dtrack: opts.DTrack, scans: opts.Scans, dryRun: opts.DryRun, catalog: opts.Catalog, sbom: opts.SBOM, clock: opts.Clock}
 	if s.clock == nil {
 		s.clock = clock.Real{}
 	}

@@ -4,6 +4,12 @@
 // adds each version's publish time and new releases read from upstream.
 // Licenses and provenance come later. This root package holds the Service interface and its types
 // (ARCH-MOD-1); catalog/store implements it on PostgreSQL.
+//
+// Published views (ARCH-MOD-4; migration 0029), a stable contract for
+// the reports module, whose columns are only ever added:
+//   - catalog.pv_versions: id, purl (versionless), ecosystem, version,
+//     first_seen_at, published_at (NULL while unknown), source (usage or
+//     upstream).
 package catalog
 
 import (

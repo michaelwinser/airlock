@@ -916,6 +916,55 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/VEXStatement" }
         default: { $ref: "#/components/responses/Problem" }
+  /v1/exports:
+    get:
+      operationId: listExports
+      summary: Exports, newest first
+      tags: [reports]
+      responses:
+        "200":
+          description: The newest 100 exports, without their files (get an export for its links).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExportList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: createExport
+      summary: Export a dataset as CSV or JSON lines
+      description: >-
+        Starts an export (DESIGN §9.1, M9a): a background job writes the
+        dataset to storage (storage.url), and the export's files then have
+        download links. usage is one row per project and version, as
+        /v1/projects/{project}/usage lists them; events is every fetch the
+        ledger still holds in PostgreSQL (archived months are exported by
+        the archive). Needs storage.url. Audited as export.create.
+      tags: [reports]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ExportCreate" }
+      responses:
+        "202":
+          description: The export, queued.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Export" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/exports/{id}:
+    get:
+      operationId: getExport
+      summary: An export, with download links once it is done
+      tags: [reports]
+      parameters:
+        - { name: id, in: path, required: true, description: "exp_ and a ULID.", schema: { type: string } }
+      responses:
+        "200":
+          description: The export. Each read signs fresh links, valid for storage.link_ttl.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Export" }
+        default: { $ref: "#/components/responses/Problem" }
   /v1/advisories/{advisory}:
     get:
       operationId: getAdvisory
@@ -1210,6 +1259,73 @@ components:
       required: [by]
       properties:
         by: { type: string, description: Your name, for the audit log. }
+    ExportCreate:
+      type: object
+      required: [dataset]
+      properties:
+        dataset:
+          type: string
+          enum: [usage, events]
+          description: >-
+            usage: one row per project and version it used (first and last
+            seen, builds). events: one row per fetch in the hot ledger.
+        format:
+          type: string
+          enum: [csv, jsonl]
+          default: csv
+        project:
+          type: string
+          description: Only this project's rows, by path or prj_ ID.
+        since:
+          type: string
+          format: date-time
+          description: "events: fetches at or after this time."
+        until:
+          type: string
+          format: date-time
+          description: "events: fetches before this time."
+    Export:
+      type: object
+      required: [id, dataset, format, state, created_at, by, files]
+      properties:
+        id: { type: string, description: "exp_ and a ULID." }
+        dataset: { type: string, description: "As in ExportCreate; new datasets may be added." }
+        format: { type: string, enum: [csv, jsonl] }
+        project: { type: string, description: "The project's path, when the export is limited to it." }
+        since: { type: string, format: date-time }
+        until: { type: string, format: date-time }
+        state:
+          type: string
+          enum: [queued, running, done, failed]
+        created_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+        error: { type: string, description: "Why it failed." }
+        by: { type: string, description: "Who asked for it." }
+        files:
+          type: array
+          description: Empty until the export is done.
+          items: { $ref: "#/components/schemas/ExportFile" }
+    ExportFile:
+      type: object
+      required: [name, rows, bytes, sha256, url, expires_at]
+      properties:
+        name: { type: string, description: "Such as usage.csv." }
+        rows: { type: integer, format: int64, description: "Data rows, not counting a CSV header." }
+        bytes: { type: integer, format: int64 }
+        sha256: { type: string, description: "Hex SHA-256 of the file." }
+        url:
+          type: string
+          description: >-
+            A download link: absolute (a presigned S3 URL), or a path to
+            resolve against the API's address. Needs no other credential.
+        expires_at: { type: string, format: date-time }
+    ExportList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Export" }
     VEXList:
       type: object
       required: [items]
