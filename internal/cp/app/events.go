@@ -152,6 +152,22 @@ func decisionEvents(n connectors.Notifier, ids id.Generator) func(ctx context.Co
 	}
 }
 
+// scanEvents are the scan.verdict webhooks of newly recorded verdicts.
+func scanEvents(n connectors.Notifier, ids id.Generator) func(ctx context.Context, tx pgx.Tx, vs []policy.ScanVerdict) error {
+	return func(ctx context.Context, tx pgx.Tx, vs []policy.ScanVerdict) error {
+		events := make([]connectors.Event, 0, len(vs))
+		for _, v := range vs {
+			evid := eventPrefix + ids.New()
+			body, err := api.ScanWebhookEvent(evid, v)
+			if err != nil {
+				return err //nolint:wrapcheck // Says what failed.
+			}
+			events = append(events, connectors.Event{ID: evid, Type: policy.EventScanVerdict, Body: body})
+		}
+		return n.Notify(ctx, tx, events)
+	}
+}
+
 // dependencyTrack is the Dependency-Track connector, or nil when
 // dtrack.url is unset (Validate requires vuln.enabled with it).
 func dependencyTrack(cfg cpconfig.DTrack, db jobs.DB, queue *jobs.Queue, idents identity.Service, sboms sbom.Service, ing vuln.Ingester, opts Options) *dtrack.Connector {

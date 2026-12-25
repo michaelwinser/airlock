@@ -14,6 +14,7 @@
 package admission
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -64,6 +65,14 @@ type Options struct {
 	// Notify gets every verdict on a version without a decision; it must
 	// not block. Nil sends none.
 	Notify func(Notice)
+	// Scanners are called once admission's own decision admits a version
+	// (DESIGN §7.6); any refusing or failing refuses it. HTTP calls them;
+	// nil means a client of its own.
+	Scanners []Scanner
+	HTTP     *http.Client
+	// Verdicts gets every scan's verdicts; it must not block. Nil sends
+	// none.
+	Verdicts func([]ScanVerdict)
 }
 
 // Request is the engine's scan request; only what admission uses.
@@ -92,6 +101,7 @@ const (
 	whyStaleOpen = "stale_open"
 	whyAllowed   = "allowed"
 	whyInvalid   = "invalid"
+	whyScan      = "scan"
 )
 
 type handler struct {
@@ -106,10 +116,13 @@ func New(opts Options) (http.Handler, error) {
 	}
 	h := &handler{opts: opts, verdict: prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "airlock_edge_admissions_total",
-		Help: "Admission verdicts for cache misses, by result (allowed, denied) and why: no_policy, decision, rule, pending, stale, stale_open, allowed or invalid.",
+		Help: "Admission verdicts for cache misses, by result (allowed, denied) and why: no_policy, decision, rule, pending, stale, stale_open, allowed, invalid or scan (a scanner refused or failed).",
 	}, []string{"result", "why"})}
 	if err := opts.Metrics.Register(h.verdict); err != nil {
 		return nil, fmt.Errorf("register admission metrics: %w", err)
+	}
+	if h.opts.HTTP == nil {
+		h.opts.HTTP = &http.Client{} // Each scan has its own deadline (Scanner.Timeout).
 	}
 	mux := http.NewServeMux()
 	mux.Handle("POST "+Path, h)
@@ -124,12 +137,16 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "airlock admission: unauthorized", http.StatusUnauthorized)
 		return
 	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxRequest))
 	var req Request
-	if err := json.NewDecoder(io.LimitReader(r.Body, maxRequest)).Decode(&req); err != nil {
+	if err != nil || json.Unmarshal(raw, &req) != nil {
 		http.Error(w, "airlock admission: bad request", http.StatusBadRequest)
 		return
 	}
 	v, why := h.Decide(req)
+	if v.Allowed && len(h.opts.Scanners) > 0 {
+		v, why = h.scanned(r.Context(), raw, req, v, why)
+	}
 	result := "allowed"
 	if !v.Allowed {
 		result = "denied"
@@ -141,6 +158,23 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(v) // The engine treats a broken answer as a refusal.
+}
+
+// scanned has the scanners scan an artifact admission admits, and
+// returns the verdict with theirs.
+func (h *handler) scanned(ctx context.Context, raw []byte, req Request, v Verdict, why string) (Verdict, string) {
+	pkg, version, err := parse(req)
+	if err != nil {
+		return Verdict{Reason: "airlock: the engine sent a package URL admission cannot read (" + err.Error() + "); report this to your Airlock operator"}, whyInvalid
+	}
+	vs := h.scan(ctx, raw, req, pkg, version)
+	if len(vs) > 0 && h.opts.Verdicts != nil {
+		h.opts.Verdicts(vs)
+	}
+	if reason, refused := scanRefusal(vs, pkg, version); refused {
+		return Verdict{Reason: reason}, whyScan
+	}
+	return v, why
 }
 
 // notify sends a notice for a verdict on a version without a decision.

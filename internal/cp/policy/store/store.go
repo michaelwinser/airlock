@@ -40,6 +40,7 @@ type Store struct {
 	waiverChanged   func(ctx context.Context, tx pgx.Tx, changes []policy.WaiverChange) error
 	waiverDue       func(ctx context.Context, tx pgx.Tx, at time.Time) error
 	decisionChanged func(ctx context.Context, tx pgx.Tx, changes []policy.DecisionChange) error
+	scanned         func(ctx context.Context, tx pgx.Tx, vs []policy.ScanVerdict) error
 }
 
 // OnDecisionChange sets what runs in the transaction that changes

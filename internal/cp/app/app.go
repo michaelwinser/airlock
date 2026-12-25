@@ -136,6 +136,7 @@ func Run(ctx context.Context, opts Options) error {
 		policies.OnApprovalChange(approvalEvents(notifier, opts.Clock, ids))
 		policies.OnWaiverChange(waiverEvents(notifier, opts.Clock, ids))
 		policies.OnDecisionChange(decisionEvents(notifier, ids))
+		policies.OnScanVerdict(scanEvents(notifier, ids))
 	}
 	vulns.decideOnMatch(decider)
 	if err := vulns.indexAdvisories(ctx, pool, policies, opts.Log); err != nil {
@@ -167,7 +168,7 @@ func Run(ctx context.Context, opts Options) error {
 		Version: buildinfo.Get().Version, AdminToken: cfg.Auth.AdminToken,
 		Database: database{pool}, Identity: idents, Ledger: ledgers,
 		Policy: policies, DryRun: dryRunner{decider, ledgers}, Catalog: catalog, Log: opts.Log,
-		SBOM: sboms, DTrack: dtrackOption(dt),
+		SBOM: sboms, DTrack: dtrackOption(dt), Scans: policies,
 		Metrics: reg, Retention: retention(cfg.Ledger), Jobs: jobCounter{pool}, Vuln: vulns.feeds(), Reports: vulns.reports(), Ingest: vulns.ingester(), VEX: vulns.vexService(),
 		Clock: opts.Clock,
 	}))

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -204,7 +205,35 @@ func whyOut(w policy.Why) gen.Why {
 	for _, a := range w.Cooldown {
 		out.Cooldown = append(out.Cooldown, gen.AgeRule{Rule: a.Rule, Mode: gen.AgeRuleMode(a.Mode), Age: a.Age.String()})
 	}
+	if len(w.Scans) > 0 {
+		scans := make([]gen.ScanVerdict, len(w.Scans))
+		for i, v := range w.Scans {
+			scans[i] = scanOut(v)
+		}
+		out.Scans = &scans
+	}
 	return out
+}
+
+func scanOut(v policy.ScanVerdict) gen.ScanVerdict {
+	out := gen.ScanVerdict{
+		Id: v.ID, Purl: v.PURL, Scanner: v.Scanner, Outcome: gen.ScanVerdictOutcome(v.Outcome), Reason: v.Reason,
+		Findings: make([]gen.ScanFinding, len(v.Findings)), EdgeId: v.EdgeID, At: v.At, Filename: opt(v.Filename),
+	}
+	for i, f := range v.Findings {
+		out.Findings[i] = gen.ScanFinding{Severity: opt(f.Severity), Title: opt(f.Title), Description: opt(f.Description)}
+	}
+	return out
+}
+
+// ScanWebhookEvent encodes a scan.verdict webhook body.
+func ScanWebhookEvent(id string, v policy.ScanVerdict) ([]byte, error) {
+	sv := scanOut(v)
+	b, err := json.Marshal(gen.WebhookEvent{Id: id, Type: gen.WebhookEventTypeScanVerdict, OccurredAt: v.At.UTC(), Scan: &sv})
+	if err != nil {
+		return nil, fmt.Errorf("encode webhook event: %w", err)
+	}
+	return b, nil
 }
 
 func decisionOut(d policy.Decision, events []policy.DecisionEvent) gen.DecisionDetail {

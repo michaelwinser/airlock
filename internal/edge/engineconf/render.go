@@ -33,6 +33,9 @@ type Scanner struct {
 	Token      string        // sent as a bearer token with every request
 	SigningKey string        // the engine's scanning.signing_key
 	Timeout    time.Duration // the engine's scanning.timeout
+	// FetchBaseURL is how scanners reach the engine for fetch_url (the
+	// engine's scanning.fetch_base_url); empty leaves the engine's default.
+	FetchBaseURL string
 }
 
 // Base reads the operator's base file. An empty path is an empty base.
@@ -82,7 +85,7 @@ func Render(base map[string]any, snap *snapshot.Snapshot, sc Scanner) (Rendered,
 	out.Denied, out.Skipped = len(denied), skipped
 	doc["denylist"] = map[string]any{"packages": denied}
 	doc["cooldown"] = cooldown(snap)
-	doc["scanning"] = map[string]any{
+	scanning := map[string]any{
 		"enabled":     true,
 		"fail_open":   false, // The edge applies the policy's fail mode itself.
 		"timeout":     sc.Timeout.String(),
@@ -92,6 +95,10 @@ func Render(base map[string]any, snap *snapshot.Snapshot, sc Scanner) (Rendered,
 			"headers": map[string]string{"Authorization": "Bearer " + sc.Token},
 		}},
 	}
+	if sc.FetchBaseURL != "" {
+		scanning["fetch_base_url"] = sc.FetchBaseURL
+	}
+	doc["scanning"] = scanning
 	b, err := yaml.Marshal(doc)
 	if err != nil {
 		return Rendered{}, fmt.Errorf("render engine config: %w", err)

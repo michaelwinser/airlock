@@ -44,6 +44,10 @@ const EventsSchema = "airlock.events/v1"
 // catalog and decides (DESIGN §7.4).
 const TypeAdmissionNotice = "admission.notice"
 
+// TypeScanVerdict is one scanner's verdict on an artifact admission had
+// it scan (M7, DESIGN §7.6).
+const TypeScanVerdict = "scan.verdict"
+
 // MaxBatch is the most events in one delivery: the control plane's limit.
 const MaxBatch = 500
 

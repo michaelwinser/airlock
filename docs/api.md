@@ -66,6 +66,9 @@ to the version's ecosystem. A version the control plane has not seen
 answers 200 with no `decision`, so its cooldown still shows. From M6 it
 also gives `published_at` (from release data) and `cooldown_until`, when
 the version leaves cooldown, or `cooldown_lifted` (`approved` or `waived`).
+From M7, `scans` lists artifact scanners' verdicts on the version
+(`pass`, `fail`, `error`; reason and findings), newest first, as edges
+shipped them (`scan.verdict` events, DESIGN §7.6).
 
 **Approvals** (DESIGN §7.5). A version an enforce approval rule matches
 is `pending`, and gets one approval request (`apr_…`): `GET /v1/approvals`

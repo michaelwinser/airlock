@@ -113,6 +113,20 @@ func TestRender(t *testing.T) {
 	}
 }
 
+// TestFetchBase: with scanners, they reach the engine at fetch_base_url;
+// without one, the engine's default stands.
+func TestFetchBase(t *testing.T) {
+	t.Parallel()
+	withFetch := scanner
+	withFetch.FetchBaseURL = "http://engine:8080"
+	if r, err := Render(nil, nil, withFetch); err != nil || !bytes.Contains(r.YAML, []byte("fetch_base_url: http://engine:8080")) {
+		t.Errorf("fetch_base_url: %v\n%s", err, r.YAML)
+	}
+	if r, err := Render(nil, nil, scanner); err != nil || bytes.Contains(r.YAML, []byte("fetch_base_url")) {
+		t.Errorf("fetch_base_url rendered without one: %v\n%s", err, r.YAML)
+	}
+}
+
 func TestBaseRefusesRenderedKeys(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "base.yaml")

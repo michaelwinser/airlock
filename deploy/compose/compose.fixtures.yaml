@@ -27,7 +27,15 @@ services:
       PROXY_UPSTREAM_GEM: http://fixtureregistry:8081/gem
 
   # Shorter than the default 60 s, so the outage scenario is quick.
+  # The fixtures stack's edge file adds the fixture scanner
+  # (edge.fixtures.yaml); the engine reads scanning at start.
+  engine-config:
+    volumes:
+      - ./edge.fixtures.yaml:/etc/airlock/edge.yaml:ro
+
   edge:
+    volumes:
+      - ./edge.fixtures.yaml:/etc/airlock/edge.yaml:ro
     environment:
       AIRLOCK_SNAPSHOT_STALE_AFTER: 20s
 

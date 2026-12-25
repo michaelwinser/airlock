@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/michaelwinser/airlock/internal/edge/edgeconfig"
+	"github.com/michaelwinser/airlock/internal/shared/config"
 )
 
 func env(m map[string]string) func(string) (string, bool) {
@@ -103,5 +104,43 @@ func TestControlPlane(t *testing.T) {
 	if err != nil || c.ControlPlane.TokenFile != "/run/token" || c.Engine.AccessLog != "/data/access.jsonl" ||
 		time.Duration(c.Snapshot.Interval) != 30*time.Second || c.Snapshot.Path != "/var/lib/airlock/snapshot.json" {
 		t.Errorf("from environment: %+v (%v)", c.ControlPlane, err)
+	}
+}
+
+func TestScanners(t *testing.T) {
+	t.Parallel()
+	base := func(scanners ...edgeconfig.Scanner) edgeconfig.Config {
+		c := edgeconfig.Default()
+		c.TLS.Disabled = true
+		c.ControlPlane = edgeconfig.ControlPlane{URL: "https://cp:8444", TokenFile: "/t", SnapshotPublicKeyFile: "/k"}
+		c.Admission.Scanners = scanners
+		return c
+	}
+	ok := edgeconfig.Scanner{Name: "clamav", URL: "http://clamav-adapter:8080/scan", Ecosystems: []string{"npm"}}
+	c := base(ok)
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Admission.ScanTimeout(ok); got != 25*time.Second {
+		t.Errorf("default scan timeout %s, want admission.timeout less 5s", got)
+	}
+	if c.FetchBase() != "http://127.0.0.1:8080" {
+		t.Errorf("fetch base %q, want engine.url", c.FetchBase())
+	}
+	for name, sc := range map[string]edgeconfig.Scanner{
+		"name":        {Name: "Clam AV", URL: ok.URL},
+		"reserved":    {Name: "airlock", URL: ok.URL},
+		"url":         {Name: "x", URL: "ftp://x"},
+		"credentials": {Name: "x", URL: "http://u:s3cr3t@x/scan"},
+		"timeout":     {Name: "x", URL: ok.URL, Timeout: config.Duration(30 * time.Second)},
+		"ecosystem":   {Name: "x", URL: ok.URL, Ecosystems: []string{"maven"}},
+	} {
+		err := base(sc).Validate()
+		if err == nil || !strings.Contains(err.Error(), "admission.scanners[0]") || strings.Contains(err.Error(), "s3cr3t") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := base(ok, ok).Validate(); err == nil || !strings.Contains(err.Error(), "used twice") {
+		t.Errorf("duplicate: %v", err)
 	}
 }

@@ -515,6 +515,27 @@ func (e RuleMatchSatisfied) Valid() bool {
 	}
 }
 
+// Defines values for ScanVerdictOutcome.
+const (
+	Error ScanVerdictOutcome = "error"
+	Fail  ScanVerdictOutcome = "fail"
+	Pass  ScanVerdictOutcome = "pass"
+)
+
+// Valid indicates whether the value is a known member of the ScanVerdictOutcome enum.
+func (e ScanVerdictOutcome) Valid() bool {
+	switch e {
+	case Error:
+		return true
+	case Fail:
+		return true
+	case Pass:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for VEXCreateStatus.
 const (
 	VEXCreateStatusAffected           VEXCreateStatus = "affected"
@@ -604,37 +625,40 @@ func (e WaiverState) Valid() bool {
 
 // Defines values for WebhookEventType.
 const (
-	ApprovalDecided   WebhookEventType = "approval.decided"
-	ApprovalRequested WebhookEventType = "approval.requested"
-	DecisionChanged   WebhookEventType = "decision.changed"
-	FindingCreated    WebhookEventType = "finding.created"
-	FindingResolved   WebhookEventType = "finding.resolved"
-	WaiverAdded       WebhookEventType = "waiver.added"
-	WaiverExpired     WebhookEventType = "waiver.expired"
-	WaiverExpiring    WebhookEventType = "waiver.expiring"
-	WaiverRevoked     WebhookEventType = "waiver.revoked"
+	WebhookEventTypeApprovalDecided   WebhookEventType = "approval.decided"
+	WebhookEventTypeApprovalRequested WebhookEventType = "approval.requested"
+	WebhookEventTypeDecisionChanged   WebhookEventType = "decision.changed"
+	WebhookEventTypeFindingCreated    WebhookEventType = "finding.created"
+	WebhookEventTypeFindingResolved   WebhookEventType = "finding.resolved"
+	WebhookEventTypeScanVerdict       WebhookEventType = "scan.verdict"
+	WebhookEventTypeWaiverAdded       WebhookEventType = "waiver.added"
+	WebhookEventTypeWaiverExpired     WebhookEventType = "waiver.expired"
+	WebhookEventTypeWaiverExpiring    WebhookEventType = "waiver.expiring"
+	WebhookEventTypeWaiverRevoked     WebhookEventType = "waiver.revoked"
 )
 
 // Valid indicates whether the value is a known member of the WebhookEventType enum.
 func (e WebhookEventType) Valid() bool {
 	switch e {
-	case ApprovalDecided:
+	case WebhookEventTypeApprovalDecided:
 		return true
-	case ApprovalRequested:
+	case WebhookEventTypeApprovalRequested:
 		return true
-	case DecisionChanged:
+	case WebhookEventTypeDecisionChanged:
 		return true
-	case FindingCreated:
+	case WebhookEventTypeFindingCreated:
 		return true
-	case FindingResolved:
+	case WebhookEventTypeFindingResolved:
 		return true
-	case WaiverAdded:
+	case WebhookEventTypeScanVerdict:
 		return true
-	case WaiverExpired:
+	case WebhookEventTypeWaiverAdded:
 		return true
-	case WaiverExpiring:
+	case WebhookEventTypeWaiverExpired:
 		return true
-	case WaiverRevoked:
+	case WebhookEventTypeWaiverExpiring:
+		return true
+	case WebhookEventTypeWaiverRevoked:
 		return true
 	default:
 		return false
@@ -1545,6 +1569,39 @@ type RuleMatchMode string
 // RuleMatchSatisfied Set when the match does not count: an approval of the version satisfies an approval rule, or a waiver covers the rule.
 type RuleMatchSatisfied string
 
+// ScanFinding What a scanner found, as the engine's scanner contract gives it.
+type ScanFinding struct {
+	Description *string `json:"description,omitempty"`
+	Severity    *string `json:"severity,omitempty"`
+	Title       *string `json:"title,omitempty"`
+}
+
+// ScanVerdict One scanner's verdict on a version's artifact, as an edge's admission had it scanned (DESIGN §7.6).
+type ScanVerdict struct {
+	At time.Time `json:"at"`
+
+	// EdgeId The edge whose admission ran the scan.
+	EdgeId   string        `json:"edge_id"`
+	Filename *string       `json:"filename,omitempty"`
+	Findings []ScanFinding `json:"findings"`
+
+	// Id The scan.verdict event's ULID.
+	Id string `json:"id"`
+
+	// Outcome pass; fail (it refused the artifact); error (no usable answer: refused, failing closed).
+	Outcome ScanVerdictOutcome `json:"outcome"`
+
+	// Purl The versioned package URL.
+	Purl   string `json:"purl"`
+	Reason string `json:"reason"`
+
+	// Scanner The scanner's name, as the edge's admission.scanners names it.
+	Scanner string `json:"scanner"`
+}
+
+// ScanVerdictOutcome pass; fail (it refused the artifact); error (no usable answer: refused, failing closed).
+type ScanVerdictOutcome string
+
 // Settings defines model for Settings.
 type Settings struct {
 	Identity IdentitySettings `json:"identity"`
@@ -1608,7 +1665,7 @@ type Usage struct {
 	Version string `json:"version"`
 }
 
-// UsageEvent One request the edge served (type usage.artifact), or admission's verdict on a version the engine fetched for the first time (type admission.notice, M4: status 200 admitted or 403 refused, cache miss, no identity). A notice puts its version in the catalog, which decides it; it is not usage, so the ledger does not count it. A control plane before M4 rejects notices per event, and the edge drops them. From M5, what a CI job told the edge about its build (ADR-0016), with kind other, status 200, cache unknown and duration 0: build.metadata (commit, branch, pipeline_url, started_at, finished_at; set fields replace earlier ones) and build.declared (one part of a declared lockfile or SBOM: file, file_sha256, part, parts and components; bytes is the file's size, ecosystem the file's). Both need an identity with a build. A control plane before M5 rejects them per event.
+// UsageEvent One request the edge served (type usage.artifact), or admission's verdict on a version the engine fetched for the first time (type admission.notice, M4: status 200 admitted or 403 refused, cache miss, no identity). A notice puts its version in the catalog, which decides it; it is not usage, so the ledger does not count it. A control plane before M4 rejects notices per event, and the edge drops them. From M5, what a CI job told the edge about its build (ADR-0016), with kind other, status 200, cache unknown and duration 0: build.metadata (commit, branch, pipeline_url, started_at, finished_at; set fields replace earlier ones) and build.declared (one part of a declared lockfile or SBOM: file, file_sha256, part, parts and components; bytes is the file's size, ecosystem the file's). Both need an identity with a build. A control plane before M5 rejects them per event. From M7, scan.verdict: one scanner's verdict on an artifact admission had it scan (scanner, outcome, reason, findings; status 200 for pass, 403 otherwise; cache miss; duration_ms the scan's; no identity). A control plane before M7 rejects them per event.
 type UsageEvent struct {
 	// At When the edge served the request.
 	At time.Time `json:"at"`
@@ -1635,6 +1692,9 @@ type UsageEvent struct {
 	FileSha256 *string `json:"file_sha256,omitempty"`
 	Filename   *string `json:"filename,omitempty"`
 
+	// Findings scan.verdict, at most 50.
+	Findings *[]ScanFinding `json:"findings,omitempty"`
+
 	// FinishedAt build.metadata: when the build finished.
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
 
@@ -1646,6 +1706,9 @@ type UsageEvent struct {
 
 	// Kind artifact, metadata or other (docs/ecosystems.md).
 	Kind string `json:"kind"`
+
+	// Outcome scan.verdict: pass, fail (refused) or error (no usable answer; refused, failing closed).
+	Outcome *string `json:"outcome,omitempty"`
 
 	// Part build.declared: this part's number, from 1.
 	Part *int `json:"part,omitempty"`
@@ -1659,8 +1722,14 @@ type UsageEvent struct {
 	// Purl Versionless package URL; absent if not classified.
 	Purl *string `json:"purl,omitempty"`
 
+	// Reason scan.verdict: the scanner's reason, or what went wrong.
+	Reason *string `json:"reason,omitempty"`
+
 	// RequestId The edge's request ID, also in its logs.
 	RequestId *string `json:"request_id,omitempty"`
+
+	// Scanner scan.verdict: the scanner's name (admission.scanners).
+	Scanner *string `json:"scanner,omitempty"`
 
 	// SourceIp The client's address.
 	SourceIp *string `json:"source_ip,omitempty"`
@@ -1671,7 +1740,7 @@ type UsageEvent struct {
 	// Status The HTTP status the client got.
 	Status int `json:"status"`
 
-	// Type usage.artifact, admission.notice, build.metadata or build.declared. Other types are rejected per event.
+	// Type usage.artifact, admission.notice, build.metadata, build.declared or scan.verdict. Other types are rejected per event.
 	Type      string  `json:"type"`
 	UserAgent *string `json:"user_agent,omitempty"`
 	Version   *string `json:"version,omitempty"`
@@ -1828,7 +1897,7 @@ type WaiverRevoke struct {
 	By string `json:"by"`
 }
 
-// WebhookEvent What Airlock POSTs to webhooks.url (docs/webhooks.md). Not served by any endpoint. finding is set for finding.* events, as it stood when the event happened; a reopened finding is sent as finding.created. approval is set for approval.* events and waiver for waiver.* events (from M6), and decision for decision.changed (from M7). Receivers must tolerate types they do not know.
+// WebhookEvent What Airlock POSTs to webhooks.url (docs/webhooks.md). Not served by any endpoint. finding is set for finding.* events, as it stood when the event happened; a reopened finding is sent as finding.created. approval is set for approval.* events and waiver for waiver.* events (from M6), decision for decision.changed and scan for scan.verdict (from M7). Receivers must tolerate types they do not know.
 type WebhookEvent struct {
 	Approval *ApprovalRequest `json:"approval,omitempty"`
 
@@ -1839,10 +1908,13 @@ type WebhookEvent struct {
 	Finding *Finding `json:"finding,omitempty"`
 
 	// Id evt_ followed by a ULID; the same on every retry.
-	Id         string           `json:"id"`
-	OccurredAt time.Time        `json:"occurred_at"`
-	Type       WebhookEventType `json:"type"`
-	Waiver     *Waiver          `json:"waiver,omitempty"`
+	Id         string    `json:"id"`
+	OccurredAt time.Time `json:"occurred_at"`
+
+	// Scan One scanner's verdict on a version's artifact, as an edge's admission had it scanned (DESIGN §7.6).
+	Scan   *ScanVerdict     `json:"scan,omitempty"`
+	Type   WebhookEventType `json:"type"`
+	Waiver *Waiver          `json:"waiver,omitempty"`
 }
 
 // WebhookEventType defines model for WebhookEvent.Type.
@@ -1870,6 +1942,9 @@ type Why struct {
 
 	// Purl The versioned package URL asked about.
 	Purl string `json:"purl"`
+
+	// Scans Scanners' verdicts on the version's artifact, newest first, at most 100 (from M7).
+	Scans *[]ScanVerdict `json:"scans,omitempty"`
 
 	// Snapshot The first snapshot revision that carried the decision's current state. Absent until one has.
 	Snapshot *SnapshotRef `json:"snapshot,omitempty"`

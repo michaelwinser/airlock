@@ -77,6 +77,7 @@ func whyText(w *gen.Why, now time.Time) string {
 		b.WriteString("Enforce rules hide versions younger than their age from the package manager's metadata.\n")
 	}
 	b.WriteString(cooldownText(w, now))
+	b.WriteString(scansText(w))
 	return b.String()
 }
 
@@ -103,4 +104,49 @@ func cooldownText(w *gen.Why, now time.Time) string {
 		fmt.Fprintf(&b, "Out of cooldown since %s.\n", w.CooldownUntil.UTC().Format(time.RFC3339))
 	}
 	return b.String()
+}
+
+// scansText lists scanners' verdicts on the version's artifact.
+func scansText(w *gen.Why) string {
+	if w.Scans == nil || len(*w.Scans) == 0 {
+		return ""
+	}
+	var b bytes.Buffer
+	b.WriteString("\nSCANS (newest first)\n")
+	tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "AT\tSCANNER\tOUTCOME\tREASON")
+	for _, v := range *w.Scans {
+		reason := v.Reason
+		if reason == "" {
+			reason = "-"
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", v.At.UTC().Format(time.RFC3339), v.Scanner, v.Outcome, reason)
+		for _, f := range v.Findings {
+			_, _ = fmt.Fprintf(tw, "\t\t\t- %s\n", strings.TrimSpace(strings.Join([]string{deref(f.Severity), deref(f.Title), deref(f.Description)}, " ")))
+		}
+	}
+	_ = tw.Flush()
+	if refusing := refusingScanners(*w.Scans); len(refusing) > 0 {
+		fmt.Fprintf(&b, "Its artifact is refused: the latest verdict of %s refused it. Edges scan it again on each fetch, "+
+			"since a refused artifact is not cached, until every scanner passes it.\n", strings.Join(refusing, ", "))
+	} else {
+		b.WriteString("A scanner's fail or error refuses the artifact on its first fetch; a refused artifact is not cached, so the next fetch is scanned again.\n")
+	}
+	return b.String()
+}
+
+// refusingScanners are the scanners whose latest verdict (verdicts are
+// newest first) failed or erred.
+func refusingScanners(vs []gen.ScanVerdict) []string {
+	var seen, out []string
+	for _, v := range vs {
+		if slices.Contains(seen, v.Scanner) {
+			continue
+		}
+		seen = append(seen, v.Scanner)
+		if v.Outcome != gen.Pass {
+			out = append(out, v.Scanner)
+		}
+	}
+	return out
 }

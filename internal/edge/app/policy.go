@@ -46,6 +46,7 @@ func newApplier(cfg edgeconfig.Config, log *slog.Logger, reg prometheus.Register
 		Binary: cfg.Engine.CLI, Path: cfg.Engine.ConfigPath, Socket: cfg.Engine.ControlSocket, Base: cfg.Engine.BaseConfig,
 		Scanner: engineconf.Scanner{
 			URL: cfg.Admission.URL, Token: sec.AdmissionToken, SigningKey: sec.SigningKey, Timeout: cfg.Admission.Timeout.D(),
+			FetchBaseURL: fetchBase(cfg),
 		},
 		Log: log, Metrics: reg,
 	})
@@ -116,7 +117,8 @@ func newEnforcer(cfg edgeconfig.Config, syncer *snapsync.Syncer, ship *shipper.S
 	}
 	h, err := admission.New(admission.Options{
 		State: syncer, Token: sec.AdmissionToken, StaleAfter: cfg.Snapshot.StaleAfter.D(), Clock: clk, Log: log, Metrics: reg,
-		Notify: notifier(ship, clk),
+		Notify: notifier(ship, clk), Scanners: scanners(cfg.Admission), Verdicts: verdicts(ship, clk),
+		HTTP: &http.Client{Transport: &http.Transport{Proxy: nil, MaxIdleConnsPerHost: 8, IdleConnTimeout: time.Minute}},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("build admission: %w", err)
@@ -175,9 +177,64 @@ func notifier(ship *shipper.Shipper, clk clock.Clock) func(admission.Notice) {
 	}
 }
 
+// scanners are the configured scanners, as admission calls them.
+func scanners(a edgeconfig.Admission) []admission.Scanner {
+	out := make([]admission.Scanner, len(a.Scanners))
+	for i, s := range a.Scanners {
+		out[i] = admission.Scanner{Name: s.Name, URL: s.URL, Token: s.Token.Reveal(), Timeout: a.ScanTimeout(s), Ecosystems: s.Ecosystems}
+	}
+	return out
+}
+
+// verdicts ships scanners' verdicts as scan.verdict events: evidence for
+// the control plane (DESIGN §7.6).
+func verdicts(ship *shipper.Shipper, clk clock.Clock) func([]admission.ScanVerdict) {
+	if ship == nil {
+		return nil
+	}
+	ids := id.NewULID(clk)
+	return func(vs []admission.ScanVerdict) {
+		for _, v := range vs {
+			status := http.StatusOK
+			if v.Outcome != admission.ScanPass {
+				status = http.StatusForbidden
+			}
+			e := gen.UsageEvent{
+				Id: ids.New(), Type: shipper.TypeScanVerdict, At: clk.Now().UTC(), Ecosystem: v.Ecosystem, Kind: "artifact",
+				Purl: &v.Package, Version: &v.Version, Status: status, Cache: "miss", Bytes: v.Size, DurationMs: v.Took.Milliseconds(),
+				Scanner: &v.Scanner, Outcome: &v.Outcome,
+			}
+			if v.Filename != "" {
+				e.Filename = &v.Filename
+			}
+			if v.Reason != "" {
+				e.Reason = &v.Reason
+			}
+			if len(v.Findings) > 0 {
+				fs := make([]gen.ScanFinding, len(v.Findings))
+				for i, f := range v.Findings {
+					fs[i] = gen.ScanFinding{Severity: &f.Severity, Title: &f.Title, Description: &f.Description}
+				}
+				e.Findings = &fs
+			}
+			ship.Notice(e)
+		}
+	}
+}
+
 // closeAll closes listeners on a failure already being reported.
 func closeAll(ls []net.Listener) {
 	for _, l := range ls {
 		_ = l.Close()
 	}
+}
+
+// fetchBase is the engine's scanning.fetch_base_url: with scanners, the
+// engine's own address (the edge never serves /_internal); without, the
+// engine's default.
+func fetchBase(cfg edgeconfig.Config) string {
+	if len(cfg.Admission.Scanners) == 0 && cfg.Admission.FetchBaseURL == "" {
+		return ""
+	}
+	return cfg.FetchBase()
 }

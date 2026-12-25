@@ -12,6 +12,7 @@ import (
 	"github.com/michaelwinser/airlock/internal/cp/catalog"
 	"github.com/michaelwinser/airlock/internal/cp/identity"
 	"github.com/michaelwinser/airlock/internal/cp/ledger"
+	"github.com/michaelwinser/airlock/internal/cp/policy"
 	shared "github.com/michaelwinser/airlock/internal/shared/identity"
 )
 
@@ -25,6 +26,7 @@ const (
 	admissionNotice = "admission.notice"
 	buildMetadata   = "build.metadata" // M5, ADR-0016
 	buildDeclared   = "build.declared"
+	scanVerdict     = "scan.verdict" // M7, DESIGN §7.6
 )
 
 // IngestEvents implements gen.StrictServerInterface.
@@ -66,6 +68,7 @@ type sortedEvents struct {
 	notices  []catalog.Seen
 	metadata []metadataEvent
 	declared []ledger.DeclaredPart
+	verdicts []policy.ScanVerdict
 	rejected []ledger.Rejection
 }
 
@@ -86,6 +89,11 @@ func sortEvents(in []gen.UsageEvent, notices bool) sortedEvents {
 			}
 		case e.Type == buildDeclared:
 			out.declared = append(out.declared, declared(e))
+		case e.Type == scanVerdict:
+			var v policy.ScanVerdict
+			if v, err = verdict(e); err == nil {
+				out.verdicts = append(out.verdicts, v)
+			}
 		default:
 			var ev ledger.Event
 			if ev, err = event(e); err == nil {
@@ -120,6 +128,9 @@ func (s *server) ingestOthers(ctx context.Context, sorted sortedEvents, res *led
 		}
 		res.Accepted++
 	}
+	if err := s.recordVerdicts(ctx, sorted.verdicts, res); err != nil {
+		return err
+	}
 	if len(sorted.declared) > 0 {
 		d, err := s.ledger.Declare(ctx, sorted.declared)
 		if err != nil {
@@ -129,6 +140,23 @@ func (s *server) ingestOthers(ctx context.Context, sorted sortedEvents, res *led
 		res.Duplicates += d.Duplicates
 		res.Rejected = append(res.Rejected, d.Rejected...)
 	}
+	return nil
+}
+
+// recordVerdicts records scan verdicts as the sending edge's evidence.
+func (s *server) recordVerdicts(ctx context.Context, vs []policy.ScanVerdict, res *ledger.Result) error {
+	if len(vs) == 0 || s.scans == nil {
+		return nil
+	}
+	for i := range vs {
+		vs[i].EdgeID = principalOf(ctx).id
+	}
+	n, dup, err := s.scans.RecordScanVerdicts(ctx, vs)
+	if err != nil {
+		return err //nolint:wrapcheck // Mapped to a problem by classify.
+	}
+	res.Accepted += n
+	res.Duplicates += dup
 	return nil
 }
 
@@ -216,6 +244,45 @@ func notice(e gen.UsageEvent) (catalog.Seen, error) {
 		return catalog.Seen{}, fmt.Errorf("a field is longer than %d bytes", maxNoticeField)
 	}
 	return catalog.Seen{Ecosystem: e.Ecosystem, Package: pkg, Version: version, Filename: deref(e.Filename), At: e.At.UTC()}, nil
+}
+
+// verdict is a scan.verdict event: a scanner's verdict on an artifact
+// (DESIGN §7.6).
+func verdict(e gen.UsageEvent) (policy.ScanVerdict, error) {
+	n, err := notice(e)
+	if err != nil {
+		return policy.ScanVerdict{}, errors.New("a scan verdict needs at, the ecosystem, and the package URL and version of its ecosystem")
+	}
+	v := policy.ScanVerdict{ID: e.Id, PURL: n.Package + "@" + n.Version, Scanner: deref(e.Scanner), Outcome: deref(e.Outcome), Reason: deref(e.Reason), Filename: n.Filename, At: n.At}
+	switch {
+	case v.Scanner == "" || len(v.Scanner) > 40:
+		return policy.ScanVerdict{}, errors.New("a scan verdict needs the scanner's name (at most 40 bytes)")
+	case v.Outcome != policy.ScanPass && v.Outcome != policy.ScanFail && v.Outcome != policy.ScanError:
+		return policy.ScanVerdict{}, fmt.Errorf("outcome %q is not pass, fail or error", v.Outcome)
+	case len(v.Reason) > maxScanText || e.Findings != nil && len(*e.Findings) > maxScanFindings:
+		return policy.ScanVerdict{}, fmt.Errorf("a scan verdict's reason is at most %d bytes and its findings at most %d", maxScanText, maxScanFindings)
+	}
+	for _, f := range deref2(e.Findings) {
+		sf := policy.ScanFinding{Severity: deref(f.Severity), Title: deref(f.Title), Description: deref(f.Description)}
+		if len(sf.Severity) > maxScanText || len(sf.Title) > maxScanText || len(sf.Description) > maxScanText {
+			return policy.ScanVerdict{}, fmt.Errorf("a scan finding's fields are at most %d bytes", maxScanText)
+		}
+		v.Findings = append(v.Findings, sf)
+	}
+	return v, nil
+}
+
+// Bounds on a scan verdict's text, as edges keep them.
+const (
+	maxScanText     = 1000
+	maxScanFindings = 50
+)
+
+func deref2[T any](s *[]T) []T {
+	if s == nil {
+		return nil
+	}
+	return *s
 }
 
 // maxNoticeField is the ledger's limit on package URLs, versions and file

@@ -58,6 +58,8 @@ type Options struct {
 	// VEX records VEX statements; nil (vuln disabled) makes those
 	// endpoints say so.
 	VEX vuln.VEXService
+	// Scans records scanners' verdicts (scan.verdict events).
+	Scans policy.Scans
 	// DTrack is the Dependency-Track connector; nil when it is off.
 	DTrack connectors.DTrack
 	// DryRun evaluates a candidate policy; nil makes the endpoint say it
@@ -114,6 +116,7 @@ type server struct {
 	ingest    vuln.Ingester
 	vex       vuln.VEXService
 	dtrack    connectors.DTrack
+	scans     policy.Scans
 	dryRun    DryRunner
 	catalog   CatalogRecorder
 	sbom      sbom.Service
@@ -125,7 +128,7 @@ var _ gen.StrictServerInterface = (*server)(nil)
 // Handler returns the /v1 API, authenticated.
 func Handler(opts Options) http.Handler {
 	p := problems{log: opts.Log}
-	s := &server{version: opts.Version, db: opts.Database, identity: opts.Identity, ledger: opts.Ledger, policy: opts.Policy, log: opts.Log, retention: opts.Retention, jobs: opts.Jobs, vuln: opts.Vuln, reports: opts.Reports, ingest: opts.Ingest, vex: opts.VEX, dtrack: opts.DTrack, dryRun: opts.DryRun, catalog: opts.Catalog, sbom: opts.SBOM, clock: opts.Clock}
+	s := &server{version: opts.Version, db: opts.Database, identity: opts.Identity, ledger: opts.Ledger, policy: opts.Policy, log: opts.Log, retention: opts.Retention, jobs: opts.Jobs, vuln: opts.Vuln, reports: opts.Reports, ingest: opts.Ingest, vex: opts.VEX, dtrack: opts.DTrack, scans: opts.Scans, dryRun: opts.DryRun, catalog: opts.Catalog, sbom: opts.SBOM, clock: opts.Clock}
 	if s.clock == nil {
 		s.clock = clock.Real{}
 	}

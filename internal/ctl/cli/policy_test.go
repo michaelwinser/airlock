@@ -143,6 +143,10 @@ func TestWhy(t *testing.T) {
 		  "published_at":"2098-12-29T00:00:00Z","cooldown_lifted":"approved"}`,
 		"/v1/packages/pkg:npm%2Funknown@1.0.0/why": `{"purl":"pkg:npm/unknown@1.0.0","history":[],
 		  "cooldown":[{"rule":"org/cooldown","mode":"enforce","age":"72h0m0s"}]}`,
+		"/v1/packages/pkg:npm%2Fmal@1.0.0/why": `{"purl":"pkg:npm/mal@1.0.0","history":[],"cooldown":[],"scans":[
+		  {"id":"01JG2","purl":"pkg:npm/mal@1.0.0","scanner":"clamav","outcome":"fail","reason":"Eicar-Test-Signature FOUND",
+		   "findings":[{"severity":"critical","title":"Eicar-Test-Signature"}],"edge_id":"01E","at":"2026-12-24T12:00:01Z"},
+		  {"id":"01JG1","purl":"pkg:npm/mal@1.0.0","scanner":"other","outcome":"pass","reason":"","findings":[],"edge_id":"01E","at":"2026-12-24T12:00:00Z"}]}`,
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -169,6 +173,11 @@ func TestWhy(t *testing.T) {
 		"pkg:npm/old@1.0.0":     "Published 2026-01-01T00:00:00Z.\nOut of cooldown since 2026-01-04T00:00:00Z.\n",
 		"pkg:npm/ok@1.0.0":      "Cooldown is lifted: an approver approved this version.\n",
 		"pkg:npm/unknown@1.0.0": "The publish time is not known yet",
+		"pkg:npm/mal@1.0.0": "SCANS (newest first)\nAT                    SCANNER  OUTCOME  REASON\n" +
+			"2026-12-24T12:00:01Z  clamav   fail     Eicar-Test-Signature FOUND\n" +
+			"                                        - critical Eicar-Test-Signature\n" +
+			"2026-12-24T12:00:00Z  other    pass     -\n" +
+			"Its artifact is refused: the latest verdict of clamav refused it.",
 	} {
 		if got := airlockctl(t, vars, "why", purl); got.code != 0 || !strings.Contains(got.stdout, want) {
 			t.Errorf("why %s: exit %d, want %q in\n%s", purl, got.code, want, got.stdout)
