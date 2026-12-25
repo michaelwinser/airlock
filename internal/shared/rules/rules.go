@@ -77,7 +77,24 @@ type Facts struct {
 	Version    Version
 	Advisories []Advisory
 	Now        time.Time
+	// Scans is the latest verdict of each artifact scanner on the
+	// version, by scanner name, for scan rules; rules' when cannot see it.
+	// Admission leaves it empty: there, scanners run themselves.
+	Scans map[string]Scanned
 }
+
+// Scanned is a scanner's latest verdict on a version.
+type Scanned struct {
+	Outcome string // pass, fail or error
+	At      time.Time
+}
+
+// Scan outcomes.
+const (
+	ScanPass  = "pass"
+	ScanFail  = "fail"
+	ScanError = "error"
+)
 
 // costLimit bounds one evaluation. A rule over a few hundred advisories
 // stays far below it.
@@ -109,6 +126,20 @@ type Rule struct {
 	// such a rule with effect deny, so an edge from before M6, which does
 	// not know approvals, refuses what it matches (ARCH-FAIL-2).
 	Approval *Approval `json:"approval,omitempty"`
+	// Scan is set for a rule that requires a scan (DESIGN §7.6): a failing
+	// verdict from the scanner denies what it matches; a pass, or no
+	// verdict yet, leaves it as the other rules decide. Snapshots carry it
+	// as a require rule without an age, which edges before M7 ignore: the
+	// denials it makes reach them as decisions.
+	Scan *Scan `json:"scan,omitempty"`
+}
+
+// Scan is what a scan rule asks for.
+type Scan struct {
+	Scanner string `json:"scanner"`
+	// ValidFor is how long a passing verdict counts; zero for ever. A
+	// version whose pass is older is scanned again.
+	ValidFor Duration `json:"valid_for,omitempty"`
 }
 
 // Approval is what an approval rule asks for.
@@ -120,6 +151,9 @@ type Approval struct {
 
 // Requires reports whether the rule makes what it matches pending.
 func (r Rule) Requires() bool { return r.Approval != nil }
+
+// Scans reports whether the rule requires a scan.
+func (r Rule) Scans() bool { return r.Scan != nil }
 
 // Refuses reports whether the rule makes what it matches denied.
 func (r Rule) Refuses() bool { return r.Effect == EffectDeny && r.Approval == nil }

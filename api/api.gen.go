@@ -1500,6 +1500,15 @@ type Rejection struct {
 	Reason string `json:"reason"`
 }
 
+// Rescan defines model for Rescan.
+type Rescan struct {
+	RequestedAt time.Time `json:"requested_at"`
+
+	// Rule The scan rule that asks for it.
+	Rule    string `json:"rule"`
+	Scanner string `json:"scanner"`
+}
+
 // Retention How long each tier keeps data, in days; 0 means forever. Nothing is pruned before the archive ships (M9).
 type Retention struct {
 	ArchiveDays int64 `json:"archive_days"`
@@ -1519,8 +1528,11 @@ type Rule struct {
 	Effect   RuleEffect    `json:"effect"`
 
 	// Id The policy's name, /, and the rule's name.
-	Id     string       `json:"id"`
-	Mode   RuleMode     `json:"mode"`
+	Id   string   `json:"id"`
+	Mode RuleMode `json:"mode"`
+
+	// Scan For require (from M7): set when the rule requires a scan; the scanner's failing verdict denies what it matches.
+	Scan   *RuleScan    `json:"scan,omitempty"`
 	Stages []RuleStages `json:"stages"`
 
 	// When The CEL condition; empty is true.
@@ -1568,6 +1580,15 @@ type RuleMatchMode string
 
 // RuleMatchSatisfied Set when the match does not count: an approval of the version satisfies an approval rule, or a waiver covers the rule.
 type RuleMatchSatisfied string
+
+// RuleScan defines model for RuleScan.
+type RuleScan struct {
+	// Scanner The scanner, by its name in the edges' admission.scanners.
+	Scanner string `json:"scanner"`
+
+	// ValidFor How long a passing verdict counts, as a Go duration such as 720h0m0s; absent for ever.
+	ValidFor *string `json:"valid_for,omitempty"`
+}
 
 // ScanFinding What a scanner found, as the engine's scanner contract gives it.
 type ScanFinding struct {
@@ -1715,6 +1736,9 @@ type UsageEvent struct {
 
 	// Parts build.declared: how many parts the file has.
 	Parts *int `json:"parts,omitempty"`
+
+	// Path From M7, for usage.artifact: the path the edge served the artifact at, when it served it whole (status 200), without the query. The control plane asks edges to fetch it from there to have it scanned again (DESIGN §7.6).
+	Path *string `json:"path,omitempty"`
 
 	// PipelineUrl build.metadata: the CI run's page.
 	PipelineUrl *string `json:"pipeline_url,omitempty"`
@@ -1942,6 +1966,9 @@ type Why struct {
 
 	// Purl The versioned package URL asked about.
 	Purl string `json:"purl"`
+
+	// Rescans Scans the version's scan rules ask edges for: it has no verdict from the scanner, its verdict was an error, or its pass is older than the rule's valid_for (from M7).
+	Rescans *[]Rescan `json:"rescans,omitempty"`
 
 	// Scans Scanners' verdicts on the version's artifact, newest first, at most 100 (from M7).
 	Scans *[]ScanVerdict `json:"scans,omitempty"`

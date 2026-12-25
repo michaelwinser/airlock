@@ -127,7 +127,7 @@ func Run(ctx context.Context, opts Options) error {
 	kinds = append(kinds, releases...)
 	policies := policystore.New(pool, opts.Clock, idents, ids, signingKey)
 	decider = decide.New(decide.Options{
-		Store: policies, Catalog: catalog, Advisories: vulns.advisories(), Queue: queue, Clock: opts.Clock, Log: opts.Log,
+		Store: policies, Catalog: catalog, Advisories: vulns.advisories(), Queue: queue, DB: pool, Clock: opts.Clock, Log: opts.Log,
 	})
 	policies.OnChange(func(ctx context.Context, tx pgx.Tx) error { return decider.All(ctx, tx, decide.CausePolicy) })
 	policies.OnRedecide(decider.Versions)

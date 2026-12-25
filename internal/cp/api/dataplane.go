@@ -212,9 +212,12 @@ func event(e gen.UsageEvent) (ledger.Event, error) {
 	if e.Type != usageArtifact {
 		return ledger.Event{}, fmt.Errorf("type %q is not supported", e.Type)
 	}
+	if len(deref(e.Path)) > maxPath {
+		return ledger.Event{}, fmt.Errorf("path is longer than %d bytes", maxPath)
+	}
 	ev := ledger.Event{
 		ID: e.Id, At: e.At, Identity: deref(e.Identity), Ecosystem: e.Ecosystem, Kind: e.Kind,
-		Package: deref(e.Purl), Version: deref(e.Version), Filename: deref(e.Filename),
+		Package: deref(e.Purl), Version: deref(e.Version), Filename: deref(e.Filename), Path: deref(e.Path),
 		Status: e.Status, Cache: e.Cache, Bytes: e.Bytes, DurationMS: e.DurationMs,
 		UserAgent: deref(e.UserAgent), RequestID: deref(e.RequestId),
 	}
@@ -227,6 +230,9 @@ func event(e gen.UsageEvent) (ledger.Event, error) {
 	}
 	return ev, nil
 }
+
+// maxPath bounds an event's path.
+const maxPath = 2048
 
 // notice is an admission.notice: a version the engine fetched for the
 // first time, for the catalog, which decides it (DESIGN §7.4). It is not

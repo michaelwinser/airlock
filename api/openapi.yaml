@@ -1042,6 +1042,15 @@ components:
         approval:
           $ref: "#/components/schemas/RuleApproval"
           description: "For require: set when the rule requires approval; a version it matches is pending until approved."
+        scan:
+          $ref: "#/components/schemas/RuleScan"
+          description: "For require (from M7): set when the rule requires a scan; the scanner's failing verdict denies what it matches."
+    RuleScan:
+      type: object
+      required: [scanner]
+      properties:
+        scanner: { type: string, description: "The scanner, by its name in the edges' admission.scanners." }
+        valid_for: { type: string, description: "How long a passing verdict counts, as a Go duration such as 720h0m0s; absent for ever." }
     RuleApproval:
       type: object
       properties:
@@ -1085,6 +1094,17 @@ components:
           type: array
           description: Scanners' verdicts on the version's artifact, newest first, at most 100 (from M7).
           items: { $ref: "#/components/schemas/ScanVerdict" }
+        rescans:
+          type: array
+          description: "Scans the version's scan rules ask edges for: it has no verdict from the scanner, its verdict was an error, or its pass is older than the rule's valid_for (from M7)."
+          items: { $ref: "#/components/schemas/Rescan" }
+    Rescan:
+      type: object
+      required: [scanner, rule, requested_at]
+      properties:
+        scanner: { type: string }
+        rule: { type: string, description: The scan rule that asks for it. }
+        requested_at: { type: string, format: date-time }
     ScanVerdict:
       type: object
       description: One scanner's verdict on a version's artifact, as an edge's admission had it scanned (DESIGN §7.6).
@@ -1720,6 +1740,10 @@ components:
         purl: { type: string, description: "Versionless package URL; absent if not classified." }
         version: { type: string }
         filename: { type: string }
+        path:
+          type: string
+          maxLength: 2048
+          description: "From M7, for usage.artifact: the path the edge served the artifact at, when it served it whole (status 200), without the query. The control plane asks edges to fetch it from there to have it scanned again (DESIGN §7.6)."
         status: { type: integer, description: "The HTTP status the client got." }
         cache: { type: string, description: "hit, miss or unknown: whether the engine fetched upstream." }
         bytes: { type: integer, format: int64 }

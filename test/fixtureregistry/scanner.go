@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -21,13 +22,39 @@ const eicar = `X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H
 // fetches the artifact from the request's fetch_url, and it answers an
 // error if it cannot. It refuses an artifact whose package name contains
 // "-mal-", or whose bytes contain the EICAR test signature, as
-// Fixture.Malware; it allows everything else.
+// Fixture.Malware; it allows everything else. Like a scanner whose
+// signatures were updated, it also refuses the packages named in POST
+// /scan/flag?name=<package name>, from then on.
+//
+// It counts the scans it answered; GET /scan/count?name= says how many of
+// a package.
 type Scanner struct {
 	// HTTP fetches artifacts; nil means a client with a 20s timeout.
 	HTTP *http.Client
+
+	mu      sync.Mutex
+	flagged map[string]bool
+	scans   map[string]int
 }
 
 func (s *Scanner) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	switch {
+	case r.URL.Path == "/scan/flag" && r.Method == http.MethodPost:
+		s.mu.Lock()
+		if s.flagged == nil {
+			s.flagged = map[string]bool{}
+		}
+		s.flagged[r.URL.Query().Get("name")] = true
+		s.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+		return
+	case r.URL.Path == "/scan/count":
+		s.mu.Lock()
+		n := s.scans[r.URL.Query().Get("name")]
+		s.mu.Unlock()
+		writeJSON(w, map[string]int{"scans": n})
+		return
+	}
 	if r.Method != http.MethodPost {
 		http.Error(w, "POST a scan request", http.StatusMethodNotAllowed)
 		return
@@ -47,8 +74,15 @@ func (s *Scanner) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cannot fetch the artifact: "+err.Error(), http.StatusBadGateway)
 		return
 	}
+	s.mu.Lock()
+	if s.scans == nil {
+		s.scans = map[string]int{}
+	}
+	s.scans[req.Name]++
+	flagged := s.flagged[req.Name]
+	s.mu.Unlock()
 	answer := map[string]any{"allowed": true}
-	if strings.Contains(req.Name, "-mal-") || bytes.Contains(body, []byte(eicar)) {
+	if flagged || strings.Contains(req.Name, "-mal-") || bytes.Contains(body, []byte(eicar)) {
 		answer = map[string]any{
 			"allowed": false, "reason": "Fixture.Malware FOUND",
 			"findings": []map[string]string{{"severity": "critical", "title": "Fixture.Malware", "description": "the fixture scanner's test signature, in " + req.PURL}},

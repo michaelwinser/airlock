@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -168,6 +169,10 @@ func rule(policy string, i int, yr yamlRule) (rules.Rule, []error) {
 			bad("require is only for effect: require")
 		}
 	case rules.EffectRequire:
+		if sc, ok := yr.Require["scan"]; ok {
+			r.Scan, errs = scanRequirement(sc, len(yr.Require), label, errs)
+			break
+		}
 		r.Age, r.Approval, errs = require(yr.Require, label, errs)
 	default:
 		bad("effect is %q; want deny or require", r.Effect)
@@ -209,12 +214,10 @@ func require(req map[string]any, label string, errs []error) (rules.Duration, *r
 	for _, k := range keys {
 		switch k {
 		case "age", "approval":
-		case "scan":
-			bad("require.scan comes with scanner integration in M7 (ADR-0017)")
 		case "provenance":
 			bad("require.provenance comes with first-party packages in M8")
 		default:
-			bad("require.%s is not a requirement; want age or approval", k)
+			bad("require.%s is not a requirement; want age, approval or scan", k)
 		}
 	}
 	_, hasAge := req["age"]
@@ -245,6 +248,46 @@ func require(req map[string]any, label string, errs []error) (rules.Duration, *r
 		bad("require.age is %s; want more than 0 and at most 365d", s)
 	}
 	return rules.Duration(v), nil, errs
+}
+
+// scanRequirement reads require.scan: {scanner: <name>, valid_for:
+// <duration>}, alone in its require block (n keys).
+func scanRequirement(v any, n int, label string, errs []error) (*rules.Scan, []error) {
+	bad := func(format string, args ...any) {
+		errs = append(errs, fmt.Errorf("rule %s: "+format, append([]any{label}, args...)...))
+	}
+	if n > 1 {
+		bad("require has scan and another requirement; put each in its own rule")
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		bad("require.scan: want {scanner: <name>, valid_for: <duration>}")
+		return nil, errs
+	}
+	sc := &rules.Scan{}
+	for _, k := range slices.Sorted(maps.Keys(m)) {
+		switch k {
+		case "scanner":
+			name, ok := m[k].(string)
+			if !ok || !ValidName(name) {
+				bad("require.scan.scanner: name a scanner of the edges' admission.scanners (lower-case letters, digits and dashes)")
+			}
+			sc.Scanner = name
+		case "valid_for":
+			d, ok := m[k].(string)
+			v, err := rules.ParseDuration(d)
+			if !ok || err != nil || v < time.Minute || v > 365*24*time.Hour {
+				bad("require.scan.valid_for: want a duration from 1m to 365d, such as 30d")
+			}
+			sc.ValidFor = rules.Duration(v)
+		default:
+			bad("require.scan.%s: want scanner and valid_for", k)
+		}
+	}
+	if sc.Scanner == "" && !slices.Contains(slices.Collect(maps.Keys(m)), "scanner") {
+		bad("require.scan needs scanner")
+	}
+	return sc, errs
 }
 
 // approval reads require.approval: {} or {group: <name>}.

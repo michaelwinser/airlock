@@ -58,7 +58,11 @@ func TestParseDocumentRefuses(t *testing.T) {
 		head + "    - {name: a, effect: allow}\n":                                                  {"rule a: effect"},
 		head + "    - {name: a, effect: deny, stage: build}\n":                                     {"stage \"build\""},
 		head + "    - {name: a, effect: deny, when: 'pkg.nme == \"x\"'}\n":                         {"p/a", "nme"},
-		head + "    - {name: a, effect: require, require: {scan: {analyzer: x}}}\n":                {"M7"},
+		head + "    - {name: a, effect: require, require: {scan: {analyzer: x}}}\n":                {"require.scan.analyzer", "needs scanner"},
+		head + "    - {name: a, effect: require, require: {scan: {scanner: Clam}}}\n":              {"require.scan.scanner"},
+		head + "    - {name: a, effect: require, require: {scan: {scanner: c, valid_for: 30s}}}\n": {"valid_for"},
+		head + "    - {name: a, effect: require, require: {scan: {scanner: c}, age: 3d}}\n":        {"own rule"},
+		head + "    - {name: a, effect: require, require: {scan: clamav}}\n":                       {"require.scan: want"},
 		head + "    - {name: a, effect: require, require: {provenance: {}}}\n":                     {"M8"},
 		head + "    - {name: a, effect: require, require: {age: 3d, approval: {}}}\n":              {"own rule"},
 		head + "    - {name: a, effect: require, require: {approval: {group: Bad_G}}}\n":           {"group"},
@@ -101,6 +105,22 @@ func TestApprovalRule(t *testing.T) {
 		t.Errorf("rule 0 = %+v", r)
 	}
 	if r := doc.Rules[1]; !r.Requires() || r.Approval.Group != "" || r.Mode != rules.ModeMonitor {
+		t.Errorf("rule 1 = %+v", r)
+	}
+}
+
+func TestScanRule(t *testing.T) {
+	src := "apiVersion: airlock/v1\nkind: Policy\nspec:\n  rules:\n" +
+		"    - {name: scanned, effect: require, require: {scan: {scanner: clamav, valid_for: 30d}}, mode: enforce}\n" +
+		"    - {name: forever, effect: require, require: {scan: {scanner: sandbox}}}\n"
+	doc, err := ParseDocument("p", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := doc.Rules[0]; !r.Scans() || r.Requires() || r.Refuses() || r.Age != 0 || *r.Scan != (rules.Scan{Scanner: "clamav", ValidFor: rules.Duration(30 * 24 * time.Hour)}) {
+		t.Errorf("rule 0 = %+v", r)
+	}
+	if r := doc.Rules[1]; !r.Scans() || r.Scan.ValidFor != 0 || r.Mode != rules.ModeMonitor {
 		t.Errorf("rule 1 = %+v", r)
 	}
 }

@@ -11,6 +11,23 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const endScanRequests = `-- name: EndScanRequests :exec
+DELETE FROM policy.scan_requests
+WHERE version_id = ANY($1::bigint[]) AND NOT ((version_id::text || ' ' || scanner) = ANY($2::text[]))
+`
+
+type EndScanRequestsParams struct {
+	VersionIds []int64
+	Keep       []string
+}
+
+// Ends the requests of versions that no longer need them; keep names the
+// ones still needed as version_id, space, scanner.
+func (q *Queries) EndScanRequests(ctx context.Context, arg EndScanRequestsParams) error {
+	_, err := q.db.Exec(ctx, endScanRequests, arg.VersionIds, arg.Keep)
+	return err
+}
+
 const insertScanVerdict = `-- name: InsertScanVerdict :execrows
 INSERT INTO policy.scan_verdicts (id, purl, scanner, outcome, reason, findings, filename, edge_id, at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
@@ -45,6 +62,149 @@ func (q *Queries) InsertScanVerdict(ctx context.Context, arg InsertScanVerdictPa
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const latestScans = `-- name: LatestScans :many
+SELECT DISTINCT ON (purl, scanner) purl, scanner, outcome, at FROM policy.scan_verdicts
+WHERE purl = ANY($1::text[])
+ORDER BY purl, scanner, at DESC, id DESC
+`
+
+type LatestScansRow struct {
+	Purl    string
+	Scanner string
+	Outcome string
+	At      pgtype.Timestamptz
+}
+
+// Each scanner's latest verdict on each version.
+func (q *Queries) LatestScans(ctx context.Context, purls []string) ([]LatestScansRow, error) {
+	rows, err := q.db.Query(ctx, latestScans, purls)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LatestScansRow
+	for rows.Next() {
+		var i LatestScansRow
+		if err := rows.Scan(
+			&i.Purl,
+			&i.Scanner,
+			&i.Outcome,
+			&i.At,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const putScanRequest = `-- name: PutScanRequest :exec
+INSERT INTO policy.scan_requests (version_id, purl, scanner, rule, filename, path, requested_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (version_id, scanner) DO UPDATE SET rule = EXCLUDED.rule, filename = EXCLUDED.filename, path = EXCLUDED.path
+    WHERE (policy.scan_requests.rule, policy.scan_requests.filename, policy.scan_requests.path)
+          IS DISTINCT FROM (EXCLUDED.rule, EXCLUDED.filename, EXCLUDED.path)
+`
+
+type PutScanRequestParams struct {
+	VersionID   int64
+	Purl        string
+	Scanner     string
+	Rule        string
+	Filename    string
+	Path        string
+	RequestedAt pgtype.Timestamptz
+}
+
+// A request keeps the time it was first made.
+func (q *Queries) PutScanRequest(ctx context.Context, arg PutScanRequestParams) error {
+	_, err := q.db.Exec(ctx, putScanRequest,
+		arg.VersionID,
+		arg.Purl,
+		arg.Scanner,
+		arg.Rule,
+		arg.Filename,
+		arg.Path,
+		arg.RequestedAt,
+	)
+	return err
+}
+
+const scanRequests = `-- name: ScanRequests :many
+SELECT purl, scanner, filename, path, requested_at FROM policy.scan_requests
+WHERE path <> ''
+ORDER BY requested_at, purl, scanner
+LIMIT $1
+`
+
+type ScanRequestsRow struct {
+	Purl        string
+	Scanner     string
+	Filename    string
+	Path        string
+	RequestedAt pgtype.Timestamptz
+}
+
+// What the snapshot asks edges to scan: requests with a path, oldest first.
+func (q *Queries) ScanRequests(ctx context.Context, maxRequests int32) ([]ScanRequestsRow, error) {
+	rows, err := q.db.Query(ctx, scanRequests, maxRequests)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ScanRequestsRow
+	for rows.Next() {
+		var i ScanRequestsRow
+		if err := rows.Scan(
+			&i.Purl,
+			&i.Scanner,
+			&i.Filename,
+			&i.Path,
+			&i.RequestedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const scanRequestsOf = `-- name: ScanRequestsOf :many
+SELECT scanner, rule, requested_at FROM policy.scan_requests WHERE purl = $1 ORDER BY scanner
+`
+
+type ScanRequestsOfRow struct {
+	Scanner     string
+	Rule        string
+	RequestedAt pgtype.Timestamptz
+}
+
+func (q *Queries) ScanRequestsOf(ctx context.Context, purl string) ([]ScanRequestsOfRow, error) {
+	rows, err := q.db.Query(ctx, scanRequestsOf, purl)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ScanRequestsOfRow
+	for rows.Next() {
+		var i ScanRequestsOfRow
+		if err := rows.Scan(&i.Scanner, &i.Rule, &i.RequestedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const scanVerdictsOf = `-- name: ScanVerdictsOf :many

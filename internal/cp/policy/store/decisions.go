@@ -67,6 +67,9 @@ func (s *Store) recordOnce(ctx context.Context, verdicts []policy.Verdict, ids [
 		if err != nil {
 			return err
 		}
+		if err := putRescans(ctx, q, verdicts, now); err != nil {
+			return err
+		}
 		opened, err := s.openApprovals(ctx, q, verdicts, now)
 		if err != nil {
 			return err

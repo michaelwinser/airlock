@@ -95,6 +95,12 @@ func (h *handler) scan(ctx context.Context, raw []byte, req Request, pkg, versio
 }
 
 func (h *handler) scanOne(ctx context.Context, s Scanner, raw []byte) ScanVerdict {
+	return callScanner(ctx, h.opts.HTTP, s, raw)
+}
+
+// callScanner sends a scanner one request of the engine's contract and
+// reads its verdict.
+func callScanner(ctx context.Context, client *http.Client, s Scanner, raw []byte) ScanVerdict {
 	ctx, cancel := context.WithTimeout(ctx, s.Timeout)
 	defer cancel()
 	failed := func(why string) ScanVerdict { return ScanVerdict{Outcome: ScanError, Reason: why} }
@@ -106,7 +112,7 @@ func (h *handler) scanOne(ctx context.Context, s Scanner, raw []byte) ScanVerdic
 	if s.Token != "" {
 		r.Header.Set("Authorization", "Bearer "+s.Token)
 	}
-	resp, err := h.opts.HTTP.Do(r)
+	resp, err := client.Do(r)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			return failed(fmt.Sprintf("no answer within %s", s.Timeout))

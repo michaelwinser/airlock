@@ -62,6 +62,25 @@ type Snapshot struct {
 	// before M6 ignores them, and goes on refusing (ARCH-FAIL-2).
 	Exemptions []Exemption `json:"exemptions,omitempty"`
 	Advisories *PartRef    `json:"advisories,omitempty"` // the advisory index (AdvisoryIndex), fetched separately
+	// Scans, from M7, are the rescans scan rules ask for: an edge holding
+	// an artifact has it scanned and ships the verdict (DESIGN §7.6). An
+	// edge from before M7 ignores them; the requirement's denials reach it
+	// as decisions.
+	Scans *Scans `json:"scans,omitempty"`
+}
+
+// Scans are what the control plane asks edges to scan.
+type Scans struct {
+	Requested []ScanRequest `json:"requested"` // oldest first
+}
+
+// ScanRequest asks for a version's artifact to be scanned by a scanner.
+type ScanRequest struct {
+	PURL     string    `json:"purl"` // versioned
+	Scanner  string    `json:"scanner"`
+	Filename string    `json:"filename"`
+	Path     string    `json:"path"`  // where edges serve it, below their base URL
+	Since    time.Time `json:"since"` // when it was first asked for
 }
 
 // Policy is the compiled policy in force: every policy document's rules,

@@ -68,7 +68,11 @@ also gives `published_at` (from release data) and `cooldown_until`, when
 the version leaves cooldown, or `cooldown_lifted` (`approved` or `waived`).
 From M7, `scans` lists artifact scanners' verdicts on the version
 (`pass`, `fail`, `error`; reason and findings), newest first, as edges
-shipped them (`scan.verdict` events, DESIGN §7.6).
+shipped them (`scan.verdict` events, DESIGN §7.6), and `rescans` the scans
+the version's scan rules ask edges for (`scanner`, `rule`, `requested_at`).
+A rule's `scan` (`scanner`, `valid_for`) is set for a scan rule (`require:
+{scan: …}`). From M7 a `usage.artifact` event carries `path`, where the edge
+served an artifact whole, so edges can fetch it to have it scanned again.
 
 **Approvals** (DESIGN §7.5). A version an enforce approval rule matches
 is `pending`, and gets one approval request (`apr_…`): `GET /v1/approvals`

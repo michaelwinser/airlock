@@ -44,3 +44,17 @@ type Scans interface {
 	// ScanVerdicts are a version's verdicts, newest first (at most 100).
 	ScanVerdicts(ctx context.Context, purl string) ([]ScanVerdict, error)
 }
+
+// Rescan is a scan a version's scan rule asks edges for: of its artifact
+// Filename, served at Path (empty while no edge has served it whole, and
+// then no edge is asked).
+type Rescan struct {
+	Scanner     string
+	Rule        string
+	Filename    string
+	Path        string
+	RequestedAt time.Time // when it was first asked for; set when read
+}
+
+// MaxRescans is how many rescans one snapshot asks for, oldest first.
+const MaxRescans = 1000

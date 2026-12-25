@@ -45,7 +45,9 @@ func run(listen, baseURL string, logger *slog.Logger) error {
 	mux.Handle("/osv/", osv)
 	mux.Handle("/webhooks/", &fixtureregistry.Webhooks{})
 	mux.Handle("/dtrack/", &fixtureregistry.DTrack{})
-	mux.Handle("/scan", &fixtureregistry.Scanner{})
+	scanner := &fixtureregistry.Scanner{}
+	mux.Handle("/scan", scanner)
+	mux.Handle("/scan/", scanner)
 	mux.Handle("/_fixture/publish", srv.PublishHandler(time.Now))
 	mux.Handle("/", srv)
 	httpSrv := &http.Server{

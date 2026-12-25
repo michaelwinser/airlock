@@ -22,6 +22,7 @@ import (
 	"errors"
 	"log/slog"
 	"math"
+	"net/http"
 	"sync"
 	"time"
 
@@ -323,5 +324,12 @@ func event(rec gateway.Record, cache string) gen.UsageEvent {
 	if !rec.Anonymous && rec.Project != "" {
 		e.Identity = opt(identity.Identity{Project: rec.Project, Build: rec.Build}.String())
 	}
+	if rec.Kind == classify.KindArtifact && rec.Status == http.StatusOK && rec.Filename != "" && len(rec.Path) < maxPath {
+		e.Path = opt(rec.Path) // Where a rescan fetches it from (DESIGN §7.6).
+	}
 	return e
 }
+
+// maxPath is the longest path events carry; the request log cuts longer
+// ones, which then no longer name the artifact.
+const maxPath = 2048

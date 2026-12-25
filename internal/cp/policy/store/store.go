@@ -196,6 +196,9 @@ func (s *Store) compilePolicy(ctx context.Context, q *query.Queries, content *sn
 	if content.Exemptions, err = s.exemptions(ctx, q); err != nil {
 		return fmt.Errorf("compile snapshot: %w", err)
 	}
+	if content.Scans, err = scanRequests(ctx, q); err != nil {
+		return fmt.Errorf("compile snapshot: %w", err)
+	}
 	part, err := q.LatestPart(ctx, partAdvisories)
 	switch {
 	case err == nil:

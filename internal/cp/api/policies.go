@@ -104,6 +104,13 @@ func policyOut(p policy.Policy) gen.Policy {
 				g.Approval.Group = &r.Approval.Group
 			}
 		}
+		if r.Scan != nil {
+			g.Scan = &gen.RuleScan{Scanner: r.Scan.Scanner}
+			if r.Scan.ValidFor > 0 {
+				v := time.Duration(r.Scan.ValidFor).String()
+				g.Scan.ValidFor = &v
+			}
+		}
 		out.Rules = append(out.Rules, g)
 	}
 	return out
@@ -211,6 +218,13 @@ func whyOut(w policy.Why) gen.Why {
 			scans[i] = scanOut(v)
 		}
 		out.Scans = &scans
+	}
+	if len(w.Rescans) > 0 {
+		rs := make([]gen.Rescan, len(w.Rescans))
+		for i, r := range w.Rescans {
+			rs[i] = gen.Rescan{Scanner: r.Scanner, Rule: r.Rule, RequestedAt: r.RequestedAt}
+		}
+		out.Rescans = &rs
 	}
 	return out
 }
