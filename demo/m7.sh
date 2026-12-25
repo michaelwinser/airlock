@@ -70,7 +70,7 @@ fixture() {
 }
 # webhook TYPE TEXT: the fixture receiver got a TYPE webhook mentioning TEXT.
 webhook() {
-  make -s webhooks | awk '{ gsub(/\{"event":/, "\n{\"event\":"); print }' | grep "^{\"event\":\"$1\"" | grep -q -- "$2"
+  make -s webhooks | awk '{ gsub(/\{"event":/, "\n{\"event\":"); print }' | grep "^{\"event\":\"$1\"" | grep -- "$2" >/dev/null
 }
 
 banner "Airlock M7: third-party integrations"
@@ -93,7 +93,7 @@ in_ledger() { ctl build show "$PROJECT~$BUILD" | grep -q "$PKG"; }
 wait_until 30 in_ledger || true
 show bin/airlockctl ci end --url "$EDGE" --ca-file "$CA" --project "$PROJECT" --build "$BUILD" --branch main
 say "The control plane uploads the build's CycloneDX SBOM to the Dependency-Track project of the same name, version main (dtrack.upload_delay later: 2s here, 1m by default):"
-uploaded() { fixture /dtrack/_fixture/uploads | grep -q "\"project\":\"$PROJECT\",\"version\":\"main\".*pkg:npm/$PKG@1.0.0"; }
+uploaded() { fixture /dtrack/_fixture/uploads | grep "\"project\":\"$PROJECT\",\"version\":\"main\".*pkg:npm/$PKG@1.0.0" >/dev/null; }
 wait_until 60 uploaded || true
 check "Dependency-Track has $PROJECT version main, with pkg:npm/$PKG@1.0.0 in its SBOM (${waited}s)" uploaded
 
@@ -153,7 +153,7 @@ show ctl why "pkg:npm/$PKG@1.0.0"
 why_pkg=$(ctl why "pkg:npm/$PKG@1.0.0")
 check "why: denied, with the rescan's fail on top of the first fetch's pass, caused by a scan verdict" \
   bash -c 'grep -q "DENIED" <<<"$1" && grep -q "(scan verdict)" <<<"$1" && grep -A2 "^AT " <<<"$1" | grep -q "fixture-scanner  fail"' _ "$why_pkg"
-rescanned() { "${compose[@]}" logs edge 2>/dev/null | grep '"msg":"rescanned"' | grep -q "pkg:npm/$PKG@1.0.0"; }
+rescanned() { "${compose[@]}" logs edge 2>/dev/null | grep '"msg":"rescanned"' | grep "pkg:npm/$PKG@1.0.0" >/dev/null; }
 check "the edge's log shows the rescan" rescanned
 
 summary "M7"

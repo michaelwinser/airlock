@@ -3,6 +3,9 @@
 # Written for the bash 3.2 that ships with macOS: no associative arrays.
 
 set -euo pipefail
+# With pipefail, `cmd | grep -q` fails when grep stops reading before cmd
+# has written everything (SIGPIPE), which happens once the output is larger
+# than a pipe holds. Where the output can be large, use `grep … >/dev/null`.
 
 if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
   B=$'\e[1m' D=$'\e[2m' G=$'\e[32m' R=$'\e[31m' C=$'\e[36m' Y=$'\e[33m' X=$'\e[0m'

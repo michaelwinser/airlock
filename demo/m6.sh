@@ -71,7 +71,7 @@ release() {
 }
 # webhook TYPE TEXT: the fixture receiver got a TYPE webhook mentioning TEXT.
 webhook() {
-  make -s webhooks | awk '{ gsub(/\{"event":/, "\n{\"event\":"); print }' | grep "^{\"event\":\"$1\"" | grep -q -- "$2"
+  make -s webhooks | awk '{ gsub(/\{"event":/, "\n{\"event\":"); print }' | grep "^{\"event\":\"$1\"" | grep -- "$2" >/dev/null
 }
 
 banner "Airlock M6: approvals and waivers"

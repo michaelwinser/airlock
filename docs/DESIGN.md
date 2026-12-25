@@ -243,6 +243,8 @@ Observed client behaviour, including what each client sends on artifact download
 
 ## 6. Key flows
 
+*As built, the request path (gateway, metadata, cached and first fetches, admission, what each client is told) is described end to end in [request-lifecycle.md](request-lifecycle.md).*
+
 ### 6.1 Artifact fetch, cache hit (the hot path)
 
 ```
@@ -271,7 +273,7 @@ The added cost is identity parsing (plus a hash lookup or signature check in sta
      - Otherwise: **allow** provisionally and emit an `AdmissionNotice`. The control plane records a durable decision.
 3. The engine commits or deletes the staged bytes according to the combined verdict.
 
-Third-party scanner verdicts are not directly visible to Airlock through the engine. To record them as evidence (FR-7.3), Airlock can act as a **fan-out proxy**: the edge's admission endpoint calls the configured scanners itself and returns the combined verdict. This is a mode toggle. The default is engine-native fan-out, with monitor findings scraped from the engine log.
+Third-party scanner verdicts are not directly visible to Airlock through the engine. To record them as evidence (FR-7.3), Airlock can act as a **fan-out proxy**: the edge's admission endpoint calls the configured scanners itself and returns the combined verdict. This is a mode toggle. The default is engine-native fan-out, with monitor findings scraped from the engine log. *As built (M7): there is no toggle; admission calls the scanners listed in `admission.scanners` itself, after its own checks allow (§7.6).*
 
 **Limitations to note:**
 
