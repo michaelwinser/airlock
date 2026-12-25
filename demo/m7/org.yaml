@@ -1,0 +1,14 @@
+# The demo's policy: airlock-fixture-hello must pass the fixture scanner,
+# and a pass counts for one minute, so the demo sees it scanned again
+# (in production, something like 30d).
+apiVersion: airlock/v1
+kind: Policy
+metadata:
+  name: org
+spec:
+  rules:
+    - name: scanned
+      when: 'pkg.name == "airlock-fixture-hello"'
+      effect: require
+      require: { scan: { scanner: fixture-scanner, valid_for: 1m } }
+      mode: enforce

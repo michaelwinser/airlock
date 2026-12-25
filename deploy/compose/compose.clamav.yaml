@@ -1,0 +1,41 @@
+# Overlay: ClamAV as the edge's artifact scanner (ADR-0018). `make up
+# CLAMAV=1` applies it after the others. clamd (ClamAV, GPL-2.0) runs in
+# its own container and downloads ClamAV's signatures when it starts, which
+# takes a few minutes the first time; airlock-clamav speaks the engine's
+# scanner contract and talks to clamd over its socket protocol. The edge's
+# configuration names only this scanner (edge.clamav.yaml).
+services:
+  clamd:
+    image: clamav/clamav-debian:1.4 # multi-arch (amd64, arm64)
+    volumes:
+      - clamdb:/var/lib/clamav
+    healthcheck:
+      test: ["CMD", "clamdcheck.sh"]
+      interval: 10s
+      timeout: 5s
+      start_period: 10m
+      retries: 30
+
+  clamav-adapter:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/airlock-clamav.Dockerfile
+    environment:
+      AIRLOCK_CLAMAV_CLAMD: tcp://clamd:3310
+    depends_on:
+      clamd:
+        condition: service_healthy
+
+  engine-config:
+    volumes:
+      - ./edge.clamav.yaml:/etc/airlock/edge.yaml:ro
+
+  edge:
+    volumes:
+      - ./edge.clamav.yaml:/etc/airlock/edge.yaml:ro
+    depends_on:
+      clamav-adapter:
+        condition: service_healthy
+
+volumes:
+  clamdb:

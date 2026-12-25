@@ -4,7 +4,7 @@ SHELL      := /bin/bash
 GO         ?= go
 BIN        := $(CURDIR)/bin
 MODULE     := github.com/michaelwinser/airlock
-BINARIES   := airlock-cp airlock-edge airlockctl
+BINARIES   := airlock-cp airlock-edge airlockctl airlock-clamav
 VERSION    ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT     ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 LDFLAGS    := -s -w -X $(MODULE)/internal/shared/buildinfo.Version=$(VERSION) \
@@ -28,9 +28,10 @@ export POSTGRES_IMAGE
 # Stack upstream mode: fixtures (test/fixtureregistry; CI default) or public.
 UPSTREAM ?= fixtures
 COMPOSE  := docker compose -f deploy/compose/compose.yaml \
-            $(if $(filter fixtures,$(UPSTREAM)),-f deploy/compose/compose.fixtures.yaml)
+            $(if $(filter fixtures,$(UPSTREAM)),-f deploy/compose/compose.fixtures.yaml) \
+            $(if $(CLAMAV),-f deploy/compose/compose.clamav.yaml)
 # Stopping always names every file, so switching UPSTREAM leaves no orphans.
-COMPOSE_ALL := docker compose -f deploy/compose/compose.yaml -f deploy/compose/compose.fixtures.yaml
+COMPOSE_ALL := docker compose -f deploy/compose/compose.yaml -f deploy/compose/compose.fixtures.yaml -f deploy/compose/compose.clamav.yaml
 
 # CODE-DEP-3: licences Airlock may depend on.
 ALLOWED_LICENSES := MIT,BSD-2-Clause,BSD-3-Clause,Apache-2.0,ISC,MPL-2.0
@@ -131,7 +132,7 @@ $(BIN)/oapi-codegen:
 $(BIN)/sqlc:
 	GOBIN=$(BIN) $(GO) install github.com/sqlc-dev/sqlc/cmd/sqlc@$(SQLC_VERSION)
 
-up: certs ctl-linux ## Start the dev stack (UPSTREAM=fixtures|public) and wait until healthy
+up: certs ctl-linux ## Start the dev stack (UPSTREAM=fixtures|public; CLAMAV=1 adds ClamAV as the scanner) and wait until healthy
 	$(COMPOSE) up -d --build --wait
 
 certs: ## Create the dev stack's TLS CA and certificate if missing or near expiry

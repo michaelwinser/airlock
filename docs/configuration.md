@@ -174,6 +174,33 @@ take:
 | `--ca-file` | `AIRLOCK_CA_FILE` | An extra CA certificate to trust, such as `deploy/compose/.certs/ca.crt`. |
 | `-o`, `--output` | | `text` (default) or `json`, which is the API's JSON unmodified. |
 
+## airlock-clamav
+
+The reference artifact scanner (ADR-0018): add it to an edge's
+`admission.scanners` (`url: http://<host>:8080/scan`). It fetches each
+artifact from the request's `fetch_url` and streams it to `clamd`
+(`INSTREAM`); a signature refuses the artifact with the signature's name,
+and anything that stops a scan (the fetch, clamd, the size limit) answers
+HTTP 502, which Airlock records as an error and refuses (fail closed).
+`GET /healthz` asks clamd for `PONG`. It reads the environment only:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `AIRLOCK_CLAMAV_LISTEN` | `:8080` | Where it serves `/scan` and `/healthz`. |
+| `AIRLOCK_CLAMAV_CLAMD` | `tcp://127.0.0.1:3310` | clamd: `tcp://host:port` or `unix:///path/to/clamd.sock`. |
+| `AIRLOCK_CLAMAV_TOKEN_FILE` | none | A file holding the bearer token scan requests must carry; set the scanner's `token` on the edge to match. |
+| `AIRLOCK_CLAMAV_MAX_BYTES` | `104857600` (100 MiB) | The largest artifact it scans; a larger one is an error, so it is refused. Set clamd's `StreamMaxLength` at least as high. |
+| `AIRLOCK_CLAMAV_TIMEOUT` | `20s` | One scan, fetch included. Keep it under the edge's scanner timeout. |
+
+To try it against a clamd with only Airlock's test signature (which finds
+the EICAR test file, as `Airlock.Test.EICAR.UNOFFICIAL`):
+
+```
+mkdir -m 777 /tmp/clamdb && cp test/clamav/airlock-test.ndb /tmp/clamdb/
+docker run -d --name clamd -e CLAMAV_NO_FRESHCLAMD=true -p 127.0.0.1:3310:3310 -v /tmp/clamdb:/var/lib/clamav clamav/clamav-debian:1.4
+CLAMD_ADDRESS=127.0.0.1:3310 go test -tags clamav -run TestRealClamd ./internal/clamav/
+```
+
 ## Development stack
 
 `deploy/compose/` reads these from the environment when you run `make up`:
@@ -181,6 +208,7 @@ take:
 | Variable | Default | Meaning |
 |---|---|---|
 | `UPSTREAM` | `fixtures` | `fixtures` (test/fixtureregistry) or `public` (the real registries). A make variable. |
+| `CLAMAV` | empty | `CLAMAV=1` adds clamd and airlock-clamav (`compose.clamav.yaml`), and makes ClamAV the edge's only scanner (`edge.clamav.yaml`, in place of the fixture scanner). clamd downloads ClamAV's signatures when it first starts, which takes minutes. A make variable. |
 | `AIRLOCK_PORT` | `8443` | The edge, on host loopback: `https://localhost:$AIRLOCK_PORT`. |
 | `AIRLOCK_ADMIN_PORT` | `9090` | The edge's admin listener, on host loopback. |
 | `AIRLOCK_ENGINE_PORT` | `8080` | The engine, on host loopback, for its counters and UI. Development only: it bypasses the edge. |
