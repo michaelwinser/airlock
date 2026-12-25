@@ -253,6 +253,8 @@ Sizes are relative: S ≈ 1 week, M ≈ 2–3 weeks, L ≈ 4+ weeks. They assume
 
 ## M8: First-party packages via Forgejo (M)
 
+**On hold (2026-12-25).** The pinned engine routes first-party npm to Forgejo, but not PyPI, Cargo, Go or RubyGems (spike findings in issue #78). The owner will discuss the engine routes (U5) with its maintainer before M8 goes ahead; M9a comes first.
+
 **Goal:** first-party packages are served and governed like any other package (G7).
 
 **Scope**
@@ -275,6 +277,8 @@ Sizes are relative: S ≈ 1 week, M ≈ 2–3 weeks, L ≈ 4+ weeks. They assume
 ---
 
 ## M9: Dashboards, exports and web UI (M→L)
+
+**Split (ADR-0019):** **M9a** is exports, the ledger archive, the report catalogue and `airlockctl top`, with the archive round trip and the export exit criterion. **M9b** is the web UI with SSO and RBAC, with the page and UI-approval exit criteria. Each is accepted with its own demo. Exports and the archive are stored through `gocloud.dev/blob` with the engine's `storage.url` forms, and archives are Parquet.
 
 **Goal:** the control plane's analysis and visibility surface (G8).
 
