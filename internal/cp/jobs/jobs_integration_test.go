@@ -192,6 +192,32 @@ func TestExpiredLeaseRunsAgain(t *testing.T) {
 	}
 }
 
+// TestShutdownReleasesClaim: a job stopped by its worker shutting down is
+// claimed again at once, not after its lease, and the stop is not a failure.
+func TestShutdownReleasesClaim(t *testing.T) {
+	h := newHarness(t)
+	ctx, stop := context.WithCancel(t.Context())
+	stopping := jobs.Kind{Name: "long", Timeout: 30 * time.Minute, MaxAttempts: 3, Backoff: time.Hour, Handle: func(ctx context.Context, _ jobs.Job) error {
+		stop()
+		<-ctx.Done()
+		return ctx.Err()
+	}}
+	h.enqueue(t, jobs.Spec{Kind: "long", Key: "only"})
+	ran, err := h.runner(t, stopping).RunOnce(ctx)
+	if err != nil || !ran {
+		t.Fatalf("first run: %v %v", ran, err)
+	}
+	if !runOnce(t, h.runner(t, h.kind("long", nil))) {
+		t.Fatal("the job stopped by shutdown was not claimed again before its lease ran out")
+	}
+	if len(h.runs) != 1 || h.runs[0].Attempt != 2 {
+		t.Errorf("runs %+v", h.runs)
+	}
+	if c := counts(t, h)["long"]; c.Queued != 0 || c.Dead != 0 {
+		t.Errorf("counts %+v", c)
+	}
+}
+
 func TestScheduleEnqueuesOncePerInterval(t *testing.T) {
 	h := newHarness(t)
 	k := h.kind("tick", nil)

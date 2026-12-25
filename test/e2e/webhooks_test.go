@@ -33,12 +33,13 @@ func TestDecisionChangedSigned(t *testing.T) {
 	publishNPM(t, name, "1.0.0")
 	waitOK(t, "/npm/"+name+"/-/"+name+"-1.0.0.tgz", time.Now())
 	c := cpClient(t)
-	// Its publish time too: recording it decides the version again (cause
-	// release data), which must not race the policy below.
-	waitFor(t, "the version's first decision, and its publish time", func() bool {
+	// Its publish time too, and the decision that recording it queues
+	// (cause release data, in the same transaction): run after the policy
+	// below, that would be the decision that changed.
+	waitFor(t, "the version's first decision, its publish time, and no decision queued", func() bool {
 		r, err := c.GetPackageWhyWithResponse(t.Context(), purl)
 		return err == nil && r.JSON200 != nil && r.JSON200.Decision != nil && r.JSON200.Decision.State == gen.DecisionStateAllowed &&
-			r.JSON200.PublishedAt != nil
+			r.JSON200.PublishedAt != nil && !decisionsQueued(t)
 	})
 	policyName := fmt.Sprintf("e2e-dch-%d", ns)
 	applyPolicy(t, policyName, `  rules:
@@ -83,4 +84,20 @@ func TestDecisionChangedSigned(t *testing.T) {
 	if signed == 0 {
 		t.Error("no webhook was signed")
 	}
+}
+
+// decisionsQueued reports whether a job deciding versions is queued or
+// running.
+func decisionsQueued(t *testing.T) bool {
+	t.Helper()
+	r, err := cpClient(t).GetStatusWithResponse(t.Context())
+	if err != nil || r.JSON200 == nil {
+		return true
+	}
+	for _, j := range deref(r.JSON200.Jobs) {
+		if j.Kind == "policy.decide" && j.Queued > 0 {
+			return true
+		}
+	}
+	return false
 }

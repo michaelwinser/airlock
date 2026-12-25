@@ -41,9 +41,11 @@ type Kind struct {
 }
 
 const (
-	leaseGrace  = time.Minute
-	maxBackoff  = time.Hour
-	scheduleKey = "schedule"
+	leaseGrace = time.Minute
+	// releaseTimeout bounds releasing a claim on shutdown.
+	releaseTimeout = 5 * time.Second
+	maxBackoff     = time.Hour
+	scheduleKey    = "schedule"
 )
 
 // RunnerOptions are a Runner's dependencies.
@@ -144,10 +146,23 @@ func (r *Runner) RunOnce(ctx context.Context) (ran bool, err error) {
 	j := Job{ID: postgres.ULID(row.ID), Kind: row.Kind, Key: row.Key.String, Payload: row.Payload, Attempt: int(row.Attempts)}
 	k := r.kinds[j.Kind]
 	herr := r.handle(ctx, k, j)
-	if ctx.Err() != nil { // Shutting down: the lease expires and the job runs again.
-		return true, nil //nolint:nilerr // Not the job's failure.
+	if herr != nil && ctx.Err() != nil {
+		// Shutting down stopped the job: not its failure. Release the claim
+		// so that another worker (or this one, restarted) runs it now,
+		// rather than after the lease, which is as long as the longest
+		// kind's timeout.
+		return true, r.release(context.WithoutCancel(ctx), j, row)
 	}
 	return true, r.finish(context.WithoutCancel(ctx), k, j, row, herr)
+}
+
+func (r *Runner) release(ctx context.Context, j Job, row query.ClaimRow) error {
+	ctx, cancel := context.WithTimeout(ctx, releaseTimeout)
+	defer cancel()
+	if _, err := query.New(r.opts.Pool).Release(ctx, query.ReleaseParams{JobID: row.ID, Attempt: row.Attempts, Now: ts(r.opts.Clock.Now().UTC())}); err != nil {
+		return fmt.Errorf("release job %s on shutdown: %w", j.ID, err)
+	}
+	return nil
 }
 
 // lease is the longest claim any kind needs. Claims are per poll, not per

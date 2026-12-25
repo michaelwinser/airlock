@@ -5,6 +5,8 @@
 //
 // Delivery is at least once. A worker that dies mid-job loses its lease
 // and another claims the job again, so every handler must be idempotent.
+// A worker that shuts down mid-job releases its claim, so the job runs
+// again at once rather than after the lease.
 // A job kind declares its timeout, attempts and backoff; a job out of
 // attempts is kept as dead and counted in `airlockctl status`.
 //
