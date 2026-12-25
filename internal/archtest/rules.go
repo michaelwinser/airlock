@@ -43,6 +43,8 @@ var prefixRules = []prefixRule{
 	{"ARCH-LAYOUT-2", "cmd/airlock-edge", []string{"internal/cp", "internal/ctl"}},
 	{"ARCH-LAYOUT-2", "cmd/airlock-cp", []string{"internal/edge", "internal/ctl"}},
 	{"ARCH-LAYOUT-3", "cmd/airlockctl", []string{"internal/cp", "internal/edge"}},
+	{"ARCH-LAYOUT-2", "internal/clamav", []string{"internal/cp", "internal/edge", "internal/ctl"}},
+	{"ARCH-LAYOUT-2", "cmd/airlock-clamav", []string{"internal/cp", "internal/edge", "internal/ctl"}},
 	{"ARCH-ENG-2", "", []string{"github.com/git-pkgs/proxy"}},
 }
 

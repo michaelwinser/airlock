@@ -53,3 +53,24 @@ jobs:
         env:
           DTRACK_URL: http://localhost:8080
           DTRACK_ADMIN_PASSWORD: airlock-nightly-0
+
+  clamav-nightly:
+    name: ClamAV 1.4
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      # clamd with only Airlock's test signature (ADR-0018: an offline
+      # database, no download), which finds the EICAR test file.
+      - name: Start clamd
+        run: |
+          mkdir -m 777 "$RUNNER_TEMP/clamdb" && cp test/clamav/airlock-test.ndb "$RUNNER_TEMP/clamdb/"
+          docker run -d --name clamd -e CLAMAV_NO_FRESHCLAMD=true -e CLAMAV_NO_MILTERD=true \
+            -p 127.0.0.1:3310:3310 -v "$RUNNER_TEMP/clamdb:/var/lib/clamav" clamav/clamav-debian:1.4
+          for i in $(seq 60); do docker exec clamd clamdcheck.sh >/dev/null 2>&1 && exit 0; sleep 2; done
+          docker logs clamd; exit 1
+      - run: go test -tags clamav -count=1 -run TestRealClamd -v ./internal/clamav/
+        env:
+          CLAMD_ADDRESS: 127.0.0.1:3310
