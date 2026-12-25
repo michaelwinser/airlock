@@ -183,6 +183,8 @@ A Cobra CLI. Every command is a thin call to the API, rendering with `--output=t
 
 Server-rendered Go `html/template` plus htmx, embedded in `airlock-cp` with `//go:embed`. There is no JS build chain, which keeps the codebase all Go and agent-friendly. It is read-only first, then approvals and waivers.
 
+**Planned for M9b (ADR-0020):** served under `/ui/` and built as an API client (ARCH-PLANE-5): each page is rendered from `/v1` calls made in-process as the signed-in user. People sign in with local accounts (users file, bcrypt) and get session tokens; OIDC comes later as another way to get the same session. No JavaScript until a page needs htmx.
+
 ---
 
 ## 5. Identity and attribution
@@ -815,6 +817,7 @@ Full records are in [docs/adr/](adr/README.md). ADR-N here is `docs/adr/000N-*.m
 | ADR-17 | No Airlock time evaluator: approvals and waivers lift the engine's cooldown for what they cover; `scan` moves to M7; release data comes from a swappable source, registries by default and ecosyste.ms opt-in (ADR-0017). | A control-plane time evaluator; age from Airlock's first sighting; ecosyste.ms by default. | One notion of age, the engine's; no third party learns what is used unless the operator chooses it. |
 | ADR-18 | M7 integrations: Dependency-Track faked in PR CI and real nightly; ClamAV as the reference scanner (`airlock-clamav`); webhooks signed per Standard Webhooks; VEX affects policy only where a rule asks (ADR-0018). | Real Dependency-Track in PR CI; Trivy; a custom signature header; an org setting that drops not-affected advisories. | PR CI stays offline and fast; malware is what admission scanning is for; receivers get standard verifiers; nothing relaxes enforcement on its own. |
 | ADR-19 | Split M9 (M9a data, M9b UI and SSO); store exports and archives through `gocloud.dev/blob`, configured like the engine's `storage.url`; archive as Parquet with `parquet-go` (ADR-0019). | S3 only; filesystem only; compressed JSONL archives. | One storage configuration for operators; no new service in development; columnar archives for external query. |
+| ADR-20 | M9b: local accounts and roles, sessions in PostgreSQL, the web UI as an in-process API client; OIDC later (ADR-0020). | OIDC now; one shared password; signed-cookie sessions. | Progress without provider setup; attributed approvals; revocable sessions. |
 
 ---
 
