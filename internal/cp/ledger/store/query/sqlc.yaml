@@ -3,8 +3,8 @@
 version: "2"
 sql:
   - engine: postgresql
-    queries: [ledger.sql]
-    schema: [../../../../../migrations/0005_ledger.sql, ../../../../../migrations/0006_ledger_networks.sql, ../../../../../migrations/0017_ledger_declared.sql] # Only this module's migrations (ARCH-MOD-3).
+    queries: [ledger.sql, archive.sql]
+    schema: [../../../../../migrations/0005_ledger.sql, ../../../../../migrations/0006_ledger_networks.sql, ../../../../../migrations/0017_ledger_declared.sql, ../../../../../migrations/0031_ledger_archive_segments.sql] # Only this module's migrations (ARCH-MOD-3).
     gen:
       go:
         package: query

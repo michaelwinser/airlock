@@ -21,9 +21,9 @@ const (
 	maxAgentUA = 512  // user agents are truncated, not refused
 )
 
-// validate splits events into rows to record and rejections, counting
+// validate splits events, refusing those older than oldest, into rows to record and rejections, counting
 // repeated IDs within the batch as duplicates.
-func validate(events []ledger.Event, now time.Time) ([]row, ledger.Result) {
+func validate(events []ledger.Event, now time.Time, oldest time.Duration) ([]row, ledger.Result) {
 	var res ledger.Result
 	rows := make([]row, 0, len(events))
 	seen := make(map[string]bool, len(events))
@@ -37,7 +37,7 @@ func validate(events []ledger.Event, now time.Time) ([]row, ledger.Result) {
 			res.Rejected = append(res.Rejected, ledger.Rejection{ID: e.ID, Reason: "id is not a ULID"})
 			continue
 		}
-		if reason := check(e, now); reason != "" {
+		if reason := check(e, now, oldest); reason != "" {
 			res.Rejected = append(res.Rejected, ledger.Rejection{ID: e.ID, Reason: reason})
 			continue
 		}
@@ -52,12 +52,12 @@ func validate(events []ledger.Event, now time.Time) ([]row, ledger.Result) {
 }
 
 // check returns why an event is invalid, or "".
-func check(e ledger.Event, now time.Time) string {
+func check(e ledger.Event, now time.Time, oldest time.Duration) string {
 	switch {
 	case e.At.IsZero():
 		return "at is missing"
-	case e.At.Before(now.Add(-maxAge)):
-		return fmt.Sprintf("at %s is more than %s old", e.At.Format(time.RFC3339), maxAge)
+	case e.At.Before(now.Add(-oldest)):
+		return fmt.Sprintf("at %s is older than the hot ledger keeps (%s)", e.At.Format(time.RFC3339), oldest)
 	case e.At.After(now.Add(maxSkew)):
 		return fmt.Sprintf("at %s is in the future; check the edge's clock", e.At.Format(time.RFC3339))
 	case e.Ecosystem == "" || len(e.Ecosystem) > 32:

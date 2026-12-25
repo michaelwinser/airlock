@@ -28,6 +28,7 @@ import (
 
 // Store implements ledger.Service.
 type Store struct {
+	hot      time.Duration
 	pool     *pgxpool.Pool
 	clk      clock.Clock
 	identity identity.Service
@@ -43,6 +44,19 @@ var _ ledger.Service = (*Store)(nil)
 // packages in cat.
 func New(pool *pgxpool.Pool, clk clock.Clock, ids identity.Service, cat catalog.Service) *Store {
 	return &Store{pool: pool, clk: clk, identity: ids, catalog: cat, partitions: map[time.Time]bool{}}
+}
+
+// SetHot sets ledger.hot, before ingest starts. Events older than it are
+// refused, so the archive sweep never drops a month that can still get
+// events. Zero keeps the default window (90 days).
+func (s *Store) SetHot(d time.Duration) { s.hot = d }
+
+// oldest is how old an event may be.
+func (s *Store) oldest() time.Duration {
+	if s.hot > 0 && s.hot < maxAge {
+		return s.hot
+	}
+	return maxAge
 }
 
 // row is a valid event with the IDs it resolves to.
@@ -64,7 +78,7 @@ func (s *Store) Ingest(ctx context.Context, edgeID string, events []ledger.Event
 		return ledger.Result{}, fmt.Errorf("edge id: %w", err)
 	}
 	now := s.clk.Now().UTC()
-	rows, res := validate(events, now)
+	rows, res := validate(events, now, s.oldest())
 	if len(rows) == 0 {
 		return res, nil
 	}

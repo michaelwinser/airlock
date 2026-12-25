@@ -113,7 +113,7 @@ On `admin_listen`, labels from closed sets only (ARCH-OBS-2):
 | `database.url` | none (required) | PostgreSQL URL, such as `postgres://airlock:…@db:5432/airlock`. It holds a password: set it with `AIRLOCK_DATABASE_URL`, not in the file. Never logged. |
 | `database.max_conns` | `0` (pgx's default: the larger of 4 and the CPU count) | Connection pool size, at most 1000. |
 | `snapshot.signing_key_file` | none (required) | ed25519 private key (PEM, PKCS #8) that signs the snapshots edges pull. Create one with `openssl genpkey -algorithm ed25519 -out snapshot-signing.key` and give edges its public half (`openssl pkey -in snapshot-signing.key -pubout -out snapshot-signing.pub`). Keep it secret: anyone holding it can tell edges what to do. The dev stack's is in `deploy/compose/.certs/`, made by `make certs`. |
-| `ledger.hot` | `0` (forever) | How long raw usage events stay in PostgreSQL, such as `90d`. |
+| `ledger.hot` | `0` (forever) | How long raw usage events stay in PostgreSQL, such as `90d`: 0, or at least `30d`. Set, the archive sweep moves each month that ended longer ago than this to storage as Parquet and drops it from PostgreSQL (docs/archive.md), and events older than it are refused. Needs `storage.url`. |
 | `ledger.archive` | `0` (forever) | How long archived raw events are kept. |
 | `ledger.daily` | `0` (forever) | How long daily rollups are kept. |
 | `ledger.builds` | `0` (forever) | How long build manifests are kept. |
@@ -140,10 +140,10 @@ On `admin_listen`, labels from closed sets only (ARCH-OBS-2):
 | `storage.link_ttl` | `15m` | How long a download link is valid, 1m to 24h. For S3 a link is a presigned URL; for a directory it is a link below `/downloads/` on the control plane's address, signed with the snapshot signing key, which serves the file without any other credential. |
 | `auth.admin_token` | none (required) | Bearer token with every permission, at least 32 characters. Until roles and per-user tokens arrive it is the only API credential. Set it with `AIRLOCK_AUTH_ADMIN_TOKEN`. Never logged. |
 
-The `ledger.*` settings are recorded and shown by `airlockctl status`, but
-nothing is pruned until the archive ships (M9, DESIGN §9.1). Until then
-every tier keeps everything, whatever they say. Durations take `s`, `m`,
-`h` or `d`.
+The `ledger.*` settings are shown by `airlockctl status`. Of them only
+`ledger.hot` acts so far (M9a): it moves raw events out of PostgreSQL to
+the archive, deleting nothing. The other tiers keep everything, whatever
+they say. Durations take `s`, `m`, `h` or `d`.
 
 The first sync of each ecosystem downloads OSV's whole export for it;
 later syncs read only what changed. With the five day-one ecosystems

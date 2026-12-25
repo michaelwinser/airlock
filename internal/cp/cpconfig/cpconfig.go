@@ -177,9 +177,9 @@ type Snapshot struct {
 }
 
 // Ledger is how long each ledger tier keeps data (DESIGN §9.1). Zero
-// means forever. In M2 every tier defaults to forever and nothing is
-// pruned: ROADMAP M2 keeps everything in hot storage until the archive
-// ships (M9), which moves data out of hot storage rather than deleting it.
+// means forever, the default for every tier. From M9a a nonzero Hot has
+// the archive sweep move older months to storage (internal/cp/ledger/
+// archive); the other tiers are recorded but not yet pruned.
 type Ledger struct {
 	Hot     config.Duration `yaml:"hot"`     // raw usage_events
 	Archive config.Duration `yaml:"archive"` // archived raw events
@@ -187,6 +187,25 @@ type Ledger struct {
 	Builds  config.Duration `yaml:"builds"`  // build_manifests
 	Summary config.Duration `yaml:"summary"` // usage_summary
 }
+
+func (l Ledger) validate(storage Storage) []error {
+	var errs []error
+	for name, d := range l.tiers() {
+		if d < 0 {
+			errs = append(errs, fmt.Errorf("ledger.%s is negative (0 means forever)", name))
+		}
+	}
+	if hot := time.Duration(l.Hot); hot > 0 && hot < minHot {
+		errs = append(errs, fmt.Errorf("ledger.hot %s is too short: at least 30d, so events edges spooled through an outage are still taken (0 keeps everything)", hot))
+	}
+	if l.Hot > 0 && !storage.Enabled() {
+		errs = append(errs, errors.New("ledger.hot needs storage.url: the archive sweep moves months older than ledger.hot there before dropping them"))
+	}
+	return errs
+}
+
+// minHot is the shortest ledger.hot.
+const minHot = 30 * 24 * time.Hour
 
 // tiers names each retention setting, for validation and reports.
 func (l Ledger) tiers() map[string]config.Duration {
@@ -307,11 +326,7 @@ func (c Config) Validate() error {
 	if c.Snapshot.SigningKeyFile == "" {
 		bad("snapshot.signing_key_file is required (generate one with: openssl genpkey -algorithm ed25519 -out snapshot-signing.key)")
 	}
-	for name, d := range c.Ledger.tiers() {
-		if d < 0 {
-			bad("ledger.%s is negative (0 means forever)", name)
-		}
-	}
+	errs = append(errs, c.Ledger.validate(c.Storage)...)
 	if c.Jobs.Workers < 1 || c.Jobs.Workers > 64 {
 		bad("jobs.workers %d is out of range (1 to 64)", c.Jobs.Workers)
 	}

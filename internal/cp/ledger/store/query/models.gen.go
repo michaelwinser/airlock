@@ -21,6 +21,16 @@ type LedgerAnomaly struct {
 	DetectedAt pgtype.Timestamptz
 }
 
+type LedgerArchiveSegment struct {
+	Period     pgtype.Date
+	Key        string
+	Rows       int64
+	Bytes      int64
+	Sha256     string
+	IdsSha256  string
+	ArchivedAt pgtype.Timestamptz
+}
+
 type LedgerBuildManifest struct {
 	BuildID    pgtype.UUID
 	ProjectID  pgtype.UUID
