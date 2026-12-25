@@ -21,8 +21,10 @@ const KindExport = "reports.export"
 
 // Datasets.
 const (
-	DatasetUsage  = "usage"  // one row per project and version it used
-	DatasetEvents = "events" // one row per fetch in the hot ledger
+	DatasetUsage     = "usage"     // one row per project and version it used
+	DatasetEvents    = "events"    // one row per fetch in the hot ledger
+	DatasetDecisions = "decisions" // one row per decided version
+	DatasetFindings  = "findings"  // one row per finding, any source or state
 )
 
 // Formats.

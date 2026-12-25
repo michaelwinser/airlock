@@ -295,8 +295,14 @@ succeed. Unknown fields are ignored on this endpoint only.
 `POST /v1/exports` (`airlockctl export create`) starts an export of a
 dataset, `usage` (one row per project and version it used, as
 `/v1/projects/{project}/usage` lists them) or `events` (every fetch still
-in the hot ledger; `since` and `until` bound it), as `csv` (the default)
-or `jsonl`, optionally for one `project`. It answers 202 with the export,
+in the hot ledger; `since` and `until` bound it), `decisions` (one row
+per decided version: state, the state with monitor rules enforced, the
+rules that matched) or `findings` (one row per finding, any source, open
+or resolved, as stored: VEX statements are not applied, so it can list
+findings `/v1/findings` hides), as `csv` (the default) or `jsonl`,
+optionally for one `project` (for decisions and findings, the versions
+it used). In CSV a list is joined with `;`; in JSON lines it is an array,
+and a missing value is `null`. It answers 202 with the export,
 `queued`; a background job writes it to storage (`storage.url`,
 docs/configuration.md). Without storage the endpoints answer
 `bad-request`. `GET /v1/exports/{id}` (`airlockctl export show`) gives its

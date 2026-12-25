@@ -4,6 +4,14 @@
 // rest of the control plane sees (ARCH-MOD-1); vuln/osv reads OSV's
 // public data, vuln/store keeps advisories in PostgreSQL and vuln/ingest
 // runs the sync.
+//
+// Published views (ARCH-MOD-4; migration 0034), a stable contract for
+// the reports module, whose columns are only ever added:
+//   - vuln.pv_findings: every finding as stored, any source and state,
+//     with its advisory's aliases, severity, cvss_score and summary (id,
+//     group_id, advisory_id, aliases, severity, cvss_score, summary,
+//     version_id, package_purl, version, source, state, first_seen_at,
+//     resolved_at, resolved_reason). VEX statements are not applied.
 package vuln
 
 import (

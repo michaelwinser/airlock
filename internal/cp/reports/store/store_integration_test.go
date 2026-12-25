@@ -206,6 +206,62 @@ func TestExportEvents(t *testing.T) {
 	}
 }
 
+// seedPolicy decides both versions (left-pad denied by two rules, one in
+// monitor mode; six allowed with matches stored as JSON null) and records
+// findings: two on left-pad (one resolved, one external), one on six.
+func (h *harness) seedPolicy(t *testing.T) {
+	t.Helper()
+	h.exec(t, `INSERT INTO policy.decisions (id, version_id, purl, state, shadow_state, matches, created_at, updated_at)
+		SELECT gen_random_uuid(), id, package_purl || '@' || version,
+		       CASE WHEN version = '1.3.0' THEN 'denied' ELSE 'allowed' END, CASE WHEN version = '1.3.0' THEN 'denied' ELSE 'allowed' END,
+		       CASE WHEN version = '1.3.0' THEN '[{"rule":"no-critical","mode":"enforce"},{"rule":"age","mode":"monitor"},{"rule":"age","mode":"monitor"}]'::jsonb ELSE 'null'::jsonb END,
+		       $1, $1
+		FROM catalog.versions`, t0)
+	h.exec(t, `INSERT INTO vuln.advisories (id, modified, summary, severity, cvss_score, aliases, doc, ingested_at, updated_at) VALUES
+		('GHSA-1', $1, 'Prototype pollution, "quoted"', 'critical', 9.8, '{CVE-2026-1}', '{}', $1, $1),
+		('GHSA-2', $1, 'Old bug', 'low', NULL, '{}', '{}', $1, $1)`, t0)
+	h.exec(t, `INSERT INTO vuln.findings (id, advisory_id, version_id, package_purl, version, source, state, first_seen_at, resolved_at, resolved_reason, updated_at)
+		SELECT gen_random_uuid(), a, v.id, v.package_purl, v.version, src, st, $1, CASE WHEN st = 'resolved' THEN $1::timestamptz END, CASE WHEN st = 'resolved' THEN 'withdrawn' END, $1
+		FROM catalog.versions v, (VALUES ('GHSA-1', 'osv', 'open', '1.3.0'), ('GHSA-2', 'osv', 'resolved', '1.3.0'), ('GHSA-1', 'dtrack', 'open', '1.3.0'), ('GHSA-2', 'osv', 'open', '1.16.0')) x(a, src, st, ver)
+		WHERE v.version = x.ver`, t0)
+}
+
+func TestExportDecisionsAndFindings(t *testing.T) {
+	h := newHarness(t, true)
+	h.seed(t)
+	h.seedPolicy(t)
+	e := h.run(t, reports.ExportRequest{Dataset: reports.DatasetDecisions})
+	body := string(h.read(t, e.Files[0]))
+	if e.Files[0].Rows != 2 || !regexp.MustCompile(`(?m)^d_[0-9A-Z]{26},pkg:npm/left-pad,npm,1\.3\.0,denied,denied,age;no-critical,2026-12-25T12:00:00Z$`).MatchString(body) ||
+		!strings.Contains(body, ",pkg:pypi/six,pypi,1.16.0,allowed,allowed,,") {
+		t.Errorf("decisions csv:\n%s", body)
+	}
+	// team/b used only six.
+	e = h.run(t, reports.ExportRequest{Dataset: reports.DatasetFindings, Format: reports.FormatJSONL, Project: "team/b"})
+	lines := strings.Split(strings.TrimSpace(string(h.read(t, e.Files[0]))), "\n")
+	var row map[string]any
+	if e.Files[0].Rows != 1 || json.Unmarshal([]byte(lines[0]), &row) != nil || row["advisory"] != "GHSA-2" || row["cvss"] != nil || row["resolved_at"] != nil {
+		t.Errorf("team/b findings: %q", lines)
+	}
+	e = h.run(t, reports.ExportRequest{Dataset: reports.DatasetFindings})
+	recs, err := csv.NewReader(strings.NewReader(string(h.read(t, e.Files[0])))).ReadAll()
+	if err != nil || e.Files[0].Rows != 4 || len(recs) != 5 {
+		t.Fatalf("findings: %d rows, %v %q", e.Files[0].Rows, err, recs)
+	}
+	var critical, resolved int
+	for _, r := range recs[1:] {
+		if r[1] == "GHSA-1" && r[2] == "CVE-2026-1" && r[3] == "critical" && r[4] == "9.8" && r[12] == `Prototype pollution, "quoted"` {
+			critical++
+		}
+		if r[8] == "resolved" && r[10] == "2026-12-25T12:00:00Z" && r[11] == "withdrawn" {
+			resolved++
+		}
+	}
+	if critical != 2 || resolved != 1 {
+		t.Errorf("findings csv: %d critical (osv and dtrack), %d resolved:\n%q", critical, resolved, recs)
+	}
+}
+
 // TestExportPages: a dataset larger than one page is exported whole.
 func TestExportPages(t *testing.T) {
 	h := newHarness(t, true)
@@ -260,7 +316,7 @@ func TestPublishedViews(t *testing.T) {
 	if len(tables) == 0 {
 		t.Fatal("no declarations")
 	}
-	col := regexp.MustCompile(`^\s*(\w+)\s+(\w+)`)
+	col := regexp.MustCompile(`^\s*(\w+)\s+(\w+(?:\[\])?)`)
 	for _, tb := range tables {
 		var want []string
 		for _, line := range strings.Split(strings.TrimSpace(tb[3]), "\n") {
@@ -283,7 +339,7 @@ func viewColumns(ctx context.Context, t *testing.T, pool *pgxpool.Pool, schema, 
 		t.Fatal(err)
 	}
 	defer rows.Close()
-	names := map[string]string{"int4": "integer", "int8": "bigint"}
+	names := map[string]string{"int4": "integer", "int8": "bigint", "float4": "real", "_text": "text[]"}
 	var out []string
 	for rows.Next() {
 		var name, typ string

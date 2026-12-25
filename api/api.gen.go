@@ -331,14 +331,20 @@ func (e ExportState) Valid() bool {
 
 // Defines values for ExportCreateDataset.
 const (
-	ExportCreateDatasetEvents ExportCreateDataset = "events"
-	ExportCreateDatasetUsage  ExportCreateDataset = "usage"
+	ExportCreateDatasetDecisions ExportCreateDataset = "decisions"
+	ExportCreateDatasetEvents    ExportCreateDataset = "events"
+	ExportCreateDatasetFindings  ExportCreateDataset = "findings"
+	ExportCreateDatasetUsage     ExportCreateDataset = "usage"
 )
 
 // Valid indicates whether the value is a known member of the ExportCreateDataset enum.
 func (e ExportCreateDataset) Valid() bool {
 	switch e {
+	case ExportCreateDatasetDecisions:
+		return true
 	case ExportCreateDatasetEvents:
+		return true
+	case ExportCreateDatasetFindings:
 		return true
 	case ExportCreateDatasetUsage:
 		return true
@@ -1405,7 +1411,7 @@ type ExportState string
 
 // ExportCreate defines model for ExportCreate.
 type ExportCreate struct {
-	// Dataset usage: one row per project and version it used (first and last seen, builds). events: one row per fetch in the hot ledger.
+	// Dataset usage: one row per project and version it used (first and last seen, builds). events: one row per fetch in the hot ledger. decisions: one row per decided version (state, the state with monitor rules enforced, the rules that matched). findings: one row per finding, any source, open or resolved, as stored (VEX statements are not applied). With project, decisions and findings are limited to the versions the project used.
 	Dataset ExportCreateDataset `json:"dataset"`
 	Format  *ExportCreateFormat `json:"format,omitempty"`
 
@@ -1419,7 +1425,7 @@ type ExportCreate struct {
 	Until *time.Time `json:"until,omitempty"`
 }
 
-// ExportCreateDataset usage: one row per project and version it used (first and last seen, builds). events: one row per fetch in the hot ledger.
+// ExportCreateDataset usage: one row per project and version it used (first and last seen, builds). events: one row per fetch in the hot ledger. decisions: one row per decided version (state, the state with monitor rules enforced, the rules that matched). findings: one row per finding, any source, open or resolved, as stored (VEX statements are not applied). With project, decisions and findings are limited to the versions the project used.
 type ExportCreateDataset string
 
 // ExportCreateFormat defines model for ExportCreate.Format.

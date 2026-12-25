@@ -27,3 +27,27 @@ WHERE e.at >= @since AND e.at < @until
   AND (e.id, e.at) > (@after_id::uuid, @after_at::timestamptz)
 ORDER BY e.id, e.at
 LIMIT @lim;
+
+-- name: DecisionsPage :many
+-- One row per decided version, in version order; with a project, only
+-- the versions it used.
+SELECT d.version_id, d.id, v.purl, v.ecosystem, v.version, d.state, d.shadow_state, d.rules, d.updated_at
+FROM policy.pv_decisions d
+JOIN catalog.pv_versions v ON v.id = d.version_id
+WHERE d.version_id > @after_version::bigint
+  AND (sqlc.narg(project_id)::uuid IS NULL OR EXISTS (
+       SELECT 1 FROM ledger.pv_usage_summary s WHERE s.project_id = sqlc.narg(project_id) AND s.version_id = d.version_id))
+ORDER BY d.version_id
+LIMIT @lim;
+
+-- name: FindingsPage :many
+-- One row per finding (any source, open or resolved), in ID order; with
+-- a project, only those in versions it used.
+SELECT f.id, f.advisory_id, f.aliases, f.severity, f.cvss_score, f.package_purl, f.version, f.source, f.state,
+       f.first_seen_at, f.resolved_at, coalesce(f.resolved_reason, '')::text AS resolved_reason, f.summary
+FROM vuln.pv_findings f
+WHERE f.id > @after_id::uuid
+  AND (sqlc.narg(project_id)::uuid IS NULL OR EXISTS (
+       SELECT 1 FROM ledger.pv_usage_summary s WHERE s.project_id = sqlc.narg(project_id) AND s.version_id = f.version_id))
+ORDER BY f.id
+LIMIT @lim;

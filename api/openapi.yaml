@@ -1306,10 +1306,15 @@ components:
       properties:
         dataset:
           type: string
-          enum: [usage, events]
+          enum: [usage, events, decisions, findings]
           description: >-
             usage: one row per project and version it used (first and last
             seen, builds). events: one row per fetch in the hot ledger.
+            decisions: one row per decided version (state, the state with
+            monitor rules enforced, the rules that matched). findings: one
+            row per finding, any source, open or resolved, as stored (VEX
+            statements are not applied). With project, decisions and
+            findings are limited to the versions the project used.
         format:
           type: string
           enum: [csv, jsonl]

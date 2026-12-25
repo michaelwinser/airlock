@@ -1,6 +1,6 @@
 -- The published views reports reads (ARCH-MOD-4), declared as sqlc sees
 -- them: as tables. They are the owning modules' contracts (migrations
--- 0027-0029); TestPublishedViews checks these declarations against the
+-- 0027-0029, 0033-0034); TestPublishedViews checks these declarations against the
 -- views in the database, so the two cannot drift. Reports may name
 -- nothing else of another module.
 
@@ -55,4 +55,35 @@ CREATE TABLE catalog.pv_versions (
     first_seen_at timestamptz NOT NULL,
     published_at  timestamptz,
     source        text        NOT NULL
+);
+
+CREATE SCHEMA policy;
+CREATE TABLE policy.pv_decisions (
+    id           uuid        NOT NULL,
+    version_id   bigint      NOT NULL,
+    purl         text        NOT NULL,
+    state        text        NOT NULL,
+    shadow_state text        NOT NULL,
+    rules        text[]      NOT NULL,
+    created_at   timestamptz NOT NULL,
+    updated_at   timestamptz NOT NULL
+);
+
+CREATE SCHEMA vuln;
+CREATE TABLE vuln.pv_findings (
+    id              uuid        NOT NULL,
+    group_id        uuid,
+    advisory_id     text        NOT NULL,
+    aliases         text[]      NOT NULL,
+    severity        text        NOT NULL,
+    cvss_score      real,
+    summary         text        NOT NULL,
+    version_id      bigint      NOT NULL,
+    package_purl    text        NOT NULL,
+    version         text        NOT NULL,
+    source          text        NOT NULL,
+    state           text        NOT NULL,
+    first_seen_at   timestamptz NOT NULL,
+    resolved_at     timestamptz,
+    resolved_reason text
 );
