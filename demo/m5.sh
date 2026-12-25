@@ -82,8 +82,13 @@ check "ci end declared 1 component in $RUN1 and 2 in $RUN2" \
   test "$(grep -c -E 'declared package-lock.json: (1 npm component|2 npm components)$' <<<"$job")" = 2
 
 reconciled() { ctl build show "$PROJECT~$1" | grep -q "^Declared"; }
+# Usage and declared files reach the ledger separately (both through the
+# edge's spool), so wait for each: the fetch as well as the lockfile.
+fetched_one() { ctl build show "$PROJECT~$1" | grep "^Fetched  1 version" >/dev/null; }
 wait_until 30 reconciled "$RUN1" || true
 wait_until 30 reconciled "$RUN2" || true
+wait_until 30 fetched_one "$RUN1" || true
+wait_until 30 fetched_one "$RUN2" || true
 
 step "Run $RUN1: everything it declared, it fetched"
 show ctl build show "$PROJECT~$RUN1"
