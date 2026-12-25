@@ -47,7 +47,7 @@ first. It provides:
 Done when: a demo brings a clean Docker host from nothing to a fetch through
 the edge, by following the guide, and an upgrade keeps the data.
 
-### F2: dogfooding
+### F1: dogfooding
 
 - This machine's Go module downloads for this repository go through the
   trial Airlock (`GOPROXY` and `.netrc`, as `airlockctl ci env` sets them),
@@ -57,7 +57,7 @@ the edge, by following the guide, and an upgrade keeps the data.
 - GitHub CI is unchanged. PR CI stays on the fixture registry
   (ARCH-TEST-2).
 
-### F3: real-world clones
+### F2: real-world clones
 
 `test/field/`: a list of pinned commits of real projects, about two per
 ecosystem, each installed twice: through Airlock, and directly. For each
@@ -71,7 +71,7 @@ project it reports:
 Differences become notes in docs/ecosystems.md, or issues here. Nothing is
 filed upstream without the owner.
 
-### F4: long-running
+### F3: long-running
 
 About five real projects are imported (not mirrored) into the trial Forgejo,
 with Renovate using Airlock as its registry, and CI through Airlock. The
