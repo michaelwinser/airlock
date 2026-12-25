@@ -56,9 +56,14 @@ services:
     environment:
       AIRLOCK_DATABASE_URL: postgres://airlock:airlock@postgres:5432/airlock?sslmode=disable # Development only.
       AIRLOCK_AUTH_ADMIN_TOKEN: ${AIRLOCK_ADMIN_TOKEN:-dev-admin-token-0123456789abcdef} # Development only.
+      # Exports and ledger archives (ADR-0019), on the cpstorage volume. Set
+      # here rather than in cp.yaml, which an older control plane would refuse
+      # (test/compat runs one with this file).
+      AIRLOCK_STORAGE_URL: file:///var/lib/airlock/storage
     volumes:
       - ./cp.yaml:/etc/airlock/cp.yaml:ro
       - ./.certs:/etc/airlock/tls:ro
+      - cpstorage:/var/lib/airlock/storage
     ports:
       - "127.0.0.1:${AIRLOCK_CP_PORT:-8444}:8444"
 
@@ -210,6 +215,7 @@ services:
 
 volumes:
   pgdata:
+  cpstorage: # Exports and ledger archives (storage.url).
   enginedata:
   edgelog:
   edgespool:

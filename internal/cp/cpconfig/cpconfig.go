@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/michaelwinser/airlock/internal/cp/connectors"
@@ -31,6 +32,7 @@ type Config struct {
 	Webhooks Webhooks `yaml:"webhooks"`
 	Upstream Upstream `yaml:"upstream"`
 	DTrack   DTrack   `yaml:"dtrack"`
+	Storage  Storage  `yaml:"storage"`
 }
 
 // DTrack connects Dependency-Track (DESIGN §7.6): build SBOMs go to it,
@@ -191,6 +193,39 @@ func (l Ledger) tiers() map[string]config.Duration {
 	return map[string]config.Duration{"hot": l.Hot, "archive": l.Archive, "daily": l.Daily, "builds": l.Builds, "summary": l.Summary}
 }
 
+// Storage is where exports and ledger archives are kept (ADR-0019), in
+// the engine's storage.url forms. Off while URL is empty: exports and the
+// archive sweep then say storage is not configured.
+type Storage struct {
+	// URL is file:///path or s3://bucket?… (endpoint=… for S3-compatible
+	// stores). A secret: an S3-compatible URL can carry credentials.
+	URL secret.String `yaml:"url"`
+	// LinkTTL is how long a download link is valid.
+	LinkTTL config.Duration `yaml:"link_ttl"`
+}
+
+// Enabled reports whether storage is configured.
+func (s Storage) Enabled() bool { return !s.URL.Empty() }
+
+func (s Storage) validate() []error {
+	var errs []error
+	if s.Enabled() {
+		u, err := url.Parse(s.URL.Reveal())
+		switch {
+		case err != nil || (u.Scheme != "file" && u.Scheme != "s3"):
+			errs = append(errs, errors.New("storage.url is not a file:///path or s3://bucket URL")) // Not shown: it may hold credentials.
+		case u.Scheme == "file" && (u.Host != "" || !strings.HasPrefix(u.Path, "/")):
+			errs = append(errs, errors.New("storage.url: a file URL needs an absolute path, as file:///var/lib/airlock/storage"))
+		case u.Scheme == "s3" && u.Host == "":
+			errs = append(errs, errors.New("storage.url: an s3 URL names its bucket, as s3://bucket"))
+		}
+	}
+	if d := time.Duration(s.LinkTTL); d < time.Minute || d > 24*time.Hour {
+		errs = append(errs, fmt.Errorf("storage.link_ttl %s is out of range (1m to 24h)", d))
+	}
+	return errs
+}
+
 // TLS is the certificate the API serves. Plain HTTP must be chosen
 // explicitly, for a control plane behind a TLS-terminating ingress
 // (DESIGN §10: TLS everywhere outside loopback).
@@ -232,7 +267,8 @@ func Default() Config {
 			Enabled: true, Source: SourceRegistries,
 			PollEvery: config.Duration(time.Hour), Window: config.Duration(30 * 24 * time.Hour),
 		},
-		DTrack: DTrack{PullEvery: config.Duration(time.Hour), UploadDelay: config.Duration(time.Minute)},
+		DTrack:  DTrack{PullEvery: config.Duration(time.Hour), UploadDelay: config.Duration(time.Minute)},
+		Storage: Storage{LinkTTL: config.Duration(15 * time.Minute)},
 	}
 }
 
@@ -286,6 +322,7 @@ func (c Config) Validate() error {
 	errs = append(errs, c.Webhooks.validate()...)
 	errs = append(errs, c.Upstream.validate()...)
 	errs = append(errs, c.DTrack.validate(c.Vuln.Enabled)...)
+	errs = append(errs, c.Storage.validate()...)
 	if n := len(c.Auth.AdminToken.Reveal()); n < minTokenLen {
 		bad("auth.admin_token must be at least %d characters (it has %d)", minTokenLen, n)
 	}

@@ -12,6 +12,7 @@ package app
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -31,6 +32,7 @@ import (
 
 	gen "github.com/michaelwinser/airlock/api"
 	"github.com/michaelwinser/airlock/internal/cp/api"
+	"github.com/michaelwinser/airlock/internal/cp/blobstore"
 	"github.com/michaelwinser/airlock/internal/cp/catalog"
 	catalogstore "github.com/michaelwinser/airlock/internal/cp/catalog/store"
 	"github.com/michaelwinser/airlock/internal/cp/catalog/upstream"
@@ -88,6 +90,12 @@ func Run(ctx context.Context, opts Options) error {
 	if err != nil {
 		return err //nolint:wrapcheck // Already says what failed.
 	}
+
+	store, closeStore, err := openStorage(ctx, cfg.Storage, signingKey, opts)
+	if err != nil {
+		return err
+	}
+	defer closeStore()
 
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
@@ -185,6 +193,7 @@ func Run(ctx context.Context, opts Options) error {
 		_, _ = io.WriteString(w, "ok\n") // Nothing to do on a failed write.
 	})
 	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
+	mountDownloads(mux, store, opts.Log)
 
 	l, err := listen(ctx, cfg.Listen, cfg.TLS)
 	if err != nil {
@@ -500,4 +509,25 @@ func releasesModule(cfg cpconfig.Upstream, cat catalog.Service, opts Options) ([
 	return upstream.NewPoller(upstream.Options{
 		Catalog: cat, Source: src, Clock: opts.Clock, Log: opts.Log, Every: cfg.PollEvery.D(), Window: cfg.Window.D(),
 	}).Kinds(), nil
+}
+
+// openStorage opens storage.url, or returns nil when it is not set, with
+// what closes it.
+func openStorage(ctx context.Context, cfg cpconfig.Storage, key ed25519.PrivateKey, opts Options) (*blobstore.Store, func(), error) {
+	if !cfg.Enabled() {
+		return nil, func() {}, nil
+	}
+	s, err := blobstore.Open(ctx, blobstore.Options{URL: cfg.URL.Reveal(), SigningKey: key, Clock: opts.Clock})
+	if err != nil {
+		return nil, nil, fmt.Errorf("storage: %w", err)
+	}
+	return s, func() { _ = s.Close() }, nil // Nothing to do on shutdown.
+}
+
+// mountDownloads serves the store's download links, outside /v1's auth:
+// a link is its own credential.
+func mountDownloads(mux *http.ServeMux, store *blobstore.Store, log *slog.Logger) {
+	if store != nil {
+		mux.Handle(blobstore.DownloadPrefix, store.Handler(log))
+	}
 }
