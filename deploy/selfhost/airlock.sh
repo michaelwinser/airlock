@@ -31,7 +31,7 @@ case ${1:-} in
 up)
   # The directories exist before any container mounts them, or Docker
   # would create empty ones in their place (setup/secrets.sh fills them).
-  mkdir -p "$data"/{secrets,config,postgres,engine,cp-storage,edge,edge-log,backups}
+  mkdir -p "$data"/{secrets,config,postgres,engine,cp-storage,edge,edge-log,backups,runner,forgejo}
   "${compose[@]}" build
   "${compose[@]}" up -d --wait
   echo
@@ -56,10 +56,11 @@ ctl)
 backup)
   dir=backups/$(date -u +%Y%m%dT%H%M%SZ)
   mkdir -p "$data/$dir"
-  for db in airlock engine; do
+  dbs=$("${compose[@]}" exec -T postgres psql -U airlock -d engine -tAc "SELECT datname FROM pg_database WHERE datname IN ('airlock', 'engine', 'forgejo')" | tr -d '\r')
+  for db in $dbs; do
     "${compose[@]}" exec -T postgres pg_dump -U airlock -d "$db" -Fc >"$data/$dir/$db.dump"
   done
-  echo "backup: $data/$dir (airlock.dump, engine.dump)"
+  echo "backup: $data/$dir ($(echo "$dbs" | sed 's/$/.dump/' | paste -sd, -))"
   ;;
 upgrade)
   ref=${2:?usage: airlock.sh upgrade REF}

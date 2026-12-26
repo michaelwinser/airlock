@@ -60,6 +60,11 @@ knowing:
 The control plane's image now also carries `airlockctl`, for
 `airlock.sh ctl`.
 
+The bundle's `forgejo` profile (on by default) adds Forgejo 17 and one
+runner, whose jobs run in a Docker daemon of their own. The F0 demo
+checks that a workflow on it fetches through Airlock and is recorded in
+the ledger.
+
 ### F1: dogfooding
 
 - This machine's Go module downloads for this repository go through the

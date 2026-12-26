@@ -6,7 +6,8 @@ but works on any host with Docker Compose. `demo/mf0.sh` runs it from
 nothing on this machine and checks every step below.
 
 What runs: PostgreSQL, the engine, the edge (package clients) and the
-control plane (API and web UI). Images are built from this checkout on the
+control plane (API and web UI). With the `forgejo` profile (on in
+`.env.example`), it also runs Forgejo and a runner for CI on the same host. Images are built from this checkout on the
 host; nothing is pulled from an Airlock registry.
 
 ## Install
@@ -40,6 +41,7 @@ Docker Compose project named `airlock` (`AIRLOCK_PROJECT` changes it).
 | Name | Forward to | Notes |
 |---|---|---|
 | `AIRLOCK_EDGE_URL` | `http://<host>:18443` (`AIRLOCK_EDGE_PORT`) | Package clients. Pass `Authorization` through unchanged, allow large bodies and long responses (a cache miss waits for the upstream registry), and don't cache. |
+| `FORGEJO_URL` | `http://<host>:13000` (`FORGEJO_PORT`) | Forgejo, with the `forgejo` profile. Allow large bodies (git pushes). |
 | `AIRLOCK_CP_URL` | `https://<host>:18444` (`AIRLOCK_CP_PORT`) | The API and web UI. This port serves TLS with the bundle's own CA: trust `$AIRLOCK_DATA/secrets/ca.crt` with the server name `cp`, or turn verification off for this hop. |
 
 Caddy, for example:
@@ -96,6 +98,28 @@ recorded as a new project. Identity is asserted: anyone who can reach the
 edge can name any project. Keep the edge on a network you trust; verified
 identity is M10.
 
+## Forgejo and CI
+
+With `COMPOSE_PROFILES=forgejo`, `up` also starts:
+- Forgejo, with its data in `$AIRLOCK_DATA/forgejo` and its database
+  beside Airlock's;
+- one runner (`airlock-runner`), whose jobs run in a Docker daemon of
+  their own (the `dind` service, privileged), not the host's.
+
+The first start creates `forgejo-admin`, with its password in
+`$AIRLOCK_DATA/secrets/forgejo-admin-password`. Sign-up is off: the admin
+adds accounts. Cloning is over HTTPS, through the proxy (SSH is off).
+
+Jobs run on the labels in `RUNNER_LABELS`: `docker` and `ubuntu-latest`,
+both `node:22-bookworm` by default. They reach Airlock and Forgejo by
+their public names, so the host's DNS must resolve those names. A job
+fetches through Airlock like any CI job, with the edge URL and a
+`project~build` identity (docs/ci.md). To change the labels after the
+first start:
+1. Edit `RUNNER_LABELS`.
+2. Delete `$AIRLOCK_DATA/runner/config.yaml`.
+3. Run `./airlock.sh up`.
+
 ## Operating it
 
 | | |
@@ -103,7 +127,7 @@ identity is M10.
 | `./airlock.sh status` | The containers, and `airlockctl status`. |
 | `./airlock.sh logs [service]` | Follow the logs. |
 | `./airlock.sh ctl ARGS` | Any `airlockctl` command, as the admin. |
-| `./airlock.sh backup` | Dump both databases to `$AIRLOCK_DATA/backups/<time>/`. Schedule it, for example as a TrueNAS cron job. |
+| `./airlock.sh backup` | Dump the databases (Airlock's, the engine's, and Forgejo's) to `$AIRLOCK_DATA/backups/<time>/`. Schedule it, for example as a TrueNAS cron job. |
 | `./airlock.sh upgrade REF` | Back up, check out `REF` (a tag or commit), rebuild and restart. The control plane migrates its database as it starts. |
 | `./airlock.sh down` | Stop. Everything is kept in `$AIRLOCK_DATA`. |
 
@@ -127,5 +151,4 @@ less than 30 days left.
 
 ## What is not here yet
 
-Published images, single sign-on (M10), and the Forgejo service and runner
-for CI (next in the field trial).
+Published images, and single sign-on (M10).
